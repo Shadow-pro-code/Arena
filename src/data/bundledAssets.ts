@@ -6,6 +6,9 @@ import arenaObsidianImg from '../assets/images/arena_obsidian_citadel_1795201789
 import arenaSunstoneImg from '../assets/images/arena_sunstone_dunes_1795201788965.jpg';
 import storyAwakeningImg from '../assets/images/isekai_story_awakening_1795258483747.jpg';
 import worldEtheriaImg from '../assets/images/world_etheria_continent_1795256737561.jpg';
+import dungeonBossImg from '../assets/images/readme_dungeon_boss_1795695869136.jpg';
+import etheriaTerrainImg from '../assets/images/readme_etheria_overworld_1795695868583.jpg';
+import ecoPerfImg from '../assets/images/readme_eco_performance_1795695869307.jpg';
 
 export const BUNDLED_IMAGES = {
   arenaObsidian: arenaObsidianImg,
@@ -16,4 +19,7 @@ export const BUNDLED_IMAGES = {
   arenaAbyssal: arenaAbyssalImg,
   storyAwakening: storyAwakeningImg,
   worldEtheria: worldEtheriaImg,
+  dungeonBoss: dungeonBossImg,
+  etheriaTerrain: etheriaTerrainImg,
+  ecoPerf: ecoPerfImg,
 } as const;

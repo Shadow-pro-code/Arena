@@ -104,6 +104,8 @@ export function renderUnifiedFighterMesh(
   const av = fighter.avatar;
   const overdriveScale = fighter.overdriveActive ? 1.2 : 1.0;
   const hScale = av.heightScale * overdriveScale;
+  const torsoScale = av.torsoScale ?? 1.0;
+  const weaponScale = av.weaponScale ?? 1.0;
   const buildWidth =
     (av.build === 'heavy' ? 1.2 : av.build === 'agile' ? 0.86 : 1.0) * av.shoulderScale * overdriveScale;
   const flash = Math.max(fighter.hitFlash, (fighter.parryFlash ?? 0) * 0.85);
@@ -122,9 +124,24 @@ export function renderUnifiedFighterMesh(
       ? Math.abs(Math.cos(fighter.walkPhase * 10)) * 0.08
       : Math.sin(time * 2.8) * 0.03;
 
+  const stance = av.idleStance || 'warrior';
   let rightArmPitch = stride * 0.55;
   let leftArmPitch = -stride * 0.55;
   let torsoTwist = 0;
+
+  if (!isMoving && !isAttack && !isBlock && !isDodge && !isDead && !fighter.isAirborne && fighter.animState !== 'power') {
+    if (stance === 'mage') {
+      rightArmPitch = -0.36 + Math.sin(time * 2.4) * 0.04;
+      leftArmPitch = -0.22;
+    } else if (stance === 'assassin') {
+      rightArmPitch = 0.22;
+      leftArmPitch = -0.32;
+      torsoTwist = 0.14;
+    } else {
+      rightArmPitch = -0.14;
+      leftArmPitch = 0.1;
+    }
+  }
 
   if (isAttack) {
     const p = Math.min(1, fighter.animTime / (fighter.animState === 'heavy' ? 0.42 : 0.28));
@@ -161,7 +178,9 @@ export function renderUnifiedFighterMesh(
           ? 0.18
           : isMoving
             ? 0.12
-            : 0;
+            : stance === 'assassin'
+              ? 0.08
+              : 0;
   const bankZ = fighter.bankAngle ?? 0;
 
   const hipY = 0.84 * hScale * squash;
@@ -170,13 +189,13 @@ export function renderUnifiedFighterMesh(
   const limbSegs = Math.max(6, segs - 2);
 
   const torsoH = 0.84 * hScale;
-  const torsoW = 0.72 * buildWidth;
+  const torsoW = 0.72 * buildWidth * torsoScale;
   const torsoD =
     (av.armorStyle === 'titan_mail' || av.armorStyle === 'paladin_aegis'
       ? 0.48
       : av.armorStyle === 'plate' || av.armorStyle === 'dragon_scale'
         ? 0.42
-        : 0.36) * buildWidth;
+        : 0.36) * buildWidth * torsoScale;
 
   // 1. Grounded Pelvis Bridge + Exact FK 2-Segment Legs
   host.addEllipsoid(
@@ -641,6 +660,7 @@ export function renderUnifiedFighterMesh(
     host.addEllipsoid(eyeR, 0.045 * hScale, 0.032 * hScale, 0.04, bodyYaw, 6, 2, av.eyeGlow, { unlit: true });
   }
 
+  const hairCol = av.hairColor || av.helmetColor;
   if (av.headStyle === 'spiky_hair') {
     host.addTaperedCylinder(
       host.localToWorld(origin, bodyYaw, 0, headY + headR * 0.82, headZ - 0.05),
@@ -649,7 +669,7 @@ export function renderUnifiedFighterMesh(
       0.38 * hScale,
       bodyYaw,
       6,
-      av.helmetColor,
+      hairCol,
       { rotX: -0.22, flashWhite: flash }
     );
     host.addTaperedCylinder(
@@ -659,7 +679,7 @@ export function renderUnifiedFighterMesh(
       0.3 * hScale,
       bodyYaw,
       5,
-      av.helmetColor,
+      hairCol,
       { rotZ: 0.38, flashWhite: flash }
     );
     host.addTaperedCylinder(
@@ -669,7 +689,7 @@ export function renderUnifiedFighterMesh(
       0.3 * hScale,
       bodyYaw,
       5,
-      av.helmetColor,
+      hairCol,
       { rotZ: -0.38, flashWhite: flash }
     );
   } else if (av.headStyle === 'knight_helm') {
@@ -784,6 +804,7 @@ export function renderUnifiedFighterMesh(
   }
 
   // 5. Tightly Attached Back Gear
+  const capeCol = av.capeColor || av.secondaryColor;
   if (av.backGear === 'battle_cape') {
     const capeSway = 0.24 + (isMoving ? 0.35 + Math.sin(fighter.walkPhase * 8) * 0.1 : Math.sin(time * 2) * 0.05);
     const capePos = host.localToWorld(
@@ -793,7 +814,7 @@ export function renderUnifiedFighterMesh(
       hipY + torsoH * 0.32,
       shoulderZ - torsoD * 0.52 - capeSway * 0.16
     );
-    host.addTaperedCylinder(capePos, torsoW * 0.56, torsoW * 0.38, torsoH * 1.38, bodyYaw, 6, av.secondaryColor, {
+    host.addTaperedCylinder(capePos, torsoW * 0.56, torsoW * 0.38, torsoH * 1.38, bodyYaw, 6, capeCol, {
       rotX: capeSway,
       flashWhite: flash,
     });
@@ -844,7 +865,7 @@ export function renderUnifiedFighterMesh(
     const pole = host.localToWorld(origin, bodyYaw, -0.18 * buildWidth, shoulderY + 0.42 * hScale, shoulderZ - torsoD * 0.48);
     host.addTaperedCylinder(pole, 0.045, 0.04, 1.8 * hScale, bodyYaw, 6, av.secondaryColor);
     const cloth = host.localToWorld(origin, bodyYaw, -0.18 * buildWidth, shoulderY + 0.78 * hScale, shoulderZ - torsoD * 0.62);
-    host.addBox(cloth, { x: 0.52 * hScale, y: 0.82 * hScale, z: 0.06 }, bodyYaw, av.accentColor, { unlit: true });
+    host.addBox(cloth, { x: 0.52 * hScale, y: 0.82 * hScale, z: 0.06 }, bodyYaw, capeCol, { unlit: true });
   }
 
   if (av.auraStyle && av.auraStyle !== 'none' && quality !== 'eco' && !isDead) {
@@ -888,7 +909,7 @@ export function renderUnifiedFighterMesh(
     leftWristLocal,
     rightForePitch,
     leftForePitch,
-    hScale,
+    hScale * weaponScale,
     time,
     fighter.weaponLevel ?? 1
   );
@@ -1125,7 +1146,7 @@ export function renderUnifiedMonsterMesh(
   const origin: Vec3 = { x: m.x, y: m.y + bob, z: m.z };
   const atkLift = m.attackTimer > 0 ? Math.sin(Math.min(1, m.attackTimer * 4) * Math.PI) * 1.1 : 0;
 
-  if (m.archetype === 'ash_stalker') {
+  if (m.archetype === 'ash_stalker' || m.archetype === 'frost_wolf') {
     host.addEllipsoid(host.localToWorld(origin, m.yaw, 0, 0.62 * s, 0), 0.34 * s, 0.28 * s, 0.64 * s, m.yaw, segs, 4, def.bodyColor, {
       flashWhite: flash,
       freezeTint: freeze,
@@ -1141,6 +1162,10 @@ export function renderUnifiedMonsterMesh(
     host.addEllipsoid(host.localToWorld(origin, m.yaw, -0.12 * s, 0.88 * s, 0.88 * s), 0.05 * s, 0.04 * s, 0.04 * s, m.yaw, 5, 2, def.eyeColor, { unlit: true });
     host.addEllipsoid(host.localToWorld(origin, m.yaw, 0.12 * s, 0.88 * s, 0.88 * s), 0.05 * s, 0.04 * s, 0.04 * s, m.yaw, 5, 2, def.eyeColor, { unlit: true });
     host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0, 0.92 * s, -0.08 * s), 0.16 * s, 0, 0.42 * s, m.yaw, 6, def.accentColor, { rotX: -0.35 });
+    if (m.archetype === 'frost_wolf') {
+      host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0, 0.94 * s, 0.26 * s), 0.18 * s, 0, 0.46 * s, m.yaw, 6, def.accentColor, { rotX: -0.5, unlit: true });
+      host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0, 0.72 * s, -0.78 * s), 0.14 * s, 0.03 * s, 0.62 * s, m.yaw, 6, def.accentColor, { rotX: 0.75 });
+    }
     const legs: [number, number][] = [[-0.22, 0.34], [0.22, 0.34], [-0.22, -0.34], [0.22, -0.34]];
     legs.forEach(([lx, lz], idx) => {
       const sw = idx % 2 === 0 ? stride : -stride;
@@ -1156,6 +1181,24 @@ export function renderUnifiedMonsterMesh(
         { rotX: legPitch, flashWhite: flash, freezeTint: freeze }
       );
     });
+  } else if (m.archetype === 'sand_scorpion') {
+    host.addEllipsoid(host.localToWorld(origin, m.yaw, 0, 0.44 * s, 0), 0.56 * s, 0.24 * s, 0.64 * s, m.yaw, segs, 4, def.bodyColor, {
+      flashWhite: flash,
+      freezeTint: freeze,
+    });
+    // Twin curved pincers
+    for (const side of [-1, 1]) {
+      host.addCapsuleLimb(host.localToWorld(origin, m.yaw, side * 0.45 * s, 0.46 * s, 0.65 * s), 0.12 * s, 0.09 * s, 0.52 * s, m.yaw, 5, def.bodyColor, { rotX: -1.1, rotZ: side * 0.3 });
+      host.addEllipsoid(host.localToWorld(origin, m.yaw, side * 0.52 * s, 0.48 * s, 0.96 * s), 0.16 * s, 0.1 * s, 0.24 * s, m.yaw, 6, 3, def.accentColor, { flashWhite: flash });
+      for (let l = -1; l <= 1; l++) {
+        const sw = (l + (side > 0 ? 1 : 0)) % 2 === 0 ? stride : -stride;
+        host.addCapsuleLimb(host.localToWorld(origin, m.yaw, side * 0.5 * s, 0.25 * s, (l * 0.3 + sw * 0.1) * s), 0.08 * s, 0.05 * s, 0.5 * s, m.yaw, 5, def.bodyColor, { rotZ: side * 0.88 });
+      }
+    }
+    // Arched Scorpion Tail & Venom Stinger
+    host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0, 0.72 * s, -0.58 * s), 0.18 * s, 0.13 * s, 0.58 * s, m.yaw, 6, def.bodyColor, { rotX: -0.4 });
+    host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0, 1.18 * s, -0.35 * s), 0.14 * s, 0.08 * s, 0.52 * s, m.yaw, 6, def.bodyColor, { rotX: 0.75 });
+    host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0, 1.32 * s, 0.08 * s), 0.09 * s, 0, 0.38 * s, m.yaw, 5, def.accentColor, { rotX: 1.45, unlit: true });
   } else if (m.archetype === 'venom_crawler') {
     host.addEllipsoid(host.localToWorld(origin, m.yaw, 0, 0.42 * s, 0), 0.52 * s, 0.24 * s, 0.58 * s, m.yaw, segs, 4, def.bodyColor, {
       flashWhite: flash,
@@ -1181,7 +1224,7 @@ export function renderUnifiedMonsterMesh(
         );
       }
     }
-  } else if (m.archetype === 'ember_imp' || m.archetype === 'frost_specter') {
+  } else if (m.archetype === 'ember_imp' || m.archetype === 'frost_specter' || m.archetype === 'abyssal_mage') {
     const hoverY = 0.45 + Math.sin(time * 5 + m.x) * 0.16;
     const ho: Vec3 = { x: m.x, y: m.y + hoverY, z: m.z };
     host.addTaperedCylinder(host.localToWorld(ho, m.yaw, 0, 0.68 * s, 0), 0.2 * s, 0.34 * s, 0.78 * s, m.yaw, segs, def.bodyColor, {
@@ -1195,16 +1238,37 @@ export function renderUnifiedMonsterMesh(
     host.addEllipsoid(host.localToWorld(ho, m.yaw, 0, 1.2 * s, 0.26 * s), 0.14 * s, 0.06 * s, 0.05 * s, m.yaw, 6, 2, def.eyeColor, { unlit: true });
     host.addTaperedCylinder(host.localToWorld(ho, m.yaw, -0.16 * s, 1.42 * s, 0), 0.08 * s, 0, 0.35 * s, m.yaw, 5, def.accentColor, { rotZ: 0.3 });
     host.addTaperedCylinder(host.localToWorld(ho, m.yaw, 0.16 * s, 1.42 * s, 0), 0.08 * s, 0, 0.35 * s, m.yaw, 5, def.accentColor, { rotZ: -0.3 });
-    const flap = Math.sin(time * 12) * 0.3;
-    host.addEllipsoid(host.localToWorld(ho, m.yaw, -0.44 * s, 0.9 * s, -0.14 * s), 0.36 * s, 0.14 * s, 0.06 * s, m.yaw, 6, 2, def.accentColor, {
-      rotZ: 0.32 + flap,
-      unlit: m.archetype === 'frost_specter',
-    });
-    host.addEllipsoid(host.localToWorld(ho, m.yaw, 0.44 * s, 0.9 * s, -0.14 * s), 0.36 * s, 0.14 * s, 0.06 * s, m.yaw, 6, 2, def.accentColor, {
-      rotZ: -0.32 - flap,
-      unlit: m.archetype === 'frost_specter',
-    });
-  } else if (m.archetype === 'obsidian_golem') {
+    if (m.archetype === 'abyssal_mage') {
+      for (const side of [-1, 1]) {
+        const orbA = time * 3 + (side > 0 ? 0 : Math.PI);
+        host.addEllipsoid(host.localToWorld(ho, m.yaw, Math.cos(orbA) * 0.68 * s, 1.05 * s, Math.sin(orbA) * 0.68 * s), 0.14 * s, 0.14 * s, 0.14 * s, time * 4, 6, 3, def.accentColor, { unlit: true });
+      }
+      host.addTaperedCylinder(host.localToWorld(ho, m.yaw, 0.42 * s, 1.0 * s, 0.25 * s), 0.05 * s, 0.04 * s, 1.75 * s, m.yaw, 5, '#475569');
+      host.addEllipsoid(host.localToWorld(ho, m.yaw, 0.42 * s, 1.88 * s, 0.25 * s), 0.16 * s, 0.18 * s, 0.16 * s, time * 3, 6, 3, def.accentColor, { unlit: true });
+    } else {
+      const flap = Math.sin(time * 12) * 0.3;
+      host.addEllipsoid(host.localToWorld(ho, m.yaw, -0.44 * s, 0.9 * s, -0.14 * s), 0.36 * s, 0.14 * s, 0.06 * s, m.yaw, 6, 2, def.accentColor, {
+        rotZ: 0.32 + flap,
+        unlit: m.archetype === 'frost_specter',
+      });
+      host.addEllipsoid(host.localToWorld(ho, m.yaw, 0.44 * s, 0.9 * s, -0.14 * s), 0.36 * s, 0.14 * s, 0.06 * s, m.yaw, 6, 2, def.accentColor, {
+        rotZ: -0.32 - flap,
+        unlit: m.archetype === 'frost_specter',
+      });
+    }
+  } else if (m.archetype === 'mummy_sentinel') {
+    for (const side of [-1, 1]) {
+      const legPitch = side < 0 ? -stride * 0.38 : stride * 0.38;
+      host.addCapsuleLimb(host.localToWorld(origin, m.yaw, side * 0.2 * s, 0.42 * s, -0.3 * s * Math.sin(legPitch)), 0.13 * s, 0.1 * s, 0.8 * s, m.yaw, 6, def.bodyColor, { rotX: legPitch, flashWhite: flash });
+    }
+    host.addSculptedTorso(host.localToWorld(origin, m.yaw, 0, 1.18 * s, 0), 0.72 * s, 0.5 * s, 0.44 * s, 0.85 * s, m.yaw, segs, def.bodyColor, { flashWhite: flash });
+    host.addEllipsoid(host.localToWorld(origin, m.yaw, 0, 1.72 * s, 0.04 * s), 0.24 * s, 0.26 * s, 0.24 * s, m.yaw, segs, 4, def.bodyColor, { flashWhite: flash });
+    host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0, 1.78 * s, -0.02 * s), 0.44 * s, 0.24 * s, 0.56 * s, m.yaw, 5, def.accentColor, { flashWhite: flash });
+    host.addEllipsoid(host.localToWorld(origin, m.yaw, 0, 1.74 * s, 0.25 * s), 0.16 * s, 0.05 * s, 0.04 * s, m.yaw, 6, 2, def.eyeColor, { unlit: true });
+    const sArmPitch = -0.55 - atkLift * 0.9;
+    host.addCapsuleLimb(host.localToWorld(origin, m.yaw, 0.38 * s, 1.45 * s, 0.18 * s), 0.1 * s, 0.08 * s, 0.65 * s, m.yaw, 5, def.bodyColor, { rotX: sArmPitch });
+    host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0.38 * s, 1.45 * s, 0.65 * s), 0.06 * s, 0.01 * s, 1.45 * s, m.yaw, 5, def.accentColor, { rotX: sArmPitch + 1.3, unlit: true });
+  } else if (m.archetype === 'obsidian_golem' || m.archetype === 'crystal_golem') {
     host.addEllipsoid(host.localToWorld(origin, m.yaw, 0, 0.82 * s, 0), 0.48 * s, 0.22 * s, 0.38 * s, m.yaw, segs, 3, def.bodyColor, { flashWhite: flash, freezeTint: freeze });
     for (const side of [-1, 1]) {
       const legPitch = side < 0 ? -stride * 0.38 : stride * 0.38;
@@ -1230,6 +1294,9 @@ export function renderUnifiedMonsterMesh(
     for (const side of [-1, 1]) {
       const sx = side * 0.56 * s;
       host.addEllipsoid(host.localToWorld(origin, m.yaw, sx, gShY, 0), 0.27 * s, 0.25 * s, 0.27 * s, m.yaw, 6, 3, def.bodyColor, { flashWhite: flash, freezeTint: freeze });
+      if (m.archetype === 'crystal_golem') {
+        host.addTaperedCylinder(host.localToWorld(origin, m.yaw, sx, gShY + 0.38 * s, 0), 0.14 * s, 0, 0.56 * s, m.yaw, 5, def.accentColor, { rotZ: -side * 0.28, unlit: true });
+      }
       host.addCapsuleLimb(
         host.localToWorld(origin, m.yaw, sx, gShY - 0.5 * gArmLen * Math.cos(armPitch), -0.5 * gArmLen * Math.sin(armPitch)),
         0.25 * s,
@@ -1289,8 +1356,90 @@ export function renderUnifiedMonsterMesh(
         { rotZ: 1.4, unlit: true }
       );
     }
+  } else if (m.archetype === 'mire_slime') {
+    const squash = 1 + Math.sin(time * 7 + m.x) * 0.14;
+    const bounce = Math.abs(Math.sin(time * 4.5 + m.z)) * 0.24 * s;
+    const so: Vec3 = { x: m.x, y: m.y + bounce, z: m.z };
+    host.addEllipsoid(host.localToWorld(so, m.yaw, 0, 0.42 * s / squash, 0), 0.62 * s * squash, 0.46 * s / squash, 0.62 * s * squash, m.yaw, segs, 4, def.bodyColor, {
+      flashWhite: flash,
+      freezeTint: freeze,
+    });
+    host.addEllipsoid(host.localToWorld(so, m.yaw, 0, 0.48 * s / squash, 0), 0.72 * s * squash, 0.54 * s / squash, 0.72 * s * squash, m.yaw, segs, 4, def.accentColor, {
+      alpha: 0.48,
+      unlit: true,
+    });
+    host.addEllipsoid(host.localToWorld(so, m.yaw, -0.2 * s, 0.56 * s / squash, 0.48 * s), 0.1 * s, 0.1 * s, 0.08 * s, m.yaw, 5, 2, def.eyeColor, { unlit: true });
+    host.addEllipsoid(host.localToWorld(so, m.yaw, 0.2 * s, 0.56 * s / squash, 0.48 * s), 0.1 * s, 0.1 * s, 0.08 * s, m.yaw, 5, 2, def.eyeColor, { unlit: true });
+  } else if (m.archetype === 'forest_treant') {
+    for (const side of [-1, 1]) {
+      const legPitch = side < 0 ? -stride * 0.32 : stride * 0.32;
+      host.addCapsuleLimb(host.localToWorld(origin, m.yaw, side * 0.28 * s, 0.44 * s, -0.35 * s * Math.sin(legPitch)), 0.22 * s, 0.26 * s, 0.9 * s, m.yaw, 6, def.bodyColor, {
+        rotX: legPitch,
+        flashWhite: flash,
+        freezeTint: freeze,
+      });
+    }
+    host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0, 1.32 * s, 0), 0.58 * s, 0.46 * s, 1.25 * s, m.yaw, segs, def.bodyColor, {
+      flashWhite: flash,
+      freezeTint: freeze,
+    });
+    host.addEllipsoid(host.localToWorld(origin, m.yaw, 0, 2.02 * s, 0), 0.78 * s, 0.48 * s, 0.74 * s, m.yaw, segs, 4, def.accentColor, {
+      flashWhite: flash,
+      freezeTint: freeze,
+    });
+    host.addEllipsoid(host.localToWorld(origin, m.yaw, -0.18 * s, 1.54 * s, 0.42 * s), 0.07 * s, 0.06 * s, 0.05 * s, m.yaw, 5, 2, def.eyeColor, { unlit: true });
+    host.addEllipsoid(host.localToWorld(origin, m.yaw, 0.18 * s, 1.54 * s, 0.42 * s), 0.07 * s, 0.06 * s, 0.05 * s, m.yaw, 5, 2, def.eyeColor, { unlit: true });
+    const armPitch = -atkLift * 0.9 - 0.22;
+    for (const side of [-1, 1]) {
+      host.addCapsuleLimb(host.localToWorld(origin, m.yaw, side * 0.58 * s, 1.28 * s, 0.14 * s), 0.17 * s, 0.13 * s, 1.05 * s, m.yaw, 6, def.bodyColor, {
+        rotX: armPitch,
+        rotZ: side * 0.25,
+        flashWhite: flash,
+      });
+      host.addEllipsoid(host.localToWorld(origin, m.yaw, side * 0.65 * s, 1.82 * s, 0), 0.34 * s, 0.28 * s, 0.34 * s, m.yaw, 6, 3, def.accentColor);
+    }
+  } else if (m.archetype === 'storm_harpy') {
+    const hoverY = 0.65 + Math.sin(time * 6 + m.x) * 0.18;
+    const ho: Vec3 = { x: m.x, y: m.y + hoverY, z: m.z };
+    const flap = Math.sin(time * 13) * 0.42;
+    host.addTaperedCylinder(host.localToWorld(ho, m.yaw, 0, 0.76 * s, 0), 0.24 * s, 0.32 * s, 0.84 * s, m.yaw, segs, def.bodyColor, {
+      flashWhite: flash,
+      freezeTint: freeze,
+    });
+    host.addEllipsoid(host.localToWorld(ho, m.yaw, 0, 1.32 * s, 0.06 * s), 0.24 * s, 0.26 * s, 0.24 * s, m.yaw, segs, 4, def.bodyColor, {
+      flashWhite: flash,
+    });
+    host.addEllipsoid(host.localToWorld(ho, m.yaw, 0, 1.36 * s, 0.27 * s), 0.14 * s, 0.06 * s, 0.05 * s, m.yaw, 5, 2, def.eyeColor, { unlit: true });
+    for (const side of [-1, 1]) {
+      host.addEllipsoid(host.localToWorld(ho, m.yaw, side * 0.75 * s, 1.05 * s, -0.1 * s), 0.66 * s, 0.2 * s, 0.12 * s, m.yaw, 6, 3, def.accentColor, {
+        rotZ: side * (0.28 + flap),
+        unlit: true,
+      });
+      host.addTaperedCylinder(host.localToWorld(ho, m.yaw, side * 0.18 * s, 0.26 * s, 0.08 * s), 0.08 * s, 0.02 * s, 0.42 * s, m.yaw, 5, '#FDE047', { unlit: true });
+    }
+  } else if (m.archetype === 'crimson_drake') {
+    const hoverY = 0.55 + Math.sin(time * 5 + m.z) * 0.16;
+    const ho: Vec3 = { x: m.x, y: m.y + hoverY, z: m.z };
+    const flap = Math.sin(time * 9) * 0.35;
+    host.addEllipsoid(host.localToWorld(ho, m.yaw, 0, 0.92 * s, 0), 0.42 * s, 0.36 * s, 0.76 * s, m.yaw, segs, 4, def.bodyColor, {
+      flashWhite: flash,
+      freezeTint: freeze,
+    });
+    host.addEllipsoid(host.localToWorld(ho, m.yaw, 0, 1.36 * s, 0.72 * s), 0.28 * s, 0.26 * s, 0.38 * s, m.yaw, segs, 4, def.bodyColor, {
+      flashWhite: flash,
+    });
+    host.addEllipsoid(host.localToWorld(ho, m.yaw, -0.14 * s, 1.44 * s, 0.98 * s), 0.06 * s, 0.05 * s, 0.05 * s, m.yaw, 5, 2, def.eyeColor, { unlit: true });
+    host.addEllipsoid(host.localToWorld(ho, m.yaw, 0.14 * s, 1.44 * s, 0.98 * s), 0.06 * s, 0.05 * s, 0.05 * s, m.yaw, 5, 2, def.eyeColor, { unlit: true });
+    for (const side of [-1, 1]) {
+      host.addTaperedCylinder(host.localToWorld(ho, m.yaw, side * 0.18 * s, 1.66 * s, 0.56 * s), 0.09 * s, 0, 0.48 * s, m.yaw, 5, def.accentColor, { rotX: -0.45, rotZ: -side * 0.25, unlit: true });
+      host.addEllipsoid(host.localToWorld(ho, m.yaw, side * 0.98 * s, 1.18 * s, -0.1 * s), 0.88 * s, 0.28 * s, 0.14 * s, m.yaw, 6, 3, def.accentColor, {
+        rotZ: side * (0.25 + flap),
+        unlit: true,
+      });
+    }
+    host.addTaperedCylinder(host.localToWorld(ho, m.yaw, 0, 0.85 * s, -0.96 * s), 0.16 * s, 0.02 * s, 0.95 * s, m.yaw, 6, def.accentColor, { rotX: 0.95, unlit: true });
   } else {
-    // Epic Bosses: Magma Behemoth & Void Colossus
+    // Epic Bosses: Magma Behemoth, Void Colossus, Glacier Wyrm Boss, Sun Pharaoh Boss & Dungeon Overlord
     host.addEllipsoid(host.localToWorld(origin, m.yaw, 0, 0.88 * s, 0), 0.52 * s, 0.24 * s, 0.42 * s, m.yaw, segs, 3, def.bodyColor, { flashWhite: flash, freezeTint: freeze });
     for (const side of [-1, 1]) {
       const legPitch = side < 0 ? -stride * 0.32 : stride * 0.32;
@@ -1344,7 +1493,14 @@ export function renderUnifiedMonsterMesh(
     host.addEllipsoid(host.localToWorld(origin, m.yaw, 0, 2.12 * s, 0.31 * s), 0.18 * s, 0.07 * s, 0.05 * s, m.yaw, 6, 2, def.eyeColor, { unlit: true });
     host.addTaperedCylinder(host.localToWorld(origin, m.yaw, -0.32 * s, 2.5 * s, 0), 0.11 * s, 0, 0.65 * s, m.yaw, 5, def.accentColor, { rotZ: 0.3 });
     host.addTaperedCylinder(host.localToWorld(origin, m.yaw, 0.32 * s, 2.5 * s, 0), 0.11 * s, 0, 0.65 * s, m.yaw, 5, def.accentColor, { rotZ: -0.3 });
-    if (m.archetype === 'void_colossus') {
+    if (m.archetype === 'glacier_wyrm_boss') {
+      const flap = Math.sin(time * 4.5) * 0.2;
+      for (const side of [-1, 1]) {
+        host.addEllipsoid(host.localToWorld(origin, m.yaw, side * 0.95 * s, 1.85 * s, -0.38 * s), 0.9 * s, 0.32 * s, 0.08 * s, m.yaw, 6, 3, def.accentColor, { rotZ: side * (-0.38 - flap), unlit: true, alpha: 0.88 });
+      }
+    } else if (m.archetype === 'sun_pharaoh_boss') {
+      host.addTorusRing(host.localToWorld(origin, m.yaw, 0, 2.48 * s, -0.18 * s), 0.68 * s, 0.09 * s, m.yaw, 0, 12, '#FDE047', { unlit: true });
+    } else if (m.archetype === 'void_colossus' || m.archetype === 'dungeon_overlord') {
       host.addTorusRing(
         host.localToWorld(origin, m.yaw, 0, 2.82 * s, 0),
         0.46 * s,
@@ -1352,7 +1508,7 @@ export function renderUnifiedMonsterMesh(
         time * 2.5,
         Math.PI / 2,
         10,
-        '#38BDF8',
+        m.archetype === 'dungeon_overlord' ? '#10B981' : '#38BDF8',
         { unlit: true }
       );
     }

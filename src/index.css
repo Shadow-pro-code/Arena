@@ -59,6 +59,12 @@
     -webkit-text-size-adjust: 100%;
   }
 
+  html[lang="en"],
+  html[dir="ltr"] {
+    --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+
   body {
     min-height: 100dvh;
     overflow-x: clip;
@@ -138,6 +144,16 @@
     linear-gradient(to left, var(--sys-primary) 0%, transparent 18%) top right / 100% 1px no-repeat,
     linear-gradient(to right, var(--sys-accent) 0%, transparent 18%) bottom left / 100% 1px no-repeat;
   opacity: 0.72;
+}
+
+[dir="ltr"] .system-window::before {
+  background:
+    linear-gradient(to right, var(--sys-primary) 0%, transparent 18%) top left / 100% 1px no-repeat,
+    linear-gradient(to left, var(--sys-accent) 0%, transparent 18%) bottom right / 100% 1px no-repeat;
+}
+
+.top-nav-active-bar {
+  bottom: 0;
 }
 
 .isekai-card,
@@ -238,14 +254,31 @@ input[type="range"].forge-slider::-webkit-slider-thumb:hover {
     height: 2.75rem !important;
     padding-top: 0.15rem !important;
     padding-bottom: 0.15rem !important;
+    gap: 0.5rem !important;
+  }
+  .landscape-hide-brand-text,
+  .landscape-hide-util {
+    display: none !important;
   }
   .landscape-phone-inline-nav {
     display: flex !important;
-    gap: 0.55rem !important;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    overflow-x: auto !important;
+    scrollbar-width: none !important;
+    justify-content: safe center !important;
+    padding-inline: 0.25rem !important;
+    gap: 0.5rem !important;
+  }
+  .landscape-phone-inline-nav::-webkit-scrollbar {
+    display: none;
   }
   .landscape-phone-nav-link {
     font-size: 0.72rem !important;
     padding-block: 0.25rem !important;
+  }
+  .top-nav-active-bar {
+    bottom: 0 !important;
   }
   .landscape-label-full {
     display: none !important;
@@ -271,6 +304,9 @@ input[type="range"].forge-slider::-webkit-slider-thumb:hover {
   }
   .landscape-span-5 {
     grid-column: span 5 / span 5 !important;
+  }
+  .landscape-span-6 {
+    grid-column: span 6 / span 6 !important;
   }
   .landscape-span-4 {
     grid-column: span 4 / span 4 !important;
@@ -314,6 +350,9 @@ input[type="range"].forge-slider::-webkit-slider-thumb:hover {
 }
 
 /* Identical compact rules when CSS-rotated landscape is active inside portrait browsers */
+[data-landscape-compact="true"] .ui-shell-container {
+  padding-block: 0.5rem !important;
+}
 [data-landscape-compact="true"] .landscape-phone-story-banner {
   height: 5.25rem !important;
 }
@@ -326,6 +365,30 @@ input[type="range"].forge-slider::-webkit-slider-thumb:hover {
 }
 [data-landscape-compact="true"] .landscape-span-5 {
   grid-column: span 5 / span 5 !important;
+}
+[data-landscape-compact="true"] .landscape-span-6 {
+  grid-column: span 6 / span 6 !important;
+}
+[data-landscape-compact="true"] .landscape-span-4 {
+  grid-column: span 4 / span 4 !important;
+}
+[data-landscape-compact="true"] .landscape-span-8 {
+  grid-column: span 8 / span 8 !important;
+}
+[data-landscape-compact="true"] .landscape-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 0.75rem !important;
+}
+[data-landscape-compact="true"] .landscape-preview-box {
+  height: clamp(165px, 46dvh, 225px) !important;
+  min-height: 165px !important;
+}
+[data-landscape-compact="true"] .landscape-svg-compact {
+  width: 8.5rem !important;
+  height: 8.5rem !important;
+}
+[data-landscape-compact="true"] .landscape-compact-header {
+  padding-bottom: 0.5rem !important;
 }
 [data-landscape-compact="true"] .landscape-modal-card {
   max-height: 100% !important;

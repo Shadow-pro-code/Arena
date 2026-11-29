@@ -1,17 +1,22 @@
 import type {
   AchievementDef,
+  ActiveGameEventDef,
   ArenaDef,
   ArenaId,
   ArenaModifierId,
   AvatarConfig,
   AvatarStats,
   BasePowerId,
+  CompanionConfig,
   ConsumableDef,
   ConsumableId,
   CraftingRecipeDef,
   CustomSkillDef,
   DailyChallengeDef,
   DailyChallengeProgress,
+  DungeonDef,
+  DungeonDifficulty,
+  DungeonId,
   GearDef,
   GearId,
   GearSetDef,
@@ -23,6 +28,7 @@ import type {
   MonsterDef,
   NpcJobDef,
   OverworldNodeDef,
+  PlayerProfile,
   PowerDef,
   PowerId,
   QuestProgress,
@@ -606,28 +612,47 @@ const STAT_SHORT_AR: Record<StatKey, string> = {
   lck: 'حظ',
 };
 
+const STAT_SHORT_EN: Record<StatKey, string> = {
+  str: 'STR',
+  agi: 'AGI',
+  vit: 'VIT',
+  int: 'INT',
+  def: 'DEF',
+  dex: 'DEX',
+  spr: 'SPR',
+  lck: 'LCK',
+};
+
 export function checkPowerRequirements(
   power: PowerDef,
   stats: AvatarStats,
-  playerLevel: number
+  playerLevel: number,
+  lang: 'ar' | 'en' = 'ar'
 ): { met: boolean; missingLabels: string[]; allLabels: string[] } {
   const missingLabels: string[] = [];
   const allLabels: string[] = [];
+  const statMap = lang === 'en' ? STAT_SHORT_EN : STAT_SHORT_AR;
   if (power.requiredLevel && power.requiredLevel > 1) {
-    const lbl = `مستوى ${power.requiredLevel}`;
+    const lbl = lang === 'en' ? `LVL ${power.requiredLevel}` : `مستوى ${power.requiredLevel}`;
     allLabels.push(lbl);
     if (playerLevel < power.requiredLevel) {
-      missingLabels.push(`${lbl} (حالي ${playerLevel})`);
+      missingLabels.push(
+        lang === 'en' ? `${lbl} (Current ${playerLevel})` : `${lbl} (حالي ${playerLevel})`
+      );
     }
   }
   if (power.statRequirements) {
     (Object.keys(power.statRequirements) as StatKey[]).forEach((k) => {
       const req = power.statRequirements![k] || 0;
       if (req <= 0) return;
-      const lbl = `${STAT_SHORT_AR[k]} ${req}`;
+      const lbl = `${statMap[k]} ${req}`;
       allLabels.push(lbl);
       if ((stats[k] || 1) < req) {
-        missingLabels.push(`${lbl} (حالي ${stats[k] || 1})`);
+        missingLabels.push(
+          lang === 'en'
+            ? `${lbl} (Current ${stats[k] || 1})`
+            : `${lbl} (حالي ${stats[k] || 1})`
+        );
       }
     });
   }
@@ -774,10 +799,11 @@ export const SKILL_SLOT_UNLOCK_COSTS: Record<
 };
 
 export const SKILL_NETWORK_NODES: SkillNetworkNodeDef[] = [
+  // CENTER CORE
   {
     id: 'node_core_awakening',
     title: 'نواة يقظة النظام',
-    description: 'نقطة الأصل في شبكة المهارات؛ ترفع كفاءة الضرر ونطاق كل المهارات تلقائياً.',
+    description: 'نقطة الأصل في الشبكة النجمية؛ تمنح +5% ضرر عام لجميع المهارات.',
     branch: 'core',
     x: 50,
     y: 50,
@@ -787,108 +813,429 @@ export const SKILL_NETWORK_NODES: SkillNetworkNodeDef[] = [
     effects: { dmgMult: 0.05 },
   },
   {
+    id: 'node_core_harmony',
+    title: 'توازن الأثير الداخلي',
+    description: 'يربط طاقة الجسم والعقل ويمنح +15 طاقة و+4% ضرر.',
+    branch: 'core',
+    x: 50,
+    y: 38,
+    requires: 'node_core_awakening',
+    costGold: 160,
+    costMarks: 4,
+    bonusLabel: '+15 طاقة · +4% ضرر',
+    effects: { bonusEnergy: 15, dmgMult: 0.04 },
+  },
+  {
+    id: 'node_core_bastion',
+    title: 'درع الجوهر المتين',
+    description: 'يزيد نطاق المهارات الدفاعية والهجومية +6% ويخفض التبريد 4%.',
+    branch: 'core',
+    x: 50,
+    y: 62,
+    requires: 'node_core_awakening',
+    costGold: 160,
+    costMarks: 4,
+    bonusLabel: '+6% مدى · -4% تبريد',
+    effects: { radiusMult: 0.06, cdrMult: 0.04 },
+  },
+
+  // NORTH-WEST BRANCH: FURY (الضراوة)
+  {
     id: 'node_fury_1',
     title: 'شعلة البطش I',
-    description: 'تصقل قوة الانفجار والضربات السحرية والقتالية بنسبة 12%.',
+    description: 'تصقل قوة الانفجار والضربات القتالية بنسبة 8%.',
     branch: 'fury',
-    x: 22,
-    y: 26,
+    x: 38,
+    y: 42,
     requires: 'node_core_awakening',
-    costGold: 220,
-    costMarks: 6,
-    bonusLabel: '+12% ضرر مهارات',
-    effects: { dmgMult: 0.12 },
+    costGold: 190,
+    costMarks: 5,
+    bonusLabel: '+8% ضرر مهارات',
+    effects: { dmgMult: 0.08 },
+  },
+  {
+    id: 'node_fury_edge',
+    title: 'نصل الاحتدام',
+    description: 'يرفع قوة الضربات المندفعة والمهارات الهجومية +9%.',
+    branch: 'fury',
+    x: 28,
+    y: 36,
+    requires: 'node_fury_1',
+    costGold: 280,
+    costMarks: 7,
+    bonusLabel: '+9% ضرر',
+    effects: { dmgMult: 0.09 },
+  },
+  {
+    id: 'node_fury_sweep',
+    title: 'اتساع موجة النار',
+    description: 'يزيد مدى المهارات القتالية +10% وضررها +5%.',
+    branch: 'fury',
+    x: 33,
+    y: 26,
+    requires: 'node_fury_1',
+    costGold: 300,
+    costMarks: 8,
+    bonusLabel: '+10% مدى · +5% ضرر',
+    effects: { radiusMult: 0.1, dmgMult: 0.05 },
   },
   {
     id: 'node_fury_2',
     title: 'غضب السيادة II',
-    description: 'يرفع ضرر جميع المهارات النشطة والمدمجة بنسبة 18% إضافية.',
+    description: 'يرفع ضرر جميع المهارات النشطة بنسبة 12% إضافية.',
     branch: 'fury',
-    x: 12,
-    y: 12,
-    requires: 'node_fury_1',
-    costGold: 520,
-    costMarks: 14,
-    bonusLabel: '+18% ضرر مهارات',
-    effects: { dmgMult: 0.18 },
+    x: 21,
+    y: 23,
+    requires: 'node_fury_edge',
+    costGold: 420,
+    costMarks: 11,
+    bonusLabel: '+12% ضرر مهارات',
+    effects: { dmgMult: 0.12 },
   },
+  {
+    id: 'node_fury_breaker',
+    title: 'كاسر دروع الزعماء',
+    description: 'يركّز طاقة السلاح لرفع ضرر المهارات +11% وتقليص تكلفتها 5%.',
+    branch: 'fury',
+    x: 13,
+    y: 30,
+    requires: 'node_fury_edge',
+    costGold: 460,
+    costMarks: 12,
+    bonusLabel: '+11% ضرر · -5% مانا',
+    effects: { dmgMult: 0.11, energyCostMult: 0.05 },
+  },
+  {
+    id: 'node_fury_inferno',
+    title: 'لهيب العاصفة الوسطى',
+    description: 'تضخيم مهارات الدمج +12% وضرر عام +8%.',
+    branch: 'fury',
+    x: 23,
+    y: 13,
+    requires: 'node_fury_sweep',
+    costGold: 540,
+    costMarks: 14,
+    bonusLabel: '+12% دمج · +8% ضرر',
+    effects: { fusionMult: 0.12, dmgMult: 0.08 },
+  },
+  {
+    id: 'node_fury_keystone',
+    title: 'تاج السيادة المشتعل (Keystone)',
+    description: 'عقدة التاج الكبرى لمسار الضراوة: +20% ضرر شامل و+14% قوة الدمج!',
+    branch: 'fury',
+    x: 10,
+    y: 12,
+    requires: 'node_fury_2',
+    costGold: 880,
+    costMarks: 24,
+    bonusLabel: '+20% ضرر · +14% دمج',
+    effects: { dmgMult: 0.2, fusionMult: 0.14 },
+  },
+
+  // NORTH-EAST BRANCH: HASTE / CHRONO (الزمن والسرعة)
   {
     id: 'node_haste_1',
     title: 'تدفق الزمن I',
-    description: 'يقلل زمن التبريد والانتظار لجميع المهارات بنسبة 10%.',
+    description: 'يقلل زمن تبريد المهارات بنسبة 7%.',
     branch: 'haste',
-    x: 78,
-    y: 26,
+    x: 62,
+    y: 42,
     requires: 'node_core_awakening',
-    costGold: 220,
-    costMarks: 6,
-    bonusLabel: '-10% وقت تبريد',
-    effects: { cdrMult: 0.1 },
+    costGold: 190,
+    costMarks: 5,
+    bonusLabel: '-7% وقت تبريد',
+    effects: { cdrMult: 0.07 },
+  },
+  {
+    id: 'node_haste_reflex',
+    title: 'ردة فعل البرق',
+    description: 'يسرّع استعادة المهارات بنسبة 6% ويضيف +12 طاقة.',
+    branch: 'haste',
+    x: 72,
+    y: 36,
+    requires: 'node_haste_1',
+    costGold: 270,
+    costMarks: 7,
+    bonusLabel: '-6% تبريد · +12 طاقة',
+    effects: { cdrMult: 0.06, bonusEnergy: 12 },
+  },
+  {
+    id: 'node_haste_mind',
+    title: 'تسريع الإدراك الذهني',
+    description: 'يعزز تقنيات الزمن ويقلل تبريدها 7% ويزيد المدى 6%.',
+    branch: 'haste',
+    x: 67,
+    y: 26,
+    requires: 'node_haste_1',
+    costGold: 310,
+    costMarks: 8,
+    bonusLabel: '-7% تبريد · +6% مدى',
+    effects: { cdrMult: 0.07, radiusMult: 0.06 },
   },
   {
     id: 'node_haste_2',
     title: 'سرعة البرق II',
-    description: 'يختصر تبريد المهارات بنسبة 14% إضافية لاستمرارية القتال.',
+    description: 'يختصر تبريد جميع المهارات بنسبة 9% إضافية.',
     branch: 'haste',
-    x: 88,
-    y: 12,
-    requires: 'node_haste_1',
-    costGold: 540,
-    costMarks: 15,
-    bonusLabel: '-14% وقت تبريد',
-    effects: { cdrMult: 0.14 },
+    x: 79,
+    y: 23,
+    requires: 'node_haste_reflex',
+    costGold: 430,
+    costMarks: 12,
+    bonusLabel: '-9% وقت تبريد',
+    effects: { cdrMult: 0.09 },
   },
+  {
+    id: 'node_haste_echo',
+    title: 'صدى الحركة المتصلة',
+    description: 'يقلل استهلاك المانا بنسبة 8% مع +6% ضرر.',
+    branch: 'haste',
+    x: 87,
+    y: 30,
+    requires: 'node_haste_reflex',
+    costGold: 460,
+    costMarks: 12,
+    bonusLabel: '-8% مانا · +6% ضرر',
+    effects: { energyCostMult: 0.08, dmgMult: 0.06 },
+  },
+  {
+    id: 'node_haste_chrono',
+    title: 'دوامة الساعات',
+    description: 'يمدد اتساع المهارات 10% ويقلل التبريد 6%.',
+    branch: 'haste',
+    x: 77,
+    y: 13,
+    requires: 'node_haste_mind',
+    costGold: 550,
+    costMarks: 15,
+    bonusLabel: '+10% مدى · -6% تبريد',
+    effects: { radiusMult: 0.1, cdrMult: 0.06 },
+  },
+  {
+    id: 'node_haste_keystone',
+    title: 'ساعة الأزل الكبرى (Keystone)',
+    description: 'عقدة التاج لمسار الزمن: -14% تبريد إضافي و+12% ضرر!',
+    branch: 'haste',
+    x: 90,
+    y: 12,
+    requires: 'node_haste_2',
+    costGold: 900,
+    costMarks: 25,
+    bonusLabel: '-14% تبريد · +12% ضرر',
+    effects: { cdrMult: 0.14, dmgMult: 0.12 },
+  },
+
+  // SOUTH-WEST BRANCH: ETHER & MANA (الأثير والمانا)
   {
     id: 'node_ether_1',
     title: 'ينبوع الأثير I',
-    description: 'يزيد الحد الأقصى لطاقة البطل بمقدار +25 نقطة طاقة.',
+    description: 'يزيد الحد الأقصى للمانا بمقدار +25 نقطة.',
     branch: 'ether',
-    x: 22,
-    y: 74,
+    x: 38,
+    y: 58,
     requires: 'node_core_awakening',
-    costGold: 240,
-    costMarks: 7,
-    bonusLabel: '+25 طاقة قصوى',
+    costGold: 200,
+    costMarks: 5,
+    bonusLabel: '+25 مانا قصوى',
     effects: { bonusEnergy: 25 },
+  },
+  {
+    id: 'node_ether_flow',
+    title: 'انسياب البلورات',
+    description: 'يخفض تكلفة المانا بنسبة 9% ويرفع السعة +15.',
+    branch: 'ether',
+    x: 28,
+    y: 64,
+    requires: 'node_ether_1',
+    costGold: 280,
+    costMarks: 7,
+    bonusLabel: '-9% مانا · +15 سعة',
+    effects: { energyCostMult: 0.09, bonusEnergy: 15 },
+  },
+  {
+    id: 'node_ether_prism',
+    title: 'منشور الطاقة النقي',
+    description: 'يزيد مدى المهارات السحرية 10% وضررها 7%.',
+    branch: 'ether',
+    x: 33,
+    y: 74,
+    requires: 'node_ether_1',
+    costGold: 320,
+    costMarks: 8,
+    bonusLabel: '+10% مدى · +7% ضرر',
+    effects: { radiusMult: 0.1, dmgMult: 0.07 },
   },
   {
     id: 'node_ether_2',
     title: 'كفاءة البلورات II',
-    description: 'يخفض استهلاك الطاقة لكل المهارات بنسبة 18%.',
+    description: 'يخفض استهلاك المانا لكل المهارات بنسبة 12%.',
     branch: 'ether',
-    x: 12,
-    y: 88,
-    requires: 'node_ether_1',
-    costGold: 560,
-    costMarks: 16,
-    bonusLabel: '-18% استهلاك طاقة',
-    effects: { energyCostMult: 0.18 },
+    x: 21,
+    y: 77,
+    requires: 'node_ether_flow',
+    costGold: 440,
+    costMarks: 12,
+    bonusLabel: '-12% استهلاك مانا',
+    effects: { energyCostMult: 0.12 },
   },
+  {
+    id: 'node_ether_well',
+    title: 'بئر السحر الأزلي',
+    description: 'يزيد المانا القصوى +35 نقطة وضرر المهارات +8%.',
+    branch: 'ether',
+    x: 13,
+    y: 70,
+    requires: 'node_ether_flow',
+    costGold: 470,
+    costMarks: 13,
+    bonusLabel: '+35 مانا · +8% ضرر',
+    effects: { bonusEnergy: 35, dmgMult: 0.08 },
+  },
+  {
+    id: 'node_ether_nova',
+    title: 'نجم الأثير المشع',
+    description: 'يوسّع انفجار التعاويذ +12% ويخفض التبريد 5%.',
+    branch: 'ether',
+    x: 23,
+    y: 87,
+    requires: 'node_ether_prism',
+    costGold: 560,
+    costMarks: 15,
+    bonusLabel: '+12% مدى · -5% تبريد',
+    effects: { radiusMult: 0.12, cdrMult: 0.05 },
+  },
+  {
+    id: 'node_ether_keystone',
+    title: 'قلب المحيط الأثيري (Keystone)',
+    description: 'عقدة التاج لمسار الأثير: +50 مانا قصوى و-12% استهلاك و+14% ضرر!',
+    branch: 'ether',
+    x: 10,
+    y: 88,
+    requires: 'node_ether_2',
+    costGold: 920,
+    costMarks: 26,
+    bonusLabel: '+50 مانا · -12% تكلفة',
+    effects: { bonusEnergy: 50, energyCostMult: 0.12, dmgMult: 0.14 },
+  },
+
+  // SOUTH-EAST BRANCH: FUSION & BASTION (الدمج والنطاق)
   {
     id: 'node_fusion_1',
     title: 'رنين المهارات I',
-    description: 'يوسّع نطاق تأثير جميع المهارات بنسبة 16%.',
+    description: 'يوسّع نطاق تأثير جميع المهارات بنسبة 12%.',
     branch: 'fusion',
-    x: 78,
-    y: 74,
+    x: 62,
+    y: 58,
     requires: 'node_core_awakening',
-    costGold: 260,
+    costGold: 210,
+    costMarks: 6,
+    bonusLabel: '+12% مدى التأثير',
+    effects: { radiusMult: 0.12 },
+  },
+  {
+    id: 'node_fusion_link',
+    title: 'رابط العناصر الثنائي',
+    description: 'يرفع ضرر مهارات الدمج +14% والضرر العام +6%.',
+    branch: 'fusion',
+    x: 72,
+    y: 64,
+    requires: 'node_fusion_1',
+    costGold: 300,
     costMarks: 8,
-    bonusLabel: '+16% مدى التأثير',
-    effects: { radiusMult: 0.16 },
+    bonusLabel: '+14% دمج · +6% ضرر',
+    effects: { fusionMult: 0.14, dmgMult: 0.06 },
+  },
+  {
+    id: 'node_fusion_ward',
+    title: 'حصن الرون الموسّع',
+    description: 'يزيد نطاق المهارات +12% ويوفر +20 مانا قصوى.',
+    branch: 'fusion',
+    x: 67,
+    y: 74,
+    requires: 'node_fusion_1',
+    costGold: 330,
+    costMarks: 9,
+    bonusLabel: '+12% مدى · +20 مانا',
+    effects: { radiusMult: 0.12, bonusEnergy: 20 },
   },
   {
     id: 'node_fusion_master',
-    title: 'سيادة الدمج الأسطورية II',
-    description: 'يرفع قوة المهارات المدمجة بنسبة +26% ويمنح +10% ضرر عام.',
+    title: 'سيادة الدمج المتقدمة II',
+    description: 'يرفع قوة المهارات المدمجة +18% ويمنح +8% ضرر عام.',
     branch: 'fusion',
-    x: 88,
+    x: 79,
+    y: 77,
+    requires: 'node_fusion_link',
+    costGold: 480,
+    costMarks: 14,
+    bonusLabel: '+18% قوة الدمج',
+    effects: { fusionMult: 0.18, dmgMult: 0.08 },
+  },
+  {
+    id: 'node_fusion_cataclysm',
+    title: 'كارثة التناغم الرباعي',
+    description: 'يضاعف سعة الهالة +15% ويقلص تبريد الدمج 7%.',
+    branch: 'fusion',
+    x: 87,
+    y: 70,
+    requires: 'node_fusion_link',
+    costGold: 520,
+    costMarks: 15,
+    bonusLabel: '+15% مدى · -7% تبريد',
+    effects: { radiusMult: 0.15, cdrMult: 0.07 },
+  },
+  {
+    id: 'node_fusion_omni',
+    title: 'تجمع الكواكب',
+    description: 'يخفض تكلفة المانا 8% ويرفع قوة الدمج 15%.',
+    branch: 'fusion',
+    x: 77,
+    y: 87,
+    requires: 'node_fusion_ward',
+    costGold: 600,
+    costMarks: 17,
+    bonusLabel: '+15% دمج · -8% مانا',
+    effects: { fusionMult: 0.15, energyCostMult: 0.08 },
+  },
+  {
+    id: 'node_fusion_keystone',
+    title: 'عرش الخلق والدمج المطلق (Keystone)',
+    description: 'عقدة التاج الكبرى لمسار الدمج: +28% قوة الدمج و+15% ضرر عام و+15% مدى!',
+    branch: 'fusion',
+    x: 90,
     y: 88,
-    requires: 'node_fusion_1',
-    costGold: 720,
-    costMarks: 22,
-    bonusLabel: '+26% قوة الدمج',
-    effects: { fusionMult: 0.26, dmgMult: 0.1 },
+    requires: 'node_fusion_master',
+    costGold: 980,
+    costMarks: 28,
+    bonusLabel: '+28% دمج · +15% ضرر',
+    effects: { fusionMult: 0.28, dmgMult: 0.15, radiusMult: 0.15 },
+  },
+  // EXTRA BRIDGE NODES
+  {
+    id: 'node_bridge_north',
+    title: 'قوس الصاعقة الشمالي',
+    description: 'يربط الضراوة بالزمن: +8% ضرر و-5% تبريد.',
+    branch: 'core',
+    x: 50,
+    y: 20,
+    requires: 'node_core_harmony',
+    costGold: 360,
+    costMarks: 10,
+    bonusLabel: '+8% ضرر · -5% تبريد',
+    effects: { dmgMult: 0.08, cdrMult: 0.05 },
+  },
+  {
+    id: 'node_bridge_south',
+    title: 'مذبح التوازن السفلي',
+    description: 'يربط الأثير بالدمج: +25 مانا و+12% دمج.',
+    branch: 'core',
+    x: 50,
+    y: 80,
+    requires: 'node_core_bastion',
+    costGold: 360,
+    costMarks: 10,
+    bonusLabel: '+25 مانا · +12% دمج',
+    effects: { bonusEnergy: 25, fusionMult: 0.12 },
   },
 ];
 
@@ -1303,6 +1650,12 @@ export const ARENAS: Record<ArenaId, ArenaDef & { id: ArenaId }> = {
     ambientParticleColor: '#FBBF24',
     hazardType: 'none',
     rewardMultiplier: 1.08,
+    recommendedPower: 220,
+    totalWaves: 5,
+    continentRegionId: 'haven_village',
+    worldCoord: { x: 0, z: -40 },
+    monsterPool: ['ash_stalker', 'wraith_knight', 'obsidian_golem'],
+    bossArchetype: 'void_colossus',
     pillars: [
       { x: -22.5, z: -22.5, radius: 1.75, height: 7.2, style: 'column' },
       { x: 22.5, z: -22.5, radius: 1.75, height: 7.2, style: 'column' },
@@ -1394,6 +1747,12 @@ export const ARENAS: Record<ArenaId, ArenaDef & { id: ArenaId }> = {
     ambientParticleColor: '#FB923C',
     hazardType: 'lava_vents',
     rewardMultiplier: 1.28,
+    recommendedPower: 380,
+    totalWaves: 5,
+    continentRegionId: 'dragon_ridge',
+    worldCoord: { x: -368, z: 86 },
+    monsterPool: ['ember_imp', 'obsidian_golem', 'crimson_drake'],
+    bossArchetype: 'magma_boss',
     pillars: [
       { x: -24.0, z: 0, radius: 1.8, height: 7.4, style: 'obsidian' },
       { x: 24.0, z: 0, radius: 1.8, height: 7.4, style: 'obsidian' },
@@ -1485,6 +1844,12 @@ export const ARENAS: Record<ArenaId, ArenaDef & { id: ArenaId }> = {
     ambientParticleColor: '#E0F2FE',
     hazardType: 'frost_pulse',
     rewardMultiplier: 1.18,
+    recommendedPower: 310,
+    totalWaves: 5,
+    continentRegionId: 'frost_peaks',
+    worldCoord: { x: -280, z: -426 },
+    monsterPool: ['frost_wolf', 'frost_specter', 'crystal_golem'],
+    bossArchetype: 'glacier_wyrm_boss',
     pillars: [
       { x: -22.5, z: -22.5, radius: 1.65, height: 7.6, style: 'ice' },
       { x: 22.5, z: -22.5, radius: 1.65, height: 7.6, style: 'ice' },
@@ -1576,6 +1941,12 @@ export const ARENAS: Record<ArenaId, ArenaDef & { id: ArenaId }> = {
     ambientParticleColor: '#FCD34D',
     hazardType: 'sand_gust',
     rewardMultiplier: 1.15,
+    recommendedPower: 280,
+    totalWaves: 5,
+    continentRegionId: 'forgotten_ruins',
+    worldCoord: { x: 356, z: -20 },
+    monsterPool: ['sand_scorpion', 'mummy_sentinel', 'ember_imp'],
+    bossArchetype: 'sun_pharaoh_boss',
     pillars: [
       { x: -25.0, z: -16.0, radius: 1.7, height: 8.0, style: 'obelisk' },
       { x: 25.0, z: -16.0, radius: 1.7, height: 8.0, style: 'obelisk' },
@@ -1649,6 +2020,12 @@ export const ARENAS: Record<ArenaId, ArenaDef & { id: ArenaId }> = {
     ambientParticleColor: '#FDE68A',
     hazardType: 'none',
     rewardMultiplier: 1.22,
+    recommendedPower: 360,
+    totalWaves: 5,
+    continentRegionId: 'arcane_observatory',
+    worldCoord: { x: 308, z: 286 },
+    monsterPool: ['crystal_golem', 'wraith_knight', 'storm_harpy'],
+    bossArchetype: 'dungeon_overlord',
     pillars: [
       { x: -24.0, z: -24.0, radius: 1.55, height: 8.0, style: 'column' },
       { x: 24.0, z: -24.0, radius: 1.55, height: 8.0, style: 'column' },
@@ -1742,6 +2119,12 @@ export const ARENAS: Record<ArenaId, ArenaDef & { id: ArenaId }> = {
     ambientParticleColor: '#C084FC',
     hazardType: 'frost_pulse',
     rewardMultiplier: 1.35,
+    recommendedPower: 480,
+    totalWaves: 5,
+    continentRegionId: 'crystal_lake',
+    worldCoord: { x: 68, z: 355 },
+    monsterPool: ['abyssal_mage', 'shadow_reaper', 'crimson_drake', 'obsidian_golem'],
+    bossArchetype: 'void_colossus',
     pillars: [
       { x: -27.0, z: -27.0, radius: 1.85, height: 8.6, style: 'obsidian' },
       { x: 27.0, z: -27.0, radius: 1.85, height: 8.6, style: 'obsidian' },
@@ -1879,6 +2262,30 @@ export const NPC_JOBS: Record<string, NpcJobDef> = {
     rewardGems: 10,
     rewardXp: 280,
   },
+  job_crypt_clear: {
+    id: 'job_crypt_clear',
+    npcId: 'npc_tariq',
+    title: 'تطهير مداخل المغارات العتيقة',
+    description: 'اهزم 8 من وحوش الأطلال والمغارات في شرق القارة لفتح سراديب الكنوز.',
+    kind: 'hunt_monsters',
+    target: 8,
+    rewardGold: 420,
+    rewardGuildMarks: 10,
+    rewardGems: 12,
+    rewardXp: 300,
+  },
+  job_companion_bond: {
+    id: 'job_companion_bond',
+    npcId: 'npc_elina',
+    title: 'أزهار ترابط المرافق',
+    description: 'اجمع 4 أعشاب أثيرية لتقوية انسجام مرافقك القتالي في الساحات والمغارات.',
+    kind: 'gather_herb',
+    target: 4,
+    rewardGold: 340,
+    rewardGuildMarks: 9,
+    rewardGems: 9,
+    rewardXp: 260,
+  },
 };
 
 export const NPC_JOB_LIST: NpcJobDef[] = Object.values(NPC_JOBS);
@@ -1886,58 +2293,93 @@ export const NPC_JOB_LIST: NpcJobDef[] = Object.values(NPC_JOBS);
 // Build Rich Overworld Scenery & Nodes for the 1400m (radius: 700m, 100x area!) Continent
 function generateOverworldScenery(): SceneryPropDef[] {
   const props: SceneryPropDef[] = [
-    // Haven Village Central Sanctuary (0,0)
-    { id: 'fountain_main', kind: 'fountain', x: 0, z: 0, scale: 1.4 },
-    { id: 'house_nw', kind: 'cottage', x: -16, z: -14, scale: 1.25, rotY: 0.75, color: '#D8CFC2', accentColor: '#991B1B' },
-    { id: 'house_ne', kind: 'cottage', x: 16, z: -14, scale: 1.2, rotY: -0.75, color: '#D8CFC2', accentColor: '#1D4E7A' },
-    { id: 'house_sw', kind: 'cottage', x: -16, z: 14, scale: 1.15, rotY: 2.35, color: '#CBBFA9', accentColor: '#B45309' },
-    { id: 'house_se', kind: 'cottage', x: 16, z: 14, scale: 1.15, rotY: -2.35, color: '#D8CFC2', accentColor: '#0F6A52' },
-    { id: 'house_guild', kind: 'cottage', x: 0, z: -23, scale: 1.45, rotY: 0, color: '#E2D9C8', accentColor: '#C9841A' },
-    { id: 'camp_orion', kind: 'campfire', x: 7.5, z: -6.5, scale: 1.05 },
-    { id: 'camp_bronn', kind: 'campfire', x: -12.5, z: 5.5, scale: 1.15 },
+    // Haven Sanctuary Expanded Capital (0,0, safeRadius: 78m) - Enterable Buildings + Residential Quarter
+    { id: 'fountain_main', kind: 'fountain', x: 0, z: 0, scale: 1.55 },
+    { id: 'house_nw', kind: 'cottage', x: -28, z: -20, scale: 1.35, rotY: 0.75, color: '#D8CFC2', accentColor: '#991B1B', buildingId: 'bld_haven_smith', interiorKind: 'blacksmith', cityId: 'haven_sanctuary' },
+    { id: 'house_ne', kind: 'cottage', x: 28, z: -20, scale: 1.3, rotY: -0.75, color: '#D8CFC2', accentColor: '#1D4E7A', buildingId: 'bld_haven_shop', interiorKind: 'bag_shop', cityId: 'haven_sanctuary' },
+    { id: 'house_sw', kind: 'cottage', x: -28, z: 22, scale: 1.25, rotY: 2.35, color: '#CBBFA9', accentColor: '#B45309', buildingId: 'bld_haven_inn', interiorKind: 'inn', cityId: 'haven_sanctuary' },
+    { id: 'house_se', kind: 'cottage', x: 28, z: 22, scale: 1.25, rotY: -2.35, color: '#D8CFC2', accentColor: '#0F6A52', buildingId: 'bld_haven_arcane', interiorKind: 'arcane_tower', cityId: 'haven_sanctuary' },
+    { id: 'house_guild', kind: 'cottage', x: 0, z: -36, scale: 1.55, rotY: 0, color: '#E2D9C8', accentColor: '#C9841A', buildingId: 'bld_haven_guild', interiorKind: 'guild_hall', cityId: 'haven_sanctuary' },
+    // Outer Haven residential homes & park avenues
+    { id: 'haven_cottage_w1', kind: 'cottage', x: -46, z: -8, scale: 1.05, rotY: 1.5, color: '#CBD5E1', accentColor: '#475569', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_e1', kind: 'cottage', x: 46, z: -8, scale: 1.05, rotY: -1.5, color: '#D8CFC2', accentColor: '#3F6212', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_sw2', kind: 'cottage', x: -42, z: 42, scale: 1.08, rotY: 2.4, color: '#CBBFA9', accentColor: '#92400E', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_se2', kind: 'cottage', x: 42, z: 42, scale: 1.08, rotY: -2.4, color: '#CBD5E1', accentColor: '#0369A1', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_nw2', kind: 'cottage', x: -42, z: -42, scale: 1.02, rotY: 0.8, color: '#D6D3D1', accentColor: '#7C2D12', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_ne2', kind: 'cottage', x: 42, z: -42, scale: 1.02, rotY: -0.8, color: '#E2D9C8', accentColor: '#0F766E', cityId: 'haven_sanctuary' },
+    { id: 'haven_park_tree_1', kind: 'oak_tree', x: -16, z: -46, scale: 1.2 },
+    { id: 'haven_park_tree_2', kind: 'oak_tree', x: 16, z: -46, scale: 1.2 },
+    { id: 'haven_park_tree_3', kind: 'pine_tree', x: -50, z: 18, scale: 1.25 },
+    { id: 'haven_park_tree_4', kind: 'pine_tree', x: 50, z: 18, scale: 1.25 },
+    { id: 'haven_park_tree_5', kind: 'oak_tree', x: -14, z: 48, scale: 1.2 },
+    { id: 'haven_park_tree_6', kind: 'oak_tree', x: 14, z: 48, scale: 1.2 },
+    { id: 'camp_orion', kind: 'campfire', x: 12, z: -10, scale: 1.1 },
+    { id: 'camp_bronn', kind: 'campfire', x: -19, z: 12, scale: 1.15 },
+
+    // City 2: Crystal Harbor (45, 310)
+    { id: 'harbor_exchange', kind: 'cottage', x: 45, z: 304, scale: 1.32, rotY: 0, color: '#CBD5E1', accentColor: '#0284C7', buildingId: 'bld_harbor_exchange', interiorKind: 'bag_shop', cityId: 'crystal_harbor' },
+    { id: 'harbor_inn', kind: 'cottage', x: 62, z: 316, scale: 1.28, rotY: -1.1, color: '#E2E8F0', accentColor: '#D97706', buildingId: 'bld_harbor_inn', interiorKind: 'inn', cityId: 'crystal_harbor' },
+    { id: 'harbor_fountain', kind: 'fountain', x: 52, z: 314, scale: 1.05 },
+    { id: 'harbor_torch_w', kind: 'torch_stand', x: 35, z: 308, scale: 1.05, accentColor: '#38BDF8' },
+
+    // City 3: Ironforge Bastion (-335, 38)
+    { id: 'ironforge_smithy', kind: 'cottage', x: -345, z: 30, scale: 1.38, rotY: 0.7, color: '#78716C', accentColor: '#EA580C', buildingId: 'bld_ironforge_smithy', interiorKind: 'blacksmith', cityId: 'ironforge_bastion' },
+    { id: 'ironforge_camp', kind: 'campfire', x: -332, z: 40, scale: 1.25 },
+    { id: 'ironforge_torch', kind: 'torch_stand', x: -322, z: 32, scale: 1.1, accentColor: '#F97316' },
+
+    // City 4: Frostwatch Citadel (-245, -390)
+    { id: 'frostwatch_hall', kind: 'cottage', x: -252, z: -382, scale: 1.38, rotY: 0.4, color: '#CBD5E1', accentColor: '#0369A1', buildingId: 'bld_frostwatch_hall', interiorKind: 'guild_hall', cityId: 'frostwatch_citadel' },
+    { id: 'frostwatch_camp', kind: 'campfire', x: -240, z: -392, scale: 1.2 },
+    { id: 'frostwatch_torch', kind: 'torch_stand', x: -232, z: -385, scale: 1.1, accentColor: '#7DD3FC' },
   ];
 
-  // Whispering Meadow & Haven outskirts trees
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2;
-    const dist = 58 + (i % 4) * 26;
+  // Whispering Meadow & Haven outskirts mixed oaks & pines (cleared outside 86m Haven wall)
+  for (let i = 0; i < 34; i++) {
+    const a = (i / 34) * Math.PI * 2;
+    const dist = 94 + (i % 4) * 28;
+    const tx = Math.round(Math.cos(a) * dist);
+    const tz = Math.round(Math.sin(a) * dist - 40);
+    if (Math.hypot(tx, tz) < 86) continue;
     props.push({
       id: `meadow_tree_${i}`,
-      kind: 'pine_tree',
-      x: Math.round(Math.cos(a) * dist),
-      z: Math.round(Math.sin(a) * dist - 40),
-      scale: 1.25 + (i % 3) * 0.2,
+      kind: i % 2 === 0 ? 'oak_tree' : 'pine_tree',
+      x: tx,
+      z: tz,
+      scale: 1.25 + (i % 3) * 0.22,
     });
   }
 
-  // Northern Emerald Forest (-180, -340) dense pine grove
-  for (let i = 0; i < 42; i++) {
+  // Northern Emerald Forest (-180, -340) dense oak & pine woods
+  for (let i = 0; i < 58; i++) {
     const a = i * 2.39996;
-    const r = 18 + Math.sqrt(i + 1) * 18;
+    const r = 18 + Math.sqrt(i + 1) * 19;
+    const px = Math.round(-180 + Math.cos(a) * r);
+    const pz = Math.round(-340 + Math.sin(a) * r);
+    if (Math.hypot(px - (-245), pz - (-390)) < 26) continue;
     props.push({
       id: `forest_tree_${i}`,
-      kind: i % 9 === 0 ? 'campfire' : 'pine_tree',
-      x: Math.round(-180 + Math.cos(a) * r),
-      z: Math.round(-340 + Math.sin(a) * r),
-      scale: 1.35 + (i % 4) * 0.2,
+      kind: i % 11 === 0 ? 'campfire' : i % 3 === 0 ? 'pine_tree' : 'oak_tree',
+      x: px,
+      z: pz,
+      scale: 1.35 + (i % 4) * 0.22,
     });
   }
 
   // Silver River & Mines (175, -240)
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 20; i++) {
     const a = i * 1.9;
-    const r = 16 + (i % 6) * 16;
+    const r = 20 + (i % 6) * 16;
     props.push({
       id: `river_prop_${i}`,
-      kind: i % 2 === 0 ? 'boulder' : 'pine_tree',
+      kind: i % 3 === 0 ? 'boulder' : i % 3 === 1 ? 'oak_tree' : 'pine_tree',
       x: Math.round(175 + Math.cos(a) * r),
       z: Math.round(-240 + Math.sin(a) * r),
       scale: 1.3 + (i % 3) * 0.25,
-      color: i % 2 === 0 ? '#64748B' : undefined,
+      color: i % 3 === 0 ? '#64748B' : undefined,
     });
   }
 
-  // Forgotten Ruins (360, -40) ancient columns & cottages
+  // Forgotten Ruins (360, -40) ancient columns
   for (let i = 0; i < 20; i++) {
     const a = (i / 20) * Math.PI * 2;
     const r = 20 + (i % 3) * 32;
@@ -1950,15 +2392,18 @@ function generateOverworldScenery(): SceneryPropDef[] {
     });
   }
 
-  // Crystal Lake (40, 340) shimmering crystals & pines
+  // Crystal Lake (40, 340) shimmering crystals & pines (cleared around Harbor)
   for (let i = 0; i < 22; i++) {
     const a = (i / 22) * Math.PI * 2;
-    const r = 24 + (i % 4) * 24;
+    const r = 34 + (i % 4) * 24;
+    const px = Math.round(40 + Math.cos(a) * r);
+    const pz = Math.round(340 + Math.sin(a) * r);
+    if (Math.hypot(px - 45, pz - 310) < 24) continue;
     props.push({
       id: `lake_prop_${i}`,
       kind: i % 2 === 0 ? 'crystal_cluster' : 'pine_tree',
-      x: Math.round(40 + Math.cos(a) * r),
-      z: Math.round(340 + Math.sin(a) * r),
+      x: px,
+      z: pz,
       scale: 1.35 + (i % 3) * 0.2,
       color: i % 2 === 0 ? '#38BDF8' : undefined,
     });
@@ -1978,32 +2423,88 @@ function generateOverworldScenery(): SceneryPropDef[] {
     });
   }
 
-  // Dragon Ridge (-390, 60) volcanic rocks
+  // Dragon Ridge (-390, 60) volcanic rocks (cleared around Ironforge)
   for (let i = 0; i < 24; i++) {
     const a = i * 2.1;
-    const r = 20 + (i % 5) * 24;
+    const r = 24 + (i % 5) * 24;
+    const px = Math.round(-390 + Math.cos(a) * r);
+    const pz = Math.round(60 + Math.sin(a) * r);
+    if (Math.hypot(px - (-335), pz - 38) < 24) continue;
     props.push({
       id: `dragon_prop_${i}`,
       kind: i % 6 === 0 ? 'campfire' : 'boulder',
-      x: Math.round(-390 + Math.cos(a) * r),
-      z: Math.round(60 + Math.sin(a) * r),
+      x: px,
+      z: pz,
       scale: 1.45 + (i % 3) * 0.25,
       color: '#3A2A2D',
     });
   }
 
-  // Frost Peaks (-280, -440)
-  for (let i = 0; i < 20; i++) {
+  // Frost Peaks (-280, -440) frost pines & ice crystals
+  for (let i = 0; i < 26; i++) {
     const a = i * 1.7;
-    const r = 20 + (i % 4) * 26;
+    const r = 24 + (i % 4) * 26;
+    const px = Math.round(-280 + Math.cos(a) * r);
+    const pz = Math.round(-440 + Math.sin(a) * r);
+    if (Math.hypot(px - (-245), pz - (-390)) < 24) continue;
     props.push({
       id: `frost_prop_${i}`,
-      kind: i % 2 === 0 ? 'crystal_cluster' : 'boulder',
-      x: Math.round(-280 + Math.cos(a) * r),
-      z: Math.round(-440 + Math.sin(a) * r),
+      kind: i % 2 === 0 ? 'frost_pine' : 'crystal_cluster',
+      x: px,
+      z: pz,
       scale: 1.45,
-      color: i % 2 === 0 ? '#7DD3FC' : '#475569',
+      color: i % 2 === 0 ? '#93C5FD' : '#7DD3FC',
     });
+  }
+
+  // Bridges, Cliff Spires, Torch Stands & Real Dungeon Gates
+  props.push(
+    { id: 'bridge_north_meadow', kind: 'stone_bridge', x: 0, z: -102, scale: 1.2, rotY: 0, color: '#64748B', accentColor: '#E6B85C' },
+    { id: 'bridge_south_lake', kind: 'stone_bridge', x: 42, z: 268, scale: 1.25, rotY: 0.2, color: '#475569', accentColor: '#38BDF8' },
+    { id: 'bridge_silver_river', kind: 'stone_bridge', x: 165, z: -220, scale: 1.3, rotY: 0.55, color: '#64748B', accentColor: '#F59E0B' },
+    { id: 'bridge_frostwatch', kind: 'stone_bridge', x: -210, z: -380, scale: 1.25, rotY: -0.4, color: '#475569', accentColor: '#7DD3FC' },
+    { id: 'bridge_east_ruins', kind: 'stone_bridge', x: 185, z: -28, scale: 1.2, rotY: Math.PI / 2, color: '#57534E', accentColor: '#E6B85C' },
+    { id: 'cliff_nw_1', kind: 'cliff_spire', x: -120, z: -220, scale: 2.2, color: '#334155', accentColor: '#10B981' },
+    { id: 'cliff_west_1', kind: 'cliff_spire', x: -290, z: 30, scale: 2.6, color: '#3B2524', accentColor: '#F97316' },
+    { id: 'cliff_frost_1', kind: 'cliff_spire', x: -210, z: -435, scale: 2.4, color: '#3B5978', accentColor: '#7DD3FC' },
+    { id: 'cliff_east_1', kind: 'cliff_spire', x: 295, z: 120, scale: 2.1, color: '#3E4756', accentColor: '#A855F7' },
+    { id: 'torch_haven_n', kind: 'torch_stand', x: -8, z: -66, scale: 1.15, accentColor: '#F59E0B' },
+    { id: 'torch_haven_n2', kind: 'torch_stand', x: 8, z: -66, scale: 1.15, accentColor: '#F59E0B' },
+    { id: 'torch_haven_s', kind: 'torch_stand', x: 8, z: 66, scale: 1.15, accentColor: '#38BDF8' },
+    { id: 'torch_haven_s2', kind: 'torch_stand', x: -8, z: 66, scale: 1.15, accentColor: '#38BDF8' },
+    { id: 'torch_haven_w', kind: 'torch_stand', x: -66, z: -6, scale: 1.15, accentColor: '#F97316' },
+    { id: 'torch_haven_e', kind: 'torch_stand', x: 66, z: -6, scale: 1.15, accentColor: '#E6B85C' },
+    { id: 'torch_plaza_1', kind: 'torch_stand', x: -14, z: -14, scale: 1.05, accentColor: '#E6B85C' },
+    { id: 'torch_plaza_2', kind: 'torch_stand', x: 14, z: 14, scale: 1.05, accentColor: '#E6B85C' },
+    { id: 'dungeon_gate_crypt', kind: 'dungeon_gate', x: 265, z: -42, scale: 1.4, rotY: -Math.PI / 2, color: '#1E293B', accentColor: '#10B981', dungeonId: 'bone_crypt' },
+    { id: 'dungeon_gate_crystal', kind: 'dungeon_gate', x: 95, z: 270, scale: 1.4, rotY: 0.4, color: '#172554', accentColor: '#38BDF8', dungeonId: 'crystal_cavern' },
+    { id: 'dungeon_gate_abyss', kind: 'dungeon_gate', x: -305, z: 88, scale: 1.5, rotY: 1.1, color: '#2E1065', accentColor: '#A855F7', dungeonId: 'abyss_vault' },
+  );
+
+  // Organized Continental Road Lanterns radiating from Haven Sanctuary (0,0) to Cities & Regions
+  const roadRoutes: { tx: number; tz: number; steps: number; color: string; prefix: string }[] = [
+    { prefix: 'road_n', tx: 0, tz: -148, steps: 3, color: '#22C55E' },
+    { prefix: 'road_nw', tx: -235, tz: -375, steps: 6, color: '#7DD3FC' },
+    { prefix: 'road_s', tx: 42, tz: 290, steps: 5, color: '#38BDF8' },
+    { prefix: 'road_w', tx: -320, tz: 36, steps: 5, color: '#F97316' },
+    { prefix: 'road_e', tx: 330, tz: -24, steps: 5, color: '#E6B85C' },
+    { prefix: 'road_se', tx: 290, tz: 270, steps: 5, color: '#A855F7' },
+  ];
+  for (const rt of roadRoutes) {
+    for (let s = 1; s <= rt.steps; s++) {
+      const t = s / (rt.steps + 0.5);
+      const rx = Math.round(rt.tx * t);
+      const rz = Math.round(rt.tz * t);
+      if (Math.hypot(rx, rz) < 82) continue;
+      props.push({
+        id: `${rt.prefix}_${s}`,
+        kind: 'torch_stand',
+        x: rx + (s % 2 === 0 ? 4 : -4),
+        z: rz,
+        scale: 1.0,
+        accentColor: rt.color,
+      });
+    }
   }
 
   return props;
@@ -2011,7 +2512,7 @@ function generateOverworldScenery(): SceneryPropDef[] {
 
 const OVERWORLD_NODES: OverworldNodeDef[] = [
   // Herbs in Whispering Meadow & Emerald Forest
-  { id: 'node_herb_1', kind: 'herb', label: 'عشبة القمر', x: -18, z: -72, regionId: 'whispering_meadow', color: '#10B981' },
+  { id: 'node_herb_1', kind: 'herb', label: 'عشبة القمر', x: -24, z: -108, regionId: 'whispering_meadow', color: '#10B981' },
   { id: 'node_herb_2', kind: 'herb', label: 'عشبة القمر', x: 24, z: -115, regionId: 'whispering_meadow', color: '#10B981' },
   { id: 'node_herb_3', kind: 'herb', label: 'عشبة القمر', x: -45, z: -158, regionId: 'whispering_meadow', color: '#22C55E' },
   { id: 'node_herb_4', kind: 'herb', label: 'عشبة الزمرد', x: -140, z: -280, regionId: 'emerald_forest', color: '#22C55E' },
@@ -2070,11 +2571,11 @@ export const OVERWORLD_MAP: ArenaDef = {
       id: 'ow_plaza',
       x: 0,
       z: 0,
-      radius: 13.5,
+      radius: 17.5,
       height: 0.48,
       color: '#465264',
       trimColor: '#E6B85C',
-      label: 'ساحة ملاذ المسافرين ونقابة المغامرين',
+      label: 'ساحة مدينة الملاذ الآمنة ونقابة المغامرين',
     },
     {
       id: 'ow_meadow_outpost',
@@ -2158,11 +2659,38 @@ export const OVERWORLD_MAP: ArenaDef = {
     {
       id: 'ow_crystal_water',
       x: 40,
-      z: 345,
+      z: 365,
       radius: 58.0,
       kind: 'water_lake',
       label: 'بحيرة الكريستال',
       color: '#0EA5E9',
+    },
+    {
+      id: 'ow_silver_river_water',
+      x: 175,
+      z: -240,
+      radius: 42.0,
+      kind: 'water_lake',
+      label: 'ضفاف النهر الفضي',
+      color: '#0284C7',
+    },
+    {
+      id: 'ow_whispering_pond',
+      x: -65,
+      z: -165,
+      radius: 26.0,
+      kind: 'water_lake',
+      label: 'بركة الغسق الصافية',
+      color: '#38BDF8',
+    },
+    {
+      id: 'ow_frost_spring',
+      x: -265,
+      z: -435,
+      radius: 30.0,
+      kind: 'ice_patch',
+      label: 'بحيرات قمم الصقيع',
+      color: '#7DD3FC',
     },
     {
       id: 'ow_dragon_ash',
@@ -2176,7 +2704,7 @@ export const OVERWORLD_MAP: ArenaDef = {
     {
       id: 'ow_speed_road_n',
       x: 0,
-      z: -72,
+      z: -95,
       radius: 8.5,
       kind: 'rune_pad',
       label: 'درب السفر السريع الشمالي',
@@ -2200,19 +2728,19 @@ export const OVERWORLD_MAP: ArenaDef = {
     { id: 'ow_shrine_e', x: 335, z: -38, kind: 'energy', label: 'مسلة الأطلال', color: '#38BDF8' },
   ],
   arches: [
-    { x: 0, z: -32.0, rotY: 0, width: 7.2, height: 6.2 },
-    { x: 32.0, z: 0, rotY: Math.PI / 2, width: 7.2, height: 6.2 },
-    { x: 0, z: 32.0, rotY: 0, width: 7.2, height: 6.2 },
-    { x: -32.0, z: 0, rotY: Math.PI / 2, width: 7.2, height: 6.2 },
+    { x: 0, z: -74.0, rotY: 0, width: 9.0, height: 7.2 },
+    { x: 74.0, z: 0, rotY: Math.PI / 2, width: 9.0, height: 7.2 },
+    { x: 0, z: 74.0, rotY: 0, width: 9.0, height: 7.2 },
+    { x: -74.0, z: 0, rotY: Math.PI / 2, width: 9.0, height: 7.2 },
   ],
   regions: [
     {
       id: 'haven_village',
-      name: 'قرية ملاذ المسافرين (منطقة آمنة)',
-      subtitle: 'القرية المركزية، مبنى نقابة المغامرين، 5 شخصيات مسالمة، وبوابات الساحات الست',
+      name: 'مدينة الملاذ الآمنة (عاصمة النقابة)',
+      subtitle: 'المدينة المركزية المحصّنة: نقابة المغامرين، الحدادة، النُزل، برج الأثير، حراس البوابات، وقوافل التجارة',
       x: 0,
       z: 0,
-      radius: 42,
+      radius: 84,
       color: '#E6B85C',
       safeZone: true,
       rewardGold: 80,
@@ -2238,7 +2766,7 @@ export const OVERWORLD_MAP: ArenaDef = {
       z: -340,
       radius: 145,
       color: '#10B981',
-      monsterPool: ['ash_stalker', 'venom_crawler', 'ember_imp'],
+      monsterPool: ['ash_stalker', 'venom_crawler', 'forest_treant', 'mire_slime'],
       rewardGold: 150,
       rewardXp: 160,
     },
@@ -2322,15 +2850,16 @@ export const OVERWORLD_MAP: ArenaDef = {
       title: 'مرشد عالم إيثيريا',
       role: 'guide',
       serviceLabel: 'شفاء مجاني + عقد استكشاف',
-      x: 6.5,
-      z: -5.5,
+      x: 9.0,
+      z: -7.5,
       yaw: -0.65,
       robeColor: '#1E3A5F',
       accentColor: '#38BDF8',
       jobIds: ['job_explore'],
+      worldSchedule: 'citizen',
       lines: [
-        'مرحباً بك أيها المستدعى في قارة إيثيريا! مساحة هذا العالم تضاعفت مئة مرة لاستكشاف حقيقي.',
-        'تحاور مع رفاقك في القرية: رئيس النقابة كايل، الحدّاد برون، الخيميائية ليرا، والتاجر سليم.',
+        'مرحباً بك في عاصمة الملاذ الموسّعة! السكان والحرس يعيشون هنا بجدول يوم وليلة حقيقي.',
+        'تحاور مع رفاقك في المدينة: القائد كايل، الحدّاد برون، الخيميائية ليرا، وقادة القوافل.',
         'استخدم أحجار الانتقال السريع [M] للتنقل الفوري بين الأقاليم التسعة بعد اكتشافها!',
       ],
     },
@@ -2340,15 +2869,16 @@ export const OVERWORLD_MAP: ArenaDef = {
       title: 'رئيس نقابة المغامرين',
       role: 'guild_master',
       serviceLabel: 'عقود العمل + صرف شارات النقابة',
-      x: -2.0,
-      z: -16.5,
+      x: -4.0,
+      z: -28.0,
       yaw: 0.1,
       robeColor: '#7C2D12',
       accentColor: '#E6B85C',
       jobIds: ['job_monsters'],
+      worldSchedule: 'citizen',
       lines: [
         'نقابة إيثيريا تكافئ كل مقاتل يطهّر الطرق التجارية بشهادات العمل والذهب!',
-        'كل عقد عمل تنفذه يمنحك شارات النقابة التي يمكنك تحويلها إلى جواهر وصناديق أو بيع مواردك.',
+        'إذا أردت استئجار مرتزق يقاتل معك فادخل مقر النقابة وتعاقد معه مباشرة.',
       ],
     },
     {
@@ -2357,12 +2887,13 @@ export const OVERWORLD_MAP: ArenaDef = {
       title: 'حرفي الأسلحة والدروع',
       role: 'blacksmith',
       serviceLabel: 'تعدين الخام + شحذ السلاح (+30% هجوم)',
-      x: -11.0,
-      z: 3.5,
+      x: -22.0,
+      z: -14.0,
       yaw: 0.9,
       robeColor: '#3F3F46',
       accentColor: '#F97316',
       jobIds: ['job_ores'],
+      worldSchedule: 'citizen',
       lines: [
         'أحضر لي خام الفضة أو التنين من وادي النهر الفضي وسأصقل نصلك مجاناً للمعركة القادمة!',
         'نصال الأبطال تُصنع من العزم والعمل الدؤوب وليس القتال وحده.',
@@ -2374,14 +2905,15 @@ export const OVERWORLD_MAP: ArenaDef = {
       title: 'صانعة الإكسير والأعشاب',
       role: 'alchemist',
       serviceLabel: 'جمع الأعشاب + تزويد بجرعة شفاء',
-      x: 11.5,
-      z: 3.5,
+      x: 22.0,
+      z: -14.0,
       yaw: -0.95,
       robeColor: '#0F6A52',
       accentColor: '#10B981',
       jobIds: ['job_herbs'],
+      worldSchedule: 'citizen',
       lines: [
-        'أعشاب القمر في المرج الهامس شمال القرية هي سر جرعات الشفاء الملكية لدينا.',
+        'أعشاب القمر في المرج الهامس شمال المدينة هي سر جرعات الشفاء الملكية لدينا.',
         'أتمم عقد جمع الأعشاب وسأمنحك ذهباً وشارات نقابة وجرعة شفاء فورية!',
       ],
     },
@@ -2389,17 +2921,178 @@ export const OVERWORLD_MAP: ArenaDef = {
       id: 'npc_salim',
       name: 'التاجر سليم',
       title: 'وسيط قوافل إيثيريا',
-      role: 'merchant',
+      role: 'caravan',
       serviceLabel: 'تجارة الموارد + عقود البلورات',
-      x: 11.0,
-      z: -10.5,
+      x: 16.0,
+      z: 10.0,
       yaw: -2.2,
       robeColor: '#5B21B6',
       accentColor: '#FBBF24',
       jobIds: ['job_crystals'],
+      worldSchedule: 'caravan',
       lines: [
-        'قوافلي تعبر بين القرى التسع وتشتري كل الأعشاب والخامات والبلورات التي تجمعها بأسعار مجزية!',
+        'قوافلي تجوب الطرق بين الملاذ وميناء البلورات وتشتري كل الأعشاب والخامات والبلورات!',
         'بلورات الأثير في بحيرة الكريستال ومرصد النجوم هي الأغلى في القارة.',
+      ],
+    },
+    {
+      id: 'npc_tariq',
+      name: 'الرحّالة طارق',
+      title: 'مستكشف المغارات العتيقة',
+      role: 'dungeoneer',
+      serviceLabel: 'مهام المغارات + خريطة السراديب',
+      x: 34.0,
+      z: -4.0,
+      yaw: -1.4,
+      robeColor: '#1E293B',
+      accentColor: '#10B981',
+      jobIds: ['job_crypt_clear'],
+      worldSchedule: 'citizen',
+      lines: [
+        'بوابات الساحات الست أصبحت موزعة عبر أعماق القارة بعيداً عن أسوار المدينة الآمنة!',
+        'احرص على تجهيز أختام المغارات وتطوير أسلحتك قبل خوض الأعماق.',
+      ],
+    },
+    {
+      id: 'npc_elina',
+      name: 'المدربة إلينا',
+      title: 'مروّضة المرافقين والأرواح',
+      role: 'companion_trainer',
+      serviceLabel: 'تدريب الأرواح + شحن طاقة الترابط',
+      x: 22.0,
+      z: 18.0,
+      yaw: -2.5,
+      robeColor: '#0F766E',
+      accentColor: '#38BDF8',
+      jobIds: ['job_companion_bond'],
+      worldSchedule: 'citizen',
+      lines: [
+        'مواثيق استدعاء الأرواح متاحة داخل برج الأثير أو عبر المتجر الملكي؛ ولا تُهدى مجاناً!',
+        'أحضر لي أزهار الأثير وسأقوي هالة الدعم الخاصة بمرافقك فوراً.',
+      ],
+    },
+    {
+      id: 'npc_zayd',
+      name: 'المؤرخ زيد',
+      title: 'حافظ موسوعة الوحوش',
+      role: 'lorekeeper',
+      serviceLabel: 'كشف أسرار الزعماء والموسوعة',
+      x: -16.0,
+      z: 22.0,
+      yaw: 2.5,
+      robeColor: '#312E81',
+      accentColor: '#C084FC',
+      jobIds: [],
+      worldSchedule: 'citizen',
+      lines: [
+        'كل بيئة في إيثيريا لها وحوشها وقوانينها: البرق يشتد في الماء، والنار تضعف وسط البحيرات!',
+        'جرّب شحن سلاحك بالمانا [Y] ثم أطلق مهارة عنصرية لتبتكر تقنية قتالية جديدة في قلب المعركة.',
+      ],
+    },
+    {
+      id: 'npc_guard_north',
+      name: 'الحارس سيف',
+      title: 'حارس البوابة الشمالية',
+      role: 'guard',
+      serviceLabel: 'حماية البوابة الشمالية',
+      x: 0,
+      z: -66.0,
+      yaw: 0,
+      robeColor: '#334155',
+      accentColor: '#E6B85C',
+      jobIds: [],
+      worldSchedule: 'guard',
+      lines: [
+        'أراقب طريق المرج الهامس! إذا اقترب أي وحش من السور فسنتصدى له فوراً.',
+        'خارج البوابة ينتشر المرج الهامس ثم بوابة قلعة الغسق في الشمال العميق.',
+      ],
+    },
+    {
+      id: 'npc_guard_south',
+      name: 'الحارس عماد',
+      title: 'حارس البوابة الجنوبية',
+      role: 'guard',
+      serviceLabel: 'حماية طريق الميناء',
+      x: 4.0,
+      z: 66.0,
+      yaw: Math.PI,
+      robeColor: '#334155',
+      accentColor: '#38BDF8',
+      jobIds: [],
+      worldSchedule: 'guard',
+      lines: [
+        'الطريق الجنوبي يمتد عبر السهول وصولاً إلى ميناء البلورات الآمن.',
+        'احفظ احتياطي المانا قبل خروجك ليظل جهاز الهمس الأثيري قادراً على الإرسال.',
+      ],
+    },
+    {
+      id: 'npc_guard_west',
+      name: 'الحارسة ريم',
+      title: 'حارسة السور الغربي',
+      role: 'guard',
+      serviceLabel: 'حماية تخوم هضبة التنين',
+      x: -66.0,
+      z: 3.0,
+      yaw: -Math.PI / 2,
+      robeColor: '#334155',
+      accentColor: '#F97316',
+      jobIds: [],
+      worldSchedule: 'guard',
+      lines: [
+        'الوحوش الغربية أشرس من وحوش المرج! تأكد من تفعيل درعك والانتباه لطاقة الستامينا.',
+      ],
+    },
+    {
+      id: 'npc_villager_noor',
+      name: 'القروية نور',
+      title: 'بائعة الزهور والأعشاب',
+      role: 'villager',
+      serviceLabel: 'أخبار المدينة والطقس',
+      x: -14.0,
+      z: 6.0,
+      yaw: 0.7,
+      robeColor: '#065F46',
+      accentColor: '#34D399',
+      jobIds: ['job_herbs'],
+      worldSchedule: 'citizen',
+      lines: [
+        'في النهار نتجول في السوق وفي المساء نعود نحو مواقد النُزل الدافئة.',
+        'المدينة أوسع وأكثر أماناً الآن بفضل حراس البوابات عند السور.',
+      ],
+    },
+    {
+      id: 'npc_villager_faris',
+      name: 'المتدرب فارس',
+      title: 'تلميذ الحدّاد برون',
+      role: 'villager',
+      serviceLabel: 'صيانة النصال والمساعدة',
+      x: -36.0,
+      z: -8.0,
+      yaw: 1.3,
+      robeColor: '#44403C',
+      accentColor: '#FB923C',
+      jobIds: ['job_ores'],
+      worldSchedule: 'citizen',
+      lines: [
+        'أتعلم هنا صهر الحديد وتقوية الدروع، وأنتقل بين الورشة والنُزل كل يوم.',
+      ],
+    },
+    {
+      id: 'npc_caravan_karim',
+      name: 'قائد القافلة كريم',
+      title: 'رحّال الطريق التجاري',
+      role: 'caravan',
+      serviceLabel: 'تجارة الطريق السريع',
+      x: 20.0,
+      z: 52.0,
+      yaw: -0.3,
+      robeColor: '#78350F',
+      accentColor: '#F59E0B',
+      jobIds: ['job_explore'],
+      worldSchedule: 'caravan',
+      lines: [
+        'أربط تجارة مدينة الملاذ ببوابة المرج الشمالية وطرق الميناء الجنوبي.',
+        'كن حذراً في الليل خارج الأسوار فالوحوش تزداد ضراوة!',
       ],
     },
   ],
@@ -2430,12 +3123,12 @@ export const OVERWORLD_MAP: ArenaDef = {
     { id: 'chest_frost_mythic', x: -292, z: -450, tier: 'mythic', regionId: 'frost_peaks', gold: 390, gems: 14, xp: 230 },
   ],
   worldPortals: [
-    { id: 'portal_citadel', arenaId: 'obsidian_citadel', label: 'بوابة قلعة الغسق', x: 0, z: -26, color: '#E6B85C' },
-    { id: 'portal_magma', arenaId: 'magma_caldera', label: 'بوابة فوهة البركان', x: -26, z: 0, color: '#F97316' },
-    { id: 'portal_glacier', arenaId: 'glacier_spire', label: 'بوابة قمة الجليد', x: 0, z: 26, color: '#38BDF8' },
-    { id: 'portal_sunstone', arenaId: 'sunstone_dunes', label: 'بوابة معبد الشمس', x: 26, z: 0, color: '#FBBF24' },
-    { id: 'portal_celestial', arenaId: 'celestial_sanctuary', label: 'بوابة الحرم السماوي', x: 20, z: -20, color: '#10B981' },
-    { id: 'portal_abyssal', arenaId: 'abyssal_colosseum', label: 'بوابة كولوسيوم الهاوية', x: -20, z: 20, color: '#A855F7' },
+    { id: 'portal_citadel', arenaId: 'obsidian_citadel', label: 'بوابة قلعة الغسق', x: 26, z: -195, color: '#E6B85C' },
+    { id: 'portal_magma', arenaId: 'magma_caldera', label: 'بوابة فوهة البركان', x: -368, z: 86, color: '#F97316' },
+    { id: 'portal_glacier', arenaId: 'glacier_spire', label: 'بوابة قمة الجليد', x: -280, z: -426, color: '#38BDF8' },
+    { id: 'portal_sunstone', arenaId: 'sunstone_dunes', label: 'بوابة معبد الشمس', x: 356, z: -20, color: '#FBBF24' },
+    { id: 'portal_celestial', arenaId: 'celestial_sanctuary', label: 'بوابة الحرم السماوي', x: 308, z: 286, color: '#10B981' },
+    { id: 'portal_abyssal', arenaId: 'abyssal_colosseum', label: 'بوابة كولوسيوم الهاوية', x: 68, z: 355, color: '#A855F7' },
   ],
   sceneryProps: generateOverworldScenery(),
   componentsSummary: [
@@ -2598,6 +3291,158 @@ export const MONSTERS: Record<MonsterArchetype, MonsterDef> = {
     goldReward: 195,
     xpReward: 220,
   },
+  frost_wolf: {
+    id: 'frost_wolf',
+    name: 'ذئب الصقيع الشمالي',
+    tier: 2,
+    roleLabel: 'صياد جليدي سريع',
+    description: 'مفترس ثلجي يطارد خصومه بسرعة فائقة في قمم الجليد وبحيرة الكريستال.',
+    maxHp: 118,
+    damage: 17,
+    speed: 7.2,
+    attackRange: 2.3,
+    scale: 1.0,
+    bodyColor: '#64748B',
+    accentColor: '#7DD3FC',
+    eyeColor: '#E0F2FE',
+    isRanged: false,
+    isBoss: false,
+    goldReward: 34,
+    xpReward: 40,
+  },
+  sand_scorpion: {
+    id: 'sand_scorpion',
+    name: 'عقرب الكثبان المدرّع',
+    tier: 2,
+    roleLabel: 'مهاجم صحراوي لاذع',
+    description: 'وحش مدرّع بذيل سام يظهر في كثبان الشمس والصحراء.',
+    maxHp: 132,
+    damage: 19,
+    speed: 6.1,
+    attackRange: 2.5,
+    scale: 1.08,
+    bodyColor: '#92400E',
+    accentColor: '#FBBF24',
+    eyeColor: '#EF4444',
+    isRanged: false,
+    isBoss: false,
+    goldReward: 38,
+    xpReward: 44,
+  },
+  mummy_sentinel: {
+    id: 'mummy_sentinel',
+    name: 'حارس المعبد الرملي',
+    tier: 3,
+    roleLabel: 'محارب أطلال صلب',
+    description: 'محارب قديم ملفوف بأختام ذهبية يحرس معبد شمس الحجر وسراديب العظام.',
+    maxHp: 190,
+    damage: 23,
+    speed: 4.5,
+    attackRange: 2.8,
+    scale: 1.18,
+    bodyColor: '#78716C',
+    accentColor: '#E6B85C',
+    eyeColor: '#FDE047',
+    isRanged: false,
+    isBoss: false,
+    goldReward: 48,
+    xpReward: 56,
+  },
+  crystal_golem: {
+    id: 'crystal_golem',
+    name: 'حارس البلورات الحي',
+    tier: 3,
+    roleLabel: 'عملاق بلوري عاكس',
+    description: 'تشكيل بلوري صلب يحرس مناجم الكريستال والحرم السماوي بموجات صدمة زرقاء.',
+    maxHp: 245,
+    damage: 25,
+    speed: 3.6,
+    attackRange: 3.0,
+    scale: 1.38,
+    bodyColor: '#1E3A8A',
+    accentColor: '#38BDF8',
+    eyeColor: '#A5F3FC',
+    isRanged: false,
+    isBoss: false,
+    goldReward: 56,
+    xpReward: 65,
+  },
+  abyssal_mage: {
+    id: 'abyssal_mage',
+    name: 'ساحر الهاوية الملعون',
+    tier: 4,
+    roleLabel: 'رامي تعاويذ ظلامية',
+    description: 'يطلق كرات ظلام متتابعة عن بُعد ويستدعي ومضات أرجوانية في المغارات العميقة.',
+    maxHp: 185,
+    damage: 27,
+    speed: 5.1,
+    attackRange: 12.0,
+    scale: 1.15,
+    bodyColor: '#2E1065',
+    accentColor: '#C084FC',
+    eyeColor: '#F43F5E',
+    isRanged: true,
+    isBoss: false,
+    goldReward: 64,
+    xpReward: 74,
+  },
+  glacier_wyrm_boss: {
+    id: 'glacier_wyrm_boss',
+    name: 'تنين الجليد الأبدي',
+    tier: 5,
+    roleLabel: 'زعيم قمة الجليد',
+    description: 'زعيم جليدي مجنّح يطلق عواصف صقيع واسعة النطاق ويزداد بطشاً في طور الغضب.',
+    maxHp: 720,
+    damage: 35,
+    speed: 4.5,
+    attackRange: 4.0,
+    scale: 1.9,
+    bodyColor: '#0F172A',
+    accentColor: '#38BDF8',
+    eyeColor: '#E0F2FE',
+    isRanged: false,
+    isBoss: true,
+    goldReward: 220,
+    xpReward: 250,
+  },
+  sun_pharaoh_boss: {
+    id: 'sun_pharaoh_boss',
+    name: 'فرعون الشمس الذهبي',
+    tier: 5,
+    roleLabel: 'زعيم كثبان الشمس',
+    description: 'حاكم الأطلال الذهبية يدمج بين الضربات الصولجانية والموجات الشمسية الحارقة.',
+    maxHp: 680,
+    damage: 34,
+    speed: 4.3,
+    attackRange: 4.0,
+    scale: 1.85,
+    bodyColor: '#451A03',
+    accentColor: '#FBBF24',
+    eyeColor: '#FEF08A',
+    isRanged: false,
+    isBoss: true,
+    goldReward: 210,
+    xpReward: 240,
+  },
+  dungeon_overlord: {
+    id: 'dungeon_overlord',
+    name: 'أمير السرداب المصفّح',
+    tier: 6,
+    roleLabel: 'زعيم المغارات الأعلى',
+    description: 'أخطر قادة المغارات! يجمع بين الدرع الفولاذي الداكن وقواطع الأثير الساحقة.',
+    maxHp: 940,
+    damage: 41,
+    speed: 4.5,
+    attackRange: 4.4,
+    scale: 2.1,
+    bodyColor: '#1E1B4B',
+    accentColor: '#A855F7',
+    eyeColor: '#38BDF8',
+    isRanged: false,
+    isBoss: true,
+    goldReward: 320,
+    xpReward: 380,
+  },
   void_colossus: {
     id: 'void_colossus',
     name: 'عملاق الهاوية الأسطوري',
@@ -2616,6 +3461,82 @@ export const MONSTERS: Record<MonsterArchetype, MonsterDef> = {
     isBoss: true,
     goldReward: 290,
     xpReward: 340,
+  },
+  forest_treant: {
+    id: 'forest_treant',
+    name: 'تريانت الغابة القديم',
+    tier: 3,
+    roleLabel: 'حارس شجري ضخم',
+    description: 'شجرة عتيقة مدرّعة باللحاء؛ يضرب الأرض بموجة جذور محذّرة ويقاوم البرق.',
+    maxHp: 215,
+    damage: 23,
+    speed: 3.8,
+    attackRange: 2.9,
+    scale: 1.35,
+    bodyColor: '#4B3621',
+    accentColor: '#22C55E',
+    eyeColor: '#A3E635',
+    isRanged: false,
+    isBoss: false,
+    goldReward: 46,
+    xpReward: 54,
+  },
+  mire_slime: {
+    id: 'mire_slime',
+    name: 'سلايم المستنقع السام',
+    tier: 1,
+    roleLabel: 'كائن هلامي مرن',
+    description: 'هلام سام يرتد ويندفع نحو الفرائس في الغابات والسهول الرطبة وضعيف أمام الصقيع.',
+    maxHp: 96,
+    damage: 14,
+    speed: 4.6,
+    attackRange: 2.2,
+    scale: 0.95,
+    bodyColor: '#065F46',
+    accentColor: '#34D399',
+    eyeColor: '#FDE047',
+    isRanged: false,
+    isBoss: false,
+    goldReward: 25,
+    xpReward: 30,
+  },
+  storm_harpy: {
+    id: 'storm_harpy',
+    name: 'هاربي العواصف المجنّحة',
+    tier: 3,
+    roleLabel: 'مقاتلة طائرة رعدية',
+    description: 'كائن طائر يطلق صواعق برق سريعة عن بُعد وتزداد خطورته فوق البحيرات والمياه.',
+    maxHp: 138,
+    damage: 21,
+    speed: 6.2,
+    attackRange: 11.2,
+    scale: 1.05,
+    bodyColor: '#312E81',
+    accentColor: '#38BDF8',
+    eyeColor: '#E0F2FE',
+    isRanged: true,
+    isBoss: false,
+    goldReward: 44,
+    xpReward: 52,
+  },
+  crimson_drake: {
+    id: 'crimson_drake',
+    name: 'تنين الجمر الصغير',
+    tier: 4,
+    roleLabel: 'وحش تنيني طائر نخبوي',
+    description: 'دريك مجنّح يطارد الأبطال في هضبة التنين ويطلق كرات لهب حارقة عن بُعد.',
+    maxHp: 265,
+    damage: 30,
+    speed: 5.8,
+    attackRange: 10.5,
+    scale: 1.36,
+    bodyColor: '#7F1D1D',
+    accentColor: '#F97316',
+    eyeColor: '#FEF08A',
+    isRanged: true,
+    isBoss: false,
+    goldReward: 72,
+    xpReward: 84,
   },
 };
 
@@ -2752,14 +3673,14 @@ export const DEFAULT_AVATAR: AvatarConfig = {
   secondaryPowerSlots: ['thunder_strike', 'shadow_blink', 'inferno_nova', 'holy_sanctuary'],
   activeDeckIndex: 0,
   stats: {
-    str: 6,
-    agi: 5,
-    vit: 6,
-    int: 5,
-    def: 5,
-    dex: 5,
-    spr: 5,
-    lck: 4,
+    str: 1,
+    agi: 1,
+    vit: 1,
+    int: 1,
+    def: 1,
+    dex: 1,
+    spr: 1,
+    lck: 1,
   },
 };
 
@@ -3039,7 +3960,7 @@ export const STAT_BREAKPOINTS_INFO: {
 export function computeFighterDerivedStats(
   avatar: AvatarConfig,
   weaponLevel = 1,
-  equippedGear?: Record<GearSlot, GearId | null>,
+  equippedGear?: Partial<Record<GearSlot, GearId | null>>,
   gearLevels?: Partial<Record<GearId, number>>,
   unlockedNetworkNodes?: string[]
 ) {
@@ -3087,6 +4008,7 @@ export function computeFighterDerivedStats(
   let setManaRegenMult = 1;
   let setRadiusMult = 1;
   let setSpeedMult = 1;
+  let setDodgeBonus = 0;
 
   if (setCounts.dragon >= 2) {
     setDmgMult += 0.15;
@@ -3117,50 +4039,60 @@ export function computeFighterDerivedStats(
     setSpeedMult += 0.1;
     activeSetBonuses.push({ setId: 'arcane', count: setCounts.arcane, name: GEAR_SETS.arcane.name, label: GEAR_SETS.arcane.bonus3Label });
   }
+  if (setCounts.wind >= 2) {
+    setSpeedMult += 0.12;
+    setDodgeBonus += 0.14;
+    activeSetBonuses.push({ setId: 'wind', count: setCounts.wind, name: GEAR_SETS.wind.name, label: GEAR_SETS.wind.bonus2Label });
+  }
+  if (setCounts.wind >= 3) {
+    setStaminaRegenMult += 0.2;
+    setCritBonus += 8;
+    activeSetBonuses.push({ setId: 'wind', count: setCounts.wind, name: GEAR_SETS.wind.name, label: GEAR_SETS.wind.bonus3Label });
+  }
 
   const netBonus = unlockedNetworkNodes ? computeSkillNetworkBonuses(unlockedNetworkNodes) : null;
   const levelMult = 1 + (weaponLevel - 1) * 0.16;
-  const maxHp = Math.round(140 + (st.vit || 5) * 18 + (st.def || 5) * 4 + buildHpBonus + gearHp + setHpBonus);
-  const magicBonus = weapon.role === 'magic' || weapon.role === 'support' ? (st.int || 5) * 1.9 : (st.int || 5) * 0.6;
+  const maxHp = Math.round(140 + (st.vit || 1) * 18 + (st.def || 1) * 4 + buildHpBonus + gearHp + setHpBonus);
+  const magicBonus = weapon.role === 'magic' || weapon.role === 'support' ? (st.int || 1) * 1.9 : (st.int || 1) * 0.6;
   const attackDamage = Math.round(
-    (weapon.damage * levelMult + (st.str || 5) * 2.2 + magicBonus + buildDamageBonus + gearDmg) * setDmgMult
+    (weapon.damage * levelMult + (st.str || 1) * 2.2 + magicBonus + buildDamageBonus + gearDmg) * setDmgMult
   );
   const heavyDamage = Math.round(
-    (weapon.heavyDamage * levelMult + (st.str || 5) * 3.1 + magicBonus * 1.25 + buildDamageBonus * 1.4 + gearDmg * 1.3) * setDmgMult
+    (weapon.heavyDamage * levelMult + (st.str || 1) * 3.1 + magicBonus * 1.25 + buildDamageBonus * 1.4 + gearDmg * 1.3) * setDmgMult
   );
   const moveSpeed = Number(
-    ((6.3 + (st.agi || 5) * 0.2 + (st.dex || 5) * 0.06 + buildSpeedBonus + gearSpeed) * setSpeedMult).toFixed(2)
+    ((6.3 + (st.agi || 1) * 0.2 + (st.dex || 1) * 0.06 + buildSpeedBonus + gearSpeed) * setSpeedMult).toFixed(2)
   );
-  const critChance = Math.min(82, Math.round(weapon.critBonus + (st.agi || 5) * 0.9 + (st.lck || 4) * 1.35 + gearCrit + setCritBonus));
-  const critMult = Number((1.6 + Math.min(0.65, (st.lck || 4) * 0.025)).toFixed(2));
-  const powerScale = Number(((1 + (st.int || 5) * 0.075 + (st.spr || 5) * 0.025 + gearPwrScale) * setDmgMult).toFixed(2));
+  const critChance = Math.min(82, Math.round(weapon.critBonus + (st.agi || 1) * 0.9 + (st.lck || 1) * 1.35 + gearCrit + setCritBonus));
+  const critMult = Number((1.6 + Math.min(0.65, (st.lck || 1) * 0.025)).toFixed(2));
+  const powerScale = Number(((1 + (st.int || 1) * 0.075 + (st.spr || 1) * 0.025 + gearPwrScale) * setDmgMult).toFixed(2));
 
   // Dual-Resource Economy: Stamina (Physical maneuvers) + Mana (Skills/Spells)
-  const maxStamina = Math.round(90 + (st.vit || 5) * 5 + (st.agi || 5) * 2 + (avatar.build === 'heavy' ? 10 : 0));
+  const maxStamina = Math.round(90 + (st.vit || 1) * 5 + (st.agi || 1) * 2 + (avatar.build === 'heavy' ? 10 : 0));
   const staminaRegen = Number(
-    ((18 + (st.vit || 5) * 1.4 + (st.dex || 5) * 1.1) * setStaminaRegenMult).toFixed(1)
+    ((7.2 + (st.vit || 1) * 0.6 + (st.dex || 1) * 0.45) * setStaminaRegenMult).toFixed(1)
   );
-  const maxMana = Math.round(95 + (st.spr || 5) * 6 + (st.int || 5) * 2 + setManaBonus + (netBonus ? netBonus.bonusEnergy : 0));
+  const maxMana = Math.round(95 + (st.spr || 1) * 6 + (st.int || 1) * 2 + setManaBonus + (netBonus ? netBonus.bonusEnergy : 0));
   const manaRegen = Number(
-    ((10.5 + (st.spr || 5) * 1.35 + (st.int || 5) * 0.85 + (weapon.role === 'support' ? 4.0 : 0)) * setManaRegenMult).toFixed(1)
+    ((3.4 + (st.spr || 1) * 0.55 + (st.int || 1) * 0.35 + (weapon.role === 'support' ? 1.5 : 0)) * setManaRegenMult).toFixed(1)
   );
 
   const armorReduction = Math.min(
     0.66,
-    0.04 + (st.def || 5) * 0.016 + (st.vit || 5) * 0.005 + (avatar.build === 'heavy' ? 0.05 : 0) + (weapon.armorBonus || 0) + gearArmor + setArmorBonus
+    0.04 + (st.def || 1) * 0.016 + (st.vit || 1) * 0.005 + (avatar.build === 'heavy' ? 0.05 : 0) + (weapon.armorBonus || 0) + gearArmor + setArmorBonus
   );
-  const attackSpeedMult = Number((1 + Math.min(0.55, (st.dex || 5) * 0.022)).toFixed(2));
-  const cooldownReduction = Number(Math.min(0.36, (st.dex || 5) * 0.015).toFixed(2));
-  const lootMultiplier = Number((1 + (st.lck || 4) * 0.035).toFixed(2));
+  const attackSpeedMult = Number((1 + Math.min(0.55, (st.dex || 1) * 0.022)).toFixed(2));
+  const cooldownReduction = Number(Math.min(0.36, (st.dex || 1) * 0.015).toFixed(2));
+  const lootMultiplier = Number((1 + (st.lck || 1) * 0.035).toFixed(2));
 
   // Tangible Physical & Tactical Stat Perks
-  const knockbackMult = Number((1 + (st.str || 5) * 0.018).toFixed(2));
-  const jumpHeightMult = Number((1 + Math.min(0.38, (st.agi || 5) * 0.022)).toFixed(2));
-  const dodgeDistMult = Number((1 + Math.min(0.45, (st.agi || 5) * 0.025)).toFixed(2));
-  const parryWindowSec = Number(Math.min(0.46, 0.22 + (st.def || 5) * 0.009 + setParryBonus).toFixed(2));
-  const powerRadiusMult = Number(((1 + Math.min(0.4, (st.int || 5) * 0.016)) * setRadiusMult).toFixed(2));
-  const outOfCombatHpRegen = Number(((st.vit || 5) * 0.55).toFixed(1));
-  const resourceYieldMult = Number((1 + (st.lck || 4) * 0.04).toFixed(2));
+  const knockbackMult = Number((1 + (st.str || 1) * 0.018).toFixed(2));
+  const jumpHeightMult = Number((1 + Math.min(0.38, (st.agi || 1) * 0.022)).toFixed(2));
+  const dodgeDistMult = Number((1 + Math.min(0.45, (st.agi || 1) * 0.025) + setDodgeBonus).toFixed(2));
+  const parryWindowSec = Number(Math.min(0.46, 0.22 + (st.def || 1) * 0.009 + setParryBonus).toFixed(2));
+  const powerRadiusMult = Number(((1 + Math.min(0.4, (st.int || 1) * 0.016)) * setRadiusMult).toFixed(2));
+  const outOfCombatHpRegen = Number(((st.vit || 1) * 0.55).toFixed(1));
+  const resourceYieldMult = Number((1 + (st.lck || 1) * 0.04).toFixed(2));
 
   return {
     maxHp,
@@ -3192,7 +4124,14 @@ export function computeFighterDerivedStats(
   };
 }
 
-export function getRankLabel(rating: number): string {
+export function getRankLabel(rating: number, lang: 'ar' | 'en' = 'ar'): string {
+  if (lang === 'en') {
+    if (rating >= 1850) return 'Mythic';
+    if (rating >= 1600) return 'Platinum';
+    if (rating >= 1350) return 'Gold';
+    if (rating >= 1120) return 'Silver';
+    return 'Bronze';
+  }
   if (rating >= 1850) return 'الأسطوري';
   if (rating >= 1600) return 'البلاتيني';
   if (rating >= 1350) return 'الذهبي';
@@ -3610,5 +4549,262 @@ export const EXCLUSIVE_TITLES: TitleDef[] = [
     accentColor: b.accentColor,
   })),
 ];
+
+// ============================================================
+// DUNGEONS SYSTEM (Multi-Chamber Caves)
+// ============================================================
+
+export const DUNGEONS: Record<DungeonId, DungeonDef> = {
+  bone_crypt: {
+    id: 'bone_crypt',
+    name: 'سرداب العظام القديم',
+    subtitle: 'مغارة 4 غرف تحت الأطلال المنسية — يتطلب المستوى 2 + ختم مغارة واحد',
+    description: 'مغارة مظلمة تحرسها الهياكل الرملية وأشباح النصل وتنتهي بمواجهة أمير السرداب.',
+    imagePath: BUNDLED_IMAGES.dungeonBoss,
+    recommendedPower: 260,
+    requiredLevel: 2,
+    entryKeyCost: 1,
+    regionId: 'forgotten_ruins',
+    worldCoord: { x: 265, z: -42 },
+    baseArenaId: 'obsidian_citadel',
+    chambers: [
+      { title: 'الغرفة 1: بوابة الحراس', kind: 'skirmish' },
+      { title: 'الغرفة 2: ممر الجمر والأفخاخ', kind: 'hazard', hazard: 'lava_vents' },
+      { title: 'الغرفة 3: قاعة النخبة الملعونة', kind: 'elite' },
+      { title: 'الغرفة 4: عرش أمير السرداب', kind: 'boss' },
+    ],
+    monsterPool: ['mummy_sentinel', 'wraith_knight', 'sand_scorpion'],
+    bossArchetype: 'dungeon_overlord',
+    skyTop: '#070B12',
+    skyMid: '#15222E',
+    skyHorizon: '#233B42',
+    fogColor: '#0E1921',
+    floorMain: '#1E2733',
+    floorAlt: '#161D26',
+    floorTrim: '#10B981',
+    pillarAccent: '#10B981',
+    ambientParticleColor: '#34D399',
+    rewardGold: 620,
+    rewardGems: 18,
+    rewardMarks: 28,
+    rewardXp: 440,
+  },
+  crystal_cavern: {
+    id: 'crystal_cavern',
+    name: 'منجم البلورات المنهار',
+    subtitle: 'مغارة بلورية متلألئة — يتطلب المستوى 4 + ختم مغارة واحد',
+    description: 'كهوف مشبعة بطاقة الأثير الزرقاء؛ تتسارع فيها المهارات لكن عواصف الصقيع تهدد البقاء.',
+    imagePath: BUNDLED_IMAGES.arenaGlacier,
+    recommendedPower: 380,
+    requiredLevel: 4,
+    entryKeyCost: 1,
+    regionId: 'crystal_lake',
+    worldCoord: { x: 95, z: 270 },
+    baseArenaId: 'glacier_spire',
+    chambers: [
+      { title: 'الغرفة 1: صدع الكريستال الأول', kind: 'skirmish' },
+      { title: 'الغرفة 2: نبع الصقيع العاكس', kind: 'hazard', hazard: 'frost_pulse' },
+      { title: 'الغرفة 3: محرس عمالقة البلورات', kind: 'elite' },
+      { title: 'الغرفة 4: وكر تنين الجليد', kind: 'boss' },
+    ],
+    monsterPool: ['crystal_golem', 'frost_wolf', 'storm_harpy'],
+    bossArchetype: 'glacier_wyrm_boss',
+    skyTop: '#061124',
+    skyMid: '#13315C',
+    skyHorizon: '#38BDF8',
+    fogColor: '#0C2142',
+    floorMain: '#1B2D4B',
+    floorAlt: '#132138',
+    floorTrim: '#38BDF8',
+    pillarAccent: '#7DD3FC',
+    ambientParticleColor: '#7DD3FC',
+    rewardGold: 840,
+    rewardGems: 26,
+    rewardMarks: 38,
+    rewardXp: 580,
+  },
+  abyss_vault: {
+    id: 'abyss_vault',
+    name: 'خزنة الهاوية المدفونة',
+    subtitle: 'أصعب مغارات إيثيريا — يتطلب المستوى 6 + ختم مغارة واحد',
+    description: 'أعمق معقل سري للهاوية؛ اختبر أقصى قوة لبطلك ومرافقك عبر 4 غرف قاسية لنيل غنائم أسطورية.',
+    imagePath: BUNDLED_IMAGES.arenaAbyssal,
+    recommendedPower: 520,
+    requiredLevel: 6,
+    entryKeyCost: 1,
+    regionId: 'dragon_ridge',
+    worldCoord: { x: -305, z: 88 },
+    baseArenaId: 'abyssal_colosseum',
+    chambers: [
+      { title: 'الغرفة 1: حرس البوابة البنفسجية', kind: 'skirmish' },
+      { title: 'الغرفة 2: ممر النيازك الملعون', kind: 'hazard', hazard: 'lava_vents' },
+      { title: 'الغرفة 3: مجمع سحرة الهاوية', kind: 'elite' },
+      { title: 'الغرفة 4: قلب الخزنة الأسطوري', kind: 'boss' },
+    ],
+    monsterPool: ['abyssal_mage', 'shadow_reaper', 'crimson_drake', 'obsidian_golem'],
+    bossArchetype: 'void_colossus',
+    skyTop: '#060312',
+    skyMid: '#1D0F38',
+    skyHorizon: '#6D28D9',
+    fogColor: '#120826',
+    floorMain: '#1B142E',
+    floorAlt: '#130E22',
+    floorTrim: '#A855F7',
+    pillarAccent: '#C084FC',
+    ambientParticleColor: '#C084FC',
+    rewardGold: 1180,
+    rewardGems: 38,
+    rewardMarks: 56,
+    rewardXp: 820,
+  },
+};
+
+export const DUNGEON_LIST: DungeonDef[] = Object.values(DUNGEONS);
+
+export function dungeonToArenaDef(dungeonId: DungeonId, difficulty: DungeonDifficulty): ArenaDef {
+  const dg = DUNGEONS[dungeonId];
+  const base = ARENAS[dg.baseArenaId];
+  const diffMult = difficulty === 'mythic' ? 1.85 : difficulty === 'heroic' ? 1.38 : 1.0;
+  return {
+    ...base,
+    id: dg.baseArenaId,
+    name: dg.name,
+    subtitle: dg.subtitle,
+    description: dg.description,
+    imagePath: dg.imagePath,
+    radius: Math.min(44, base.radius * 0.85),
+    skyTop: dg.skyTop,
+    skyMid: dg.skyMid,
+    skyHorizon: dg.skyHorizon,
+    fogColor: dg.fogColor,
+    floorMain: dg.floorMain,
+    floorAlt: dg.floorAlt,
+    floorTrim: dg.floorTrim,
+    pillarAccent: dg.pillarAccent,
+    ambientParticleColor: dg.ambientParticleColor,
+    rewardMultiplier: Number((base.rewardMultiplier * diffMult).toFixed(2)),
+    monsterPool: dg.monsterPool,
+    bossArchetype: dg.bossArchetype,
+    recommendedPower: Math.round(dg.recommendedPower * diffMult),
+    totalWaves: dg.chambers.length,
+    isDungeon: true,
+    dungeonId: dg.id,
+  };
+}
+
+// ============================================================
+// ACTIVE EVENTS SYSTEM & COMPANION DEFAULTS & POWER RATING
+// ============================================================
+
+export const ACTIVE_GAME_EVENTS: ActiveGameEventDef[] = [
+  {
+    id: 'evt_gold_fever',
+    title: 'حمّى الكنوز الذهبية',
+    subtitle: '+40% ذهب وخبرة إضافية في جميع الحلبات والمغارات',
+    kind: 'gold_rush',
+    bonusGoldPct: 40,
+    bonusXpPct: 35,
+    accentColor: '#E6B85C',
+    targetMode: 'unified_clash',
+    targetArena: 'obsidian_citadel',
+    durationLabel: 'فعالية نشطة اليوم',
+  },
+  {
+    id: 'evt_frost_storm',
+    title: 'عاصفة قمم الصقيع',
+    subtitle: 'ظهور مكثف لذئاب الصقيع وتنين الجليد بمكافآت جواهر مضاعفة',
+    kind: 'ether_storm',
+    bonusGoldPct: 25,
+    bonusXpPct: 45,
+    accentColor: '#38BDF8',
+    targetMode: 'monster_raid',
+    targetArena: 'glacier_spire',
+    durationLabel: 'موسم الصقيع',
+  },
+  {
+    id: 'evt_crypt_invasion',
+    title: 'غزو السراديب والهاوية',
+    subtitle: 'تحدي المغارات يمنح +50% أوسمة نقابة ومضاعفة نقاط الشبكة',
+    kind: 'undead_invasion',
+    bonusGoldPct: 35,
+    bonusXpPct: 50,
+    accentColor: '#A855F7',
+    targetMode: 'dungeon_raid',
+    durationLabel: 'غزو المغارات',
+  },
+  {
+    id: 'evt_world_titans',
+    title: 'صحوة زعماء إيثيريا',
+    subtitle: 'زعماء العالم السريون ومناطق الصدع جاهزون للصيد في القارة المفتوحة',
+    kind: 'world_boss_hunt',
+    bonusGoldPct: 30,
+    bonusXpPct: 40,
+    accentColor: '#F97316',
+    targetMode: 'world_explore',
+    durationLabel: 'عالم إيثيريا',
+  },
+];
+
+export const DEFAULT_COMPANION: CompanionConfig = {
+  enabled: false,
+  name: 'فجر الظل',
+  role: 'striker',
+  headStyle: 'shadow_hood',
+  armorStyle: 'nomad_cloak',
+  backGear: 'energy_wings',
+  auraStyle: 'frost_mist',
+  weaponId: 'shadow_daggers',
+  primaryColor: '#1E293B',
+  secondaryColor: '#0F6A52',
+  accentColor: '#38BDF8',
+  scale: 0.86,
+};
+
+export function computePowerRating(profile: PlayerProfile): number;
+export function computePowerRating(
+  avatar: AvatarConfig,
+  weaponLevel?: number,
+  equippedGear?: Partial<Record<GearSlot, GearId | null>>,
+  gearLevels?: Partial<Record<GearId, number>>,
+  unlockedNetworkNodes?: string[],
+  companion?: CompanionConfig
+): number;
+export function computePowerRating(
+  profileOrAvatar: PlayerProfile | AvatarConfig,
+  weaponLevel = 1,
+  equippedGear?: Partial<Record<GearSlot, GearId | null>>,
+  gearLevels?: Partial<Record<GearId, number>>,
+  unlockedNetworkNodes?: string[],
+  companion?: CompanionConfig
+): number {
+  const isProfile = 'avatar' in profileOrAvatar;
+  const avatar = isProfile ? profileOrAvatar.avatar : profileOrAvatar;
+  const wLv = isProfile ? (profileOrAvatar.weaponLevels[avatar.weaponId] || 1) : weaponLevel;
+  const gear = isProfile ? profileOrAvatar.equippedGear : equippedGear;
+  const gLv = isProfile ? profileOrAvatar.gearLevels : gearLevels;
+  const net = isProfile ? profileOrAvatar.unlockedNetworkNodes : unlockedNetworkNodes;
+  const comp = isProfile ? profileOrAvatar.companion : companion;
+  const derived = computeFighterDerivedStats(avatar, wLv, gear, gLv, net);
+  const baseScore =
+    derived.maxHp * 0.28 +
+    derived.attackDamage * 4.5 +
+    derived.powerScale * 95 +
+    derived.armorReduction * 450 +
+    derived.critChance * 2.5;
+  const compBonus = comp?.enabled ? 48 : 0;
+  return Math.round(baseScore + compBonus);
+}
+
+export function getStatRespecCost(level: number, stats: AvatarStats): number {
+  const totalStats = Object.values(stats).reduce((a, b) => a + b, 0);
+  const extraAllocated = Math.max(0, totalStats - 8);
+  return 180 + Math.max(1, level) * 25 + extraAllocated * 12;
+}
+
+export function getNetworkRespecCost(unlockedNodeIds: string[]): number {
+  const extraNodes = Math.max(0, unlockedNodeIds.filter((id) => id !== 'node_core_awakening').length);
+  return 240 + extraNodes * 45;
+}
+
 
 

@@ -1,5 +1,7 @@
 export type AppDestination = 'hub' | 'forge' | 'armory' | 'rewards' | 'pvp' | 'combat';
 
+export type AppLanguage = 'ar' | 'en';
+
 export type ArenaId =
   | 'obsidian_citadel'
   | 'magma_caldera'
@@ -8,10 +10,14 @@ export type ArenaId =
   | 'celestial_sanctuary'
   | 'abyssal_colosseum';
 
+export type DungeonId = 'bone_crypt' | 'crystal_cavern' | 'abyss_vault';
+export type DungeonDifficulty = 'normal' | 'heroic' | 'mythic';
+
 export type GameMode =
   | 'unified_clash'
   | 'free_combat'
   | 'monster_raid'
+  | 'dungeon_raid'
   | 'world_explore'
   | 'pvp_ranked'
   | 'pvp_local'
@@ -21,6 +27,20 @@ export type GraphicsQuality = 'eco' | 'balanced' | 'high' | 'ultra' | 'mythic' |
 
 export type RenderEngineMode = 'auto' | 'canvas2d' | 'webgl';
 export type ResolvedRenderEngine = 'canvas2d' | 'webgl';
+
+export type ParticleDensity = 'low' | 'medium' | 'high';
+
+export interface DisplaySettings {
+  resolutionScale: number; // 0.6 .. 1.5
+  fov: number; // 48 .. 82
+  cameraDistance: number; // 0.75 .. 1.45
+  shadowsEnabled: boolean;
+  bloomIntensity: number; // 0 .. 1.5
+  particleDensity: ParticleDensity;
+  fpsLimit: 30 | 60 | 120;
+  sfxVolume: number; // 0 .. 1
+  ambientVolume: number; // 0 .. 1
+}
 
 export type KeyActionId =
   | 'moveForward'
@@ -47,7 +67,9 @@ export type KeyActionId =
   | 'potion4'
   | 'quickSwap'
   | 'swapDeck'
-  | 'lockOn';
+  | 'lockOn'
+  | 'manaInfusion'
+  | 'energyTransmute';
 
 export type KeyBindingsConfig = Record<KeyActionId, string>;
 
@@ -199,10 +221,22 @@ export type MonsterArchetype =
   | 'ember_imp'
   | 'venom_crawler'
   | 'frost_specter'
+  | 'frost_wolf'
+  | 'sand_scorpion'
+  | 'mummy_sentinel'
+  | 'crystal_golem'
+  | 'abyssal_mage'
   | 'obsidian_golem'
   | 'wraith_knight'
   | 'shadow_reaper'
+  | 'forest_treant'
+  | 'mire_slime'
+  | 'storm_harpy'
+  | 'crimson_drake'
   | 'magma_boss'
+  | 'glacier_wyrm_boss'
+  | 'sun_pharaoh_boss'
+  | 'dungeon_overlord'
   | 'void_colossus';
 
 export type StatKey = 'str' | 'agi' | 'vit' | 'int' | 'def' | 'dex' | 'spr' | 'lck';
@@ -211,13 +245,18 @@ export type AvatarStats = Record<StatKey, number>;
 
 export type PowerSlots = [PowerId, PowerId, PowerId, PowerId];
 
+export type IdleStance = 'warrior' | 'mage' | 'assassin';
+
 export interface AvatarConfig {
   name: string;
   title: string;
   build: BodyBuild;
   heightScale: number;
   shoulderScale: number;
+  torsoScale?: number;
+  weaponScale?: number;
   skinTone: string;
+  hairColor?: string;
   headStyle: HeadStyle;
   helmetColor: string;
   eyeGlow: string;
@@ -225,6 +264,8 @@ export interface AvatarConfig {
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
+  capeColor?: string;
+  idleStance?: IdleStance;
   materialFinish?: MaterialFinish;
   slashColor?: string;
   backGear: BackGearStyle;
@@ -236,6 +277,52 @@ export interface AvatarConfig {
   secondaryPowerSlots?: PowerSlots;
   activeDeckIndex?: 0 | 1;
   stats: AvatarStats;
+}
+
+export type CompanionRole = 'striker' | 'healer' | 'guardian';
+export type CompanionOrder = 'aggressive' | 'guard' | 'support' | 'follow';
+
+export interface CompanionArchetypeDef {
+  id: string;
+  kind: CompanionUnlockKind;
+  role: CompanionRole;
+  nameAr: string;
+  nameEn: string;
+  titleAr: string;
+  titleEn: string;
+  descAr: string;
+  descEn: string;
+  weaponId: WeaponId;
+  headStyle: HeadStyle;
+  armorStyle: ArmorStyle;
+  backGear: BackGearStyle;
+  auraStyle: AuraStyle;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  scale: number;
+  baseHpMult: number;
+  baseDmgMult: number;
+  skillNameAr: string;
+  skillNameEn: string;
+}
+
+export interface CompanionConfig {
+  enabled: boolean;
+  name: string;
+  role: CompanionRole;
+  archetypeId?: string;
+  bondLevel?: number;
+  order?: CompanionOrder;
+  headStyle: HeadStyle;
+  armorStyle: ArmorStyle;
+  backGear: BackGearStyle;
+  auraStyle: AuraStyle;
+  weaponId: WeaponId;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  scale: number;
 }
 
 export interface WeaponDef {
@@ -297,6 +384,7 @@ export type CustomSkillDef = PowerDef & {
   secondaryElement: SkillElement;
   secondaryColor: string;
   basePair: [PowerId, PowerId];
+  forgedWeaponId?: WeaponId;
   createdAt: number;
 };
 
@@ -455,18 +543,81 @@ export interface ShrineDef {
   color: string;
 }
 
+export type BuildingInteriorKind =
+  | 'guild_hall'
+  | 'blacksmith'
+  | 'bag_shop'
+  | 'inn'
+  | 'arcane_tower';
+
+export interface WorldCityDef {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  regionId: string;
+  subtitleAr: string;
+  subtitleEn: string;
+  x: number;
+  z: number;
+  safeRadius: number;
+  accentColor: string;
+}
+
+export interface WorldBuildingDef {
+  id: string;
+  cityId: string;
+  interiorKind: BuildingInteriorKind;
+  nameAr: string;
+  nameEn: string;
+  subtitleAr: string;
+  subtitleEn: string;
+  keeperNameAr: string;
+  keeperNameEn: string;
+  x: number;
+  z: number;
+  accentColor: string;
+}
+
 export interface SceneryPropDef {
   id: string;
-  kind: 'pine_tree' | 'cottage' | 'fountain' | 'crystal_cluster' | 'boulder' | 'ruin_pillar' | 'campfire';
+  kind:
+    | 'pine_tree'
+    | 'oak_tree'
+    | 'frost_pine'
+    | 'cottage'
+    | 'fountain'
+    | 'crystal_cluster'
+    | 'boulder'
+    | 'ruin_pillar'
+    | 'campfire'
+    | 'stone_bridge'
+    | 'cliff_spire'
+    | 'dungeon_gate'
+    | 'torch_stand';
   x: number;
   z: number;
   scale?: number;
   rotY?: number;
   color?: string;
   accentColor?: string;
+  dungeonId?: DungeonId;
+  buildingId?: string;
+  interiorKind?: BuildingInteriorKind;
+  cityId?: string;
 }
 
-export type NpcRole = 'guide' | 'guild_master' | 'blacksmith' | 'alchemist' | 'merchant';
+export type NpcRole =
+  | 'guide'
+  | 'guild_master'
+  | 'blacksmith'
+  | 'alchemist'
+  | 'merchant'
+  | 'dungeoneer'
+  | 'companion_trainer'
+  | 'lorekeeper'
+  | 'guard'
+  | 'villager'
+  | 'caravan';
 
 export interface WorldNpcDef {
   id: string;
@@ -481,6 +632,13 @@ export interface WorldNpcDef {
   accentColor: string;
   jobIds: string[];
   lines: string[];
+  worldSchedule?: 'citizen' | 'guard' | 'caravan';
+}
+
+export interface RenderWorldNpc extends WorldNpcDef {
+  isMoving?: boolean;
+  walkPhase?: number;
+  aiState?: 'patrol' | 'work' | 'rest' | 'flee' | 'guard_engage' | 'caravan';
 }
 
 export type OverworldNodeKind = 'herb' | 'ore' | 'crystal';
@@ -584,7 +742,65 @@ export interface ArenaDef {
   worldNodes?: OverworldNodeDef[];
   worldWaystones?: WorldFastTravelDef[];
   regions?: WorldRegionDef[];
+  monsterPool?: MonsterArchetype[];
+  bossArchetype?: MonsterArchetype;
+  recommendedPower?: number;
+  totalWaves?: number;
+  isDungeon?: boolean;
+  dungeonId?: DungeonId;
+  continentRegionId?: string;
+  worldCoord?: { x: number; z: number };
   componentsSummary: { title: string; detail: string }[];
+}
+
+export interface DungeonDef {
+  id: DungeonId;
+  name: string;
+  subtitle: string;
+  description: string;
+  imagePath: string;
+  recommendedPower: number;
+  requiredLevel: number;
+  entryKeyCost: number;
+  regionId: string;
+  worldCoord: { x: number; z: number };
+  baseArenaId: ArenaId;
+  chambers: { title: string; kind: 'skirmish' | 'hazard' | 'elite' | 'boss'; hazard?: string }[];
+  monsterPool: MonsterArchetype[];
+  bossArchetype: MonsterArchetype;
+  skyTop: string;
+  skyMid: string;
+  skyHorizon: string;
+  fogColor: string;
+  floorMain: string;
+  floorAlt: string;
+  floorTrim: string;
+  pillarAccent: string;
+  ambientParticleColor: string;
+  rewardGold: number;
+  rewardGems: number;
+  rewardMarks: number;
+  rewardXp: number;
+}
+
+export interface ArenaCompletionInfo {
+  stars: number; // 1..3
+  bestTimeSec: number;
+  clears: number;
+}
+
+export interface ActiveGameEventDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  kind: 'gold_rush' | 'ether_storm' | 'undead_invasion' | 'world_boss_hunt' | 'arena_gauntlet';
+  bonusGoldPct: number;
+  bonusXpPct: number;
+  accentColor: string;
+  targetMode: GameMode;
+  targetArena?: ArenaId;
+  targetDungeon?: DungeonId;
+  durationLabel: string;
 }
 
 export interface QuestProgress {
@@ -625,7 +841,7 @@ export interface RivalChampion {
 
 export type StarterBlessing = 'vanguard' | 'arcane' | 'fortune';
 
-export type ConnectionMode = 'live_server' | 'static_local' | 'connecting';
+export type ConnectionMode = 'live_server' | 'p2p_peer' | 'static_local' | 'connecting';
 
 export interface SecretBossDef {
   id: string;
@@ -716,8 +932,90 @@ export interface TitleDef {
   accentColor: string;
 }
 
+export type ElementalType = SkillElement | 'physical';
+
+export type PhysicalBagId = 'leather_pouch' | 'explorer_pack' | 'merchant_satchel';
+
+export interface PhysicalBagDef {
+  id: PhysicalBagId;
+  nameAr: string;
+  nameEn: string;
+  descAr: string;
+  descEn: string;
+  capacityM3: number;
+  costGold: number;
+  accentColor: string;
+}
+
+export interface SpatialStorageTier {
+  level: number;
+  capacityM3: number;
+  upgradeCostGold: number;
+  upgradeCostMarks: number;
+  upgradeCostGems: number;
+  nameAr: string;
+  nameEn: string;
+}
+
+export type StorageContainer = 'bag' | 'spatial';
+
+export type WorldTempleId =
+  | 'temple_valor'
+  | 'temple_ether'
+  | 'temple_wind'
+  | 'temple_aegis';
+
+export interface WorldTempleDef {
+  id: WorldTempleId;
+  nameAr: string;
+  nameEn: string;
+  regionId: string;
+  x: number;
+  z: number;
+  subtitleAr: string;
+  subtitleEn: string;
+  loreAr: string;
+  loreEn: string;
+  accentColor: string;
+  requiredLevel: number;
+  requiredStats: Partial<AvatarStats>;
+  rewardStatBonus: Partial<AvatarStats>;
+  rewardGold: number;
+  rewardMarks: number;
+  rewardTitleAr: string;
+  rewardTitleEn: string;
+}
+
+export type MapPinIcon = 'danger' | 'loot' | 'resource' | 'temple' | 'note';
+
+export interface WorldMapPin {
+  id: string;
+  x: number;
+  z: number;
+  label: string;
+  note: string;
+  icon: MapPinIcon;
+  color: string;
+  createdAt: number;
+}
+
+export type CompanionUnlockKind = 'mercenary' | 'summon';
+
 export interface PlayerProfile {
   avatar: AvatarConfig;
+  hasCreatedHero: boolean;
+  companionUnlocked: boolean;
+  companionUnlockKind?: CompanionUnlockKind;
+  claimedTemples: string[];
+  dungeonKeys: number;
+  restedMatchesLeft: number;
+  spatialStorageLevel: number;
+  unlockedPhysicalBags: PhysicalBagId[];
+  equippedPhysicalBag: PhysicalBagId | null;
+  spatialStorageItems: Record<string, number>;
+  physicalBagItems: Record<string, number>;
+  cartographySkillActive: boolean;
+  mapPins: WorldMapPin[];
   gold: number;
   gems: number;
   guildMarks: number;
@@ -769,13 +1067,21 @@ export interface PlayerProfile {
   starterBlessing?: StarterBlessing;
   quests: QuestProgress[];
   systemTheme: SystemTheme;
+  language: AppLanguage;
   quality: GraphicsQuality;
   renderEngine: RenderEngineMode;
+  displaySettings: DisplaySettings;
   cameraView: CameraViewMode;
   deviceMode: DeviceMode;
   landscapeLocked: boolean;
   soundEnabled: boolean;
   favoriteArena: ArenaId;
+  selectedDungeon: DungeonId;
+  dungeonDifficulty: DungeonDifficulty;
+  arenaEndlessUnlocked: Partial<Record<ArenaId, boolean>>;
+  arenaCompletions: Partial<Record<ArenaId, ArenaCompletionInfo>>;
+  dungeonCompletions: Partial<Record<DungeonId, ArenaCompletionInfo>>;
+  companion: CompanionConfig;
   keyBindings: KeyBindingsConfig;
   hudConfig: HudCustomizationConfig;
 }
@@ -783,7 +1089,11 @@ export interface PlayerProfile {
 export interface MatchResult {
   mode: GameMode;
   arenaId: ArenaId;
+  dungeonId?: DungeonId;
+  dungeonDifficulty?: DungeonDifficulty;
+  endlessMode?: boolean;
   victory: boolean;
+  starsEarned?: number;
   kills: number;
   bossKills: number;
   critsLanded?: number;

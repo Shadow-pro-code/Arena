@@ -1,6 +1,26 @@
 class CombatAudioSynth {
   private ctx: AudioContext | null = null;
+  private sfxGain: GainNode | null = null;
+  private ambientOsc: OscillatorNode | null = null;
+  private ambientGain: GainNode | null = null;
   public enabled = true;
+  public sfxVolume = 0.8;
+  public ambientVolume = 0.35;
+
+  public setVolumes(sfx: number, ambient: number) {
+    this.sfxVolume = Math.max(0, Math.min(1, sfx));
+    this.ambientVolume = Math.max(0, Math.min(1, ambient));
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setTargetAtTime(this.enabled ? this.sfxVolume : 0, this.ctx.currentTime, 0.05);
+    }
+    if (this.ambientGain && this.ctx) {
+      this.ambientGain.gain.setTargetAtTime(
+        this.enabled ? this.ambientVolume * 0.045 : 0,
+        this.ctx.currentTime,
+        0.15
+      );
+    }
+  }
 
   private ensureContext(): AudioContext | null {
     if (!this.enabled) return null;
@@ -9,11 +29,57 @@ class CombatAudioSynth {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.gain.value = this.sfxVolume;
+      this.sfxGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  public startAmbient(baseFreq = 72) {
+    const ctx = this.ensureContext();
+    if (!ctx || this.ambientVolume <= 0.01) return;
+    if (this.ambientOsc) {
+      this.ambientOsc.frequency.setTargetAtTime(baseFreq, ctx.currentTime, 0.5);
+      return;
+    }
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = baseFreq;
+    gain.gain.value = this.ambientVolume * 0.045;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    this.ambientOsc = osc;
+    this.ambientGain = gain;
+  }
+
+  public stopAmbient() {
+    if (this.ambientOsc) {
+      try {
+        this.ambientOsc.stop();
+        this.ambientOsc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.ambientOsc = null;
+    }
+    if (this.ambientGain) {
+      try {
+        this.ambientGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.ambientGain = null;
+    }
+  }
+
+  private outNode(ctx: AudioContext): AudioNode {
+    return this.sfxGain || ctx.destination;
   }
 
   public playSwing(pitch = 1.0) {
@@ -25,10 +91,10 @@ class CombatAudioSynth {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(340 * pitch, now);
     osc.frequency.exponentialRampToValueAtTime(110 * pitch, now + 0.11);
-    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.setValueAtTime(0.08 * this.sfxVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.outNode(ctx));
     osc.start(now);
     osc.stop(now + 0.13);
   }
@@ -42,10 +108,10 @@ class CombatAudioSynth {
     osc.type = critical ? 'sawtooth' : 'square';
     osc.frequency.setValueAtTime(critical ? 260 : 150, now);
     osc.frequency.exponentialRampToValueAtTime(48, now + (critical ? 0.16 : 0.09));
-    gain.gain.setValueAtTime(critical ? 0.13 : 0.085, now);
+    gain.gain.setValueAtTime((critical ? 0.13 : 0.085) * this.sfxVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + (critical ? 0.18 : 0.1));
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.outNode(ctx));
     osc.start(now);
     osc.stop(now + (critical ? 0.19 : 0.11));
 
@@ -55,10 +121,10 @@ class CombatAudioSynth {
       chime.type = 'sine';
       chime.frequency.setValueAtTime(880, now);
       chime.frequency.exponentialRampToValueAtTime(1320, now + 0.12);
-      cGain.gain.setValueAtTime(0.06, now);
+      cGain.gain.setValueAtTime(0.06 * this.sfxVolume, now);
       cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
       chime.connect(cGain);
-      cGain.connect(ctx.destination);
+      cGain.connect(this.outNode(ctx));
       chime.start(now);
       chime.stop(now + 0.15);
     }

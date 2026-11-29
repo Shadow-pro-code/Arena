@@ -114,27 +114,40 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
             ? 44
             : 50
           : tier === 'tablet'
-            ? 70
-            : 82;
+            ? 68
+            : 80;
 
-  const reservedLeftPx =
-    topBarDensity === 'minimal_drawer' ? 198 : topBarDensity === 'compact' ? 320 : 450;
+  // Matches actual rendered Col 3 width across breakpoints (with responsive label hiding)
+  const estimatedCol3Px =
+    tier === 'phone_landscape'
+      ? effectiveWidth >= 740
+        ? 230
+        : 152
+      : topBarDensity === 'minimal_drawer'
+        ? 148
+        : topBarDensity === 'compact'
+          ? effectiveWidth >= 768
+            ? 272
+            : 184
+          : effectiveWidth >= 1280
+            ? 388
+            : 348;
 
   let playerCardWidthPx = Math.round(
     tier === 'xs_portrait'
-      ? clamp(effectiveWidth * 0.4, 134, 162)
+      ? clamp(effectiveWidth * 0.42, 136, 166)
       : tier === 'sm_portrait'
-        ? clamp(effectiveWidth * 0.38, 154, 198)
+        ? clamp(effectiveWidth * 0.4, 156, 200)
         : tier === 'phone_landscape'
-          ? clamp(effectiveWidth * 0.24, 142, 198)
+          ? clamp(effectiveWidth * 0.23, 132, 192)
           : tier === 'tablet'
-            ? 226
-            : 264
+            ? 216
+            : 258
   );
 
-  // Side-by-side player card + radar in compact landscape consumes both widths on the right edge
-  let reservedRightPx = isCompactLandscapeTop
-    ? playerCardWidthPx + (radarEnabled ? radarSizePx + 14 : 0)
+  // Side-by-side player card + radar in compact landscape consumes both widths on the start edge
+  let col1WidthPx = isCompactLandscapeTop
+    ? playerCardWidthPx + (radarEnabled ? radarSizePx + 8 : 0)
     : Math.max(playerCardWidthPx, radarEnabled ? radarSizePx + 8 : 0);
 
   let centerStripMaxPx: number;
@@ -142,16 +155,18 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
     // On narrow portrait phones (<560px), center biome/mission strip sits centered on Row 2 below top corners
     centerStripMaxPx = clamp(effectiveWidth - 20, 220, 440);
   } else {
-    centerStripMaxPx = Math.round(effectiveWidth - reservedRightPx - reservedLeftPx - 28);
-    if (centerStripMaxPx < 146 && isCompactLandscapeTop) {
-      // Trim player card slightly on ultra-narrow landscape widths (e.g. 568px iPhone SE) so center strip never collides
-      const deficit = 146 - centerStripMaxPx;
-      const shrink = Math.min(deficit, Math.max(0, playerCardWidthPx - 124));
+    // Symmetric 1fr_auto_1fr grid requires both outer tracks >= max(col1WidthPx, estimatedCol3Px)
+    let maxSideTrackPx = Math.max(col1WidthPx, estimatedCol3Px);
+    centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 36);
+    if (centerStripMaxPx < 142 && isCompactLandscapeTop) {
+      const deficit = 142 - centerStripMaxPx;
+      const shrink = Math.min(deficit, Math.max(0, playerCardWidthPx - 120));
       playerCardWidthPx -= shrink;
-      reservedRightPx -= shrink;
-      centerStripMaxPx = Math.round(effectiveWidth - reservedRightPx - reservedLeftPx - 28);
+      col1WidthPx -= shrink;
+      maxSideTrackPx = Math.max(col1WidthPx, estimatedCol3Px);
+      centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 36);
     }
-    centerStripMaxPx = clamp(centerStripMaxPx, 118, 460);
+    centerStripMaxPx = clamp(centerStripMaxPx, 116, 440);
   }
 
   // Bottom touch controls sizing: keep 1:1 native pixel crispness by default (no fractional CSS scale blur)
@@ -167,46 +182,46 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
   const joystickSizePx = Math.round(
     (tier === 'xs_portrait'
       ? effectiveWidth < 360
-        ? 76
-        : 84
+        ? 74
+        : 82
       : tier === 'sm_portrait'
-        ? 96
+        ? 92
         : tier === 'phone_landscape'
-          ? clamp(effectiveHeight * 0.23, 74, 98)
-          : 114) +
+          ? clamp(effectiveHeight * 0.23, 74, 96)
+          : 112) +
       presetDelta * 2
   );
 
   const skillTileWidthPx =
     (touchDeckLayout === 'narrow_portrait'
-      ? Math.round(clamp(effectiveWidth * 0.155, 50, 62))
+      ? Math.round(clamp(effectiveWidth * 0.145, 48, 58))
       : touchDeckLayout === 'landscape'
-        ? Math.round(clamp(effectiveWidth * 0.088, 54, 66))
+        ? Math.round(clamp(effectiveWidth * 0.086, 52, 66))
         : touchDeckLayout === 'portrait'
-          ? 58
+          ? 56
           : 66) + presetDelta;
 
   const skillTileHeightPx =
     (touchDeckLayout === 'narrow_portrait'
-      ? 40
+      ? 38
       : touchDeckLayout === 'landscape'
         ? effectiveHeight <= 380
-          ? 36
+          ? 35
           : 40
-        : 48) + presetDelta;
+        : 46) + presetDelta;
 
   const actionBtnSizePx =
     (tier === 'xs_portrait'
       ? effectiveWidth < 360
-        ? 34
-        : 36
+        ? 33
+        : 35
       : tier === 'phone_landscape'
         ? effectiveHeight <= 380
-          ? 36
+          ? 35
           : 40
         : tier === 'sm_portrait'
-          ? 44
-          : 50) + presetDelta;
+          ? 42
+          : 48) + presetDelta;
 
   return {
     tier,

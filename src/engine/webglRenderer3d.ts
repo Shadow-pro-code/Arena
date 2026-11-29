@@ -9,11 +9,13 @@ import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import type {
   ArenaDef,
   AvatarConfig,
+  DisplaySettings,
   GraphicsQuality,
   MonsterArchetype,
   WeaponId,
 } from '../types/game';
 import { MONSTERS, WEAPONS } from '../data/gameCatalog';
+import { WORLD_BUILDINGS, WORLD_TEMPLES } from '../data/worldLaws';
 import type {
   Camera3D,
   RenderFighter,
@@ -299,6 +301,10 @@ export class WebGLRenderer3D {
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
+  private fillLight: THREE.PointLight;
+  private skyDomeGeo: THREE.SphereGeometry;
+  private skyDomeMat: THREE.ShaderMaterial;
+  private skyDome: THREE.Mesh;
 
   private worldGroup = new THREE.Group();
   private chunkGroup = new THREE.Group();
@@ -308,15 +314,19 @@ export class WebGLRenderer3D {
   private staticWorldSignature = '';
   private streamedSignature = '';
   private activeQuality: GraphicsQuality = 'impossible';
+  private displaySettings: DisplaySettings | null = null;
 
   private sharedShadowTex: THREE.CanvasTexture;
   private surfaceTextures = new Map<string, THREE.CanvasTexture>();
   private reusableGeos: THREE.BufferGeometry[] = [];
   private disposableStaticMats: THREE.Material[] = [];
   private disposableChunkMats: THREE.Material[] = [];
+  private animatedOrbs: { obj: THREE.Object3D; baseY: number; amp: number; speed: number; spin: number }[] = [];
+  private animatedLiquidMats: { mat: THREE.MeshStandardMaterial; baseEmissive: number; speed: number }[] = [];
 
   private fighterRigs = new Map<string, FighterVisualRig>();
   private monsterRigs = new Map<string, MonsterVisualRig>();
+  private dynamicNpcRigs = new Map<string, { root: THREE.Group; body: THREE.Mesh; halo: THREE.Mesh }>();
   private projectilePool: THREE.Mesh[] = [];
   private ringPool: THREE.Mesh[] = [];
   private slashPool: THREE.Mesh[] = [];
@@ -396,6 +406,43 @@ export class WebGLRenderer3D {
 
     this.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.45, 520);
 
+    // Lightweight procedural atmospheric gradient sky dome (1 draw call, zero external textures)
+    this.skyDomeGeo = new THREE.SphereGeometry(420, 24, 16);
+    this.skyDomeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTopColor: { value: new THREE.Color('#091022') },
+        uHorizonColor: { value: new THREE.Color('#1B2D4B') },
+        uBottomColor: { value: new THREE.Color('#0A0F1A') },
+      },
+      vertexShader: `
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uBottomColor;
+        varying vec3 vLocalPos;
+        void main() {
+          float h = clamp(vLocalPos.y, -1.0, 1.0);
+          vec3 col = h >= 0.0
+            ? mix(uHorizonColor, uTopColor, pow(h, 0.58))
+            : mix(uHorizonColor, uBottomColor, pow(-h, 0.65));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    this.skyDome = new THREE.Mesh(this.skyDomeGeo, this.skyDomeMat);
+    this.skyDome.frustumCulled = false;
+    this.skyDome.renderOrder = -10;
+    this.scene.add(this.skyDome);
+
     // Mandatory procedural studio environment reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -403,10 +450,10 @@ export class WebGLRenderer3D {
     pmrem.dispose();
 
     // Three-point + Hemisphere lighting rig
-    this.hemiLight = new THREE.HemisphereLight('#8AB4F8', '#1E293B', 1.1);
+    this.hemiLight = new THREE.HemisphereLight('#8AB4F8', '#1E293B', 1.15);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight('#FFE7BD', 2.4);
+    this.keyLight = new THREE.DirectionalLight('#FFE7BD', 2.45);
     this.keyLight.position.set(28, 42, 22);
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 120;
@@ -415,14 +462,19 @@ export class WebGLRenderer3D {
     this.keyLight.shadow.camera.right = sBounds;
     this.keyLight.shadow.camera.top = sBounds;
     this.keyLight.shadow.camera.bottom = -sBounds;
-    this.keyLight.shadow.bias = -0.0005;
-    this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.025;
+    this.keyLight.shadow.radius = 2.6;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    this.rimLight = new THREE.DirectionalLight('#38BDF8', 0.9);
+    this.rimLight = new THREE.DirectionalLight('#38BDF8', 0.95);
     this.rimLight.position.set(-24, 18, -26);
     this.scene.add(this.rimLight);
+
+    // Lightweight dynamic hero aura fill light (shadowless, active on High+ hardware GPUs)
+    this.fillLight = new THREE.PointLight('#38BDF8', 0, 18, 1.6);
+    this.scene.add(this.fillLight);
 
     this.scene.add(this.worldGroup);
     this.scene.add(this.chunkGroup);
@@ -471,16 +523,19 @@ export class WebGLRenderer3D {
       this.fxaaPass = null;
     }
 
+    const bloomUser = this.displaySettings?.bloomIntensity ?? 1.0;
     const useComposer =
       !this.isSoftwareGl &&
-      (quality === 'ultra' || quality === 'mythic' || quality === 'impossible');
+      bloomUser > 0.02 &&
+      (quality === 'ultra' || quality === 'mythic' || quality === 'impossible' || (quality === 'high' && bloomUser > 0.2));
     if (!useComposer) return;
 
     const composer = new EffectComposer(this.renderer);
     const renderPass = new RenderPass(this.scene, this.camera);
     composer.addPass(renderPass);
 
-    const bloomStrength = quality === 'impossible' ? 0.42 : quality === 'mythic' ? 0.34 : 0.24;
+    const baseBloom = quality === 'impossible' ? 0.42 : quality === 'mythic' ? 0.34 : quality === 'ultra' ? 0.24 : 0.16;
+    const bloomStrength = baseBloom * Math.max(0, Math.min(2, bloomUser));
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(16, Math.floor(this.currentWidth / 2)), Math.max(16, Math.floor(this.currentHeight / 2))),
       bloomStrength,
@@ -562,7 +617,7 @@ export class WebGLRenderer3D {
 
   private applyQualityRenderSettings(quality: GraphicsQuality) {
     const devDpr = window.devicePixelRatio || 1;
-    const targetPr = this.isSoftwareGl
+    const basePr = this.isSoftwareGl
       ? quality === 'eco'
         ? 0.85
         : 1.0
@@ -577,14 +632,18 @@ export class WebGLRenderer3D {
               : quality === 'mythic'
                 ? Math.min(devDpr, 1.85)
                 : Math.min(devDpr, 2.0);
+    const resScale = this.displaySettings?.resolutionScale ?? 1.0;
+    const targetPr = Math.max(0.5, Math.min(2.2, basePr * resScale));
 
     this.renderer.setPixelRatio(targetPr);
     this.renderer.toneMappingExposure =
       quality === 'impossible' ? 1.14 : quality === 'mythic' ? 1.1 : 1.06;
 
-    const shadowsOn = !this.isSoftwareGl && quality !== 'eco';
+    const shadowsPref = this.displaySettings?.shadowsEnabled ?? true;
+    const shadowsOn = !this.isSoftwareGl && quality !== 'eco' && shadowsPref;
     this.renderer.shadowMap.enabled = shadowsOn;
     this.keyLight.castShadow = shadowsOn;
+    this.keyLight.shadow.radius = quality === 'impossible' || quality === 'mythic' ? 3.2 : 2.2;
 
     const mapDim =
       quality === 'impossible' || quality === 'mythic'
@@ -606,6 +665,19 @@ export class WebGLRenderer3D {
     this.setSize(this.currentWidth, this.currentHeight, true);
   }
 
+  public setDisplaySettings(ds: DisplaySettings) {
+    const prev = this.displaySettings;
+    const changed =
+      !prev ||
+      prev.resolutionScale !== ds.resolutionScale ||
+      prev.shadowsEnabled !== ds.shadowsEnabled ||
+      prev.bloomIntensity !== ds.bloomIntensity;
+    this.displaySettings = { ...ds };
+    if (changed) {
+      this.applyQualityRenderSettings(this.activeQuality);
+    }
+  }
+
   private ensureQualityMode(quality: GraphicsQuality) {
     if (this.activeQuality === quality) return;
     this.activeQuality = quality;
@@ -619,6 +691,8 @@ export class WebGLRenderer3D {
     this.staticWorldSignature = sig;
 
     this.clearGroupDisposables(this.worldGroup, this.disposableStaticMats);
+    this.animatedOrbs.length = 0;
+    this.animatedLiquidMats.length = 0;
 
     const floorKind: 'stone' | 'meadow' | 'sand' | 'lava' | 'ice' =
       arena.isOverworld
@@ -687,20 +761,43 @@ export class WebGLRenderer3D {
 
     // Terrain Zones (water lakes, lava pools, meadows, ice patches, rune pads)
     for (const tz of arena.terrainZones) {
-      const tzGeo = new THREE.CircleGeometry(tz.radius, 28);
+      const tzGeo = new THREE.CircleGeometry(tz.radius, 32);
       this.reusableGeos.push(tzGeo);
       const isLiquid = tz.kind === 'magma_pool' || tz.kind === 'water_lake' || tz.kind === 'healing_spring';
-      const tzMat = new THREE.MeshStandardMaterial({
-        color: tz.color,
-        roughness: isLiquid ? 0.16 : 0.78,
-        metalness: isLiquid ? 0.35 : 0.08,
-        emissive: tz.kind === 'magma_pool' || tz.kind === 'rune_pad' ? tz.color : '#000000',
-        emissiveIntensity: tz.kind === 'magma_pool' ? 0.55 : tz.kind === 'rune_pad' ? 0.42 : 0,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      });
+      const baseEmissive = tz.kind === 'magma_pool' ? 0.62 : tz.kind === 'rune_pad' ? 0.45 : tz.kind === 'healing_spring' ? 0.24 : 0;
+      const tzMat = isLiquid
+        ? new THREE.MeshPhysicalMaterial({
+            color: tz.color,
+            roughness: 0.12,
+            metalness: 0.28,
+            clearcoat: 0.88,
+            clearcoatRoughness: 0.08,
+            ior: 1.33,
+            envMapIntensity: 1.35,
+            emissive: tz.kind === 'magma_pool' || tz.kind === 'healing_spring' ? tz.color : '#000000',
+            emissiveIntensity: baseEmissive,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: tz.color,
+            roughness: 0.78,
+            metalness: 0.08,
+            emissive: tz.kind === 'rune_pad' ? tz.color : '#000000',
+            emissiveIntensity: baseEmissive,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1,
+          });
       this.disposableStaticMats.push(tzMat);
+      if (baseEmissive > 0) {
+        this.animatedLiquidMats.push({
+          mat: tzMat,
+          baseEmissive,
+          speed: tz.kind === 'magma_pool' ? 2.4 : 1.7,
+        });
+      }
       const tzMesh = new THREE.Mesh(tzGeo, tzMat);
       tzMesh.rotation.x = -Math.PI / 2;
       tzMesh.position.set(tz.x, 0.03, tz.z);
@@ -834,6 +931,7 @@ export class WebGLRenderer3D {
       const orb = new THREE.Mesh(orbGeo, shMat);
       orb.position.y = 1.65;
       grp.add(orb);
+      this.animatedOrbs.push({ obj: orb, baseY: 1.65, amp: 0.16, speed: 2.3, spin: 1.4 });
 
       this.worldGroup.add(grp);
     }
@@ -860,38 +958,7 @@ export class WebGLRenderer3D {
         const ring = new THREE.Mesh(torusGeo, portMat);
         ring.position.y = 2.15;
         grp.add(ring);
-        this.worldGroup.add(grp);
-      }
-    }
-
-    if (arena.worldNpcs) {
-      for (const npc of arena.worldNpcs) {
-        const grp = new THREE.Group();
-        grp.position.set(npc.x, 0, npc.z);
-        const bodyGeo = new THREE.CylinderGeometry(0.36, 0.48, 1.35, 10);
-        const headGeo = new THREE.SphereGeometry(0.28, 12, 10);
-        const haloGeo = new THREE.TorusGeometry(0.45, 0.05, 8, 18);
-        this.reusableGeos.push(bodyGeo, headGeo, haloGeo);
-        const npcMat = new THREE.MeshStandardMaterial({
-          color: npc.robeColor,
-          roughness: 0.5,
-          metalness: 0.2,
-        });
-        const skinMat = new THREE.MeshStandardMaterial({ color: '#F1C27D', roughness: 0.6 });
-        const haloMat = new THREE.MeshBasicMaterial({ color: npc.accentColor || '#38BDF8' });
-        this.disposableStaticMats.push(npcMat, skinMat, haloMat);
-
-        const body = new THREE.Mesh(bodyGeo, npcMat);
-        body.position.y = 0.68;
-        body.castShadow = true;
-        grp.add(body);
-        const head = new THREE.Mesh(headGeo, skinMat);
-        head.position.y = 1.6;
-        grp.add(head);
-        const halo = new THREE.Mesh(haloGeo, haloMat);
-        halo.rotation.x = Math.PI / 2;
-        halo.position.y = 2.05;
-        grp.add(halo);
+        this.animatedOrbs.push({ obj: ring, baseY: 2.15, amp: 0.1, speed: 1.6, spin: 0.75 });
         this.worldGroup.add(grp);
       }
     }
@@ -909,8 +976,9 @@ export class WebGLRenderer3D {
     const defeatedBosses = new Set(payload.defeatedSecretBossIds || []);
     const eventZones = payload.worldEventZones || [];
     const completedEvents = new Set(payload.completedWorldEventIds || []);
+    const claimedTemplesSet = new Set(payload.claimedTemples || []);
 
-    const sig = `${props.length}|${nodes.length}|${chests.length}|${waystones.length}|${openedSet.size}|${gatheredSet.size}|${defeatedBosses.size}|${completedEvents.size}|${props[0]?.x ?? 0}`;
+    const sig = `${props.length}|${nodes.length}|${chests.length}|${waystones.length}|${openedSet.size}|${gatheredSet.size}|${defeatedBosses.size}|${completedEvents.size}|${claimedTemplesSet.size}|${arena.isOverworld ? 1 : 0}|${props[0]?.x ?? 0}`;
     if (this.streamedSignature === sig) return;
     this.streamedSignature = sig;
 
@@ -961,6 +1029,35 @@ export class WebGLRenderer3D {
         crown.position.y = 3.5 * s;
         crown.castShadow = true;
         grp.add(crown);
+      } else if (sp.kind === 'oak_tree') {
+        const trunkGeo = new THREE.CylinderGeometry(0.3 * s, 0.45 * s, 2.6 * s, 8);
+        const crownGeo = new THREE.DodecahedronGeometry(1.75 * s, 1);
+        const sideCrownGeo = new THREE.DodecahedronGeometry(1.15 * s, 1);
+        this.reusableGeos.push(trunkGeo, crownGeo, sideCrownGeo);
+        const oakMat = new THREE.MeshStandardMaterial({ color: '#15803D', roughness: 0.65 });
+        this.disposableChunkMats.push(oakMat);
+        const trunk = new THREE.Mesh(trunkGeo, woodMat);
+        trunk.position.y = 1.3 * s;
+        trunk.castShadow = true;
+        const crown = new THREE.Mesh(crownGeo, oakMat);
+        crown.position.y = 3.25 * s;
+        crown.castShadow = true;
+        const sideCrown = new THREE.Mesh(sideCrownGeo, leafMat);
+        sideCrown.position.set(0.85 * s, 2.8 * s, -0.5 * s);
+        sideCrown.castShadow = true;
+        grp.add(trunk, crown, sideCrown);
+      } else if (sp.kind === 'frost_pine') {
+        const trunkGeo = new THREE.CylinderGeometry(0.2 * s, 0.34 * s, 2.4 * s, 7);
+        const coneGeo = new THREE.ConeGeometry(1.48 * s, 3.3 * s, 8);
+        this.reusableGeos.push(trunkGeo, coneGeo);
+        const fMat = new THREE.MeshStandardMaterial({ color: '#7DD3FC', roughness: 0.35 });
+        this.disposableChunkMats.push(fMat);
+        const trunk = new THREE.Mesh(trunkGeo, rockMat);
+        trunk.position.y = 1.2 * s;
+        const crown = new THREE.Mesh(coneGeo, fMat);
+        crown.position.y = 3.4 * s;
+        crown.castShadow = true;
+        grp.add(trunk, crown);
       } else if (sp.kind === 'crystal_cluster') {
         const crysGeo = new THREE.OctahedronGeometry(0.85 * s, 0);
         this.reusableGeos.push(crysGeo);
@@ -989,6 +1086,15 @@ export class WebGLRenderer3D {
         roof.position.y = h + 0.9 * s;
         roof.castShadow = true;
         grp.add(roof);
+        if (sp.buildingId) {
+          const doorGeo = new THREE.BoxGeometry(1.1 * s, 1.85 * s, 0.16 * s);
+          const doorMat = new THREE.MeshBasicMaterial({ color: '#FDE68A' });
+          this.reusableGeos.push(doorGeo);
+          this.disposableChunkMats.push(doorMat);
+          const door = new THREE.Mesh(doorGeo, doorMat);
+          door.position.set(0, 0.95 * s, w * 0.51);
+          grp.add(door);
+        }
       } else if (sp.kind === 'fountain') {
         const basinGeo = new THREE.CylinderGeometry(1.7 * s, 1.9 * s, 0.55 * s, 14);
         const colGeo = new THREE.CylinderGeometry(0.32 * s, 0.44 * s, 1.6 * s, 10);
@@ -1018,6 +1124,84 @@ export class WebGLRenderer3D {
         const flame = new THREE.Mesh(emberGeo, emberMat);
         flame.position.y = 0.55 * s;
         grp.add(log1, flame);
+      } else if (sp.kind === 'stone_bridge') {
+        const deckGeo = new THREE.BoxGeometry(4.8 * s, 0.42 * s, 10.2 * s);
+        const railGeo = new THREE.BoxGeometry(0.32 * s, 0.88 * s, 10.2 * s);
+        this.reusableGeos.push(deckGeo, railGeo);
+        const bMat = sp.color
+          ? (() => {
+              const m = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.8 });
+              this.disposableChunkMats.push(m);
+              return m;
+            })()
+          : rockMat;
+        const deck = new THREE.Mesh(deckGeo, bMat);
+        deck.position.y = 0.25 * s;
+        deck.receiveShadow = true;
+        deck.castShadow = true;
+        grp.add(deck);
+        for (const side of [-1, 1]) {
+          const rail = new THREE.Mesh(railGeo, bMat);
+          rail.position.set(side * 2.24 * s, 0.72 * s, 0);
+          rail.castShadow = true;
+          grp.add(rail);
+        }
+      } else if (sp.kind === 'cliff_spire') {
+        const spireGeo = new THREE.ConeGeometry(2.2 * s, 7.6 * s, 7);
+        const shelfGeo = new THREE.CylinderGeometry(1.5 * s, 2.5 * s, 2.2 * s, 7);
+        this.reusableGeos.push(spireGeo, shelfGeo);
+        const cMat = sp.color
+          ? (() => {
+              const m = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.88 });
+              this.disposableChunkMats.push(m);
+              return m;
+            })()
+          : rockMat;
+        const spire = new THREE.Mesh(spireGeo, cMat);
+        spire.position.y = 3.8 * s;
+        spire.castShadow = true;
+        spire.receiveShadow = true;
+        const shelf = new THREE.Mesh(shelfGeo, cMat);
+        shelf.position.set(1.3 * s, 1.1 * s, 0.7 * s);
+        shelf.castShadow = true;
+        grp.add(spire, shelf);
+      } else if (sp.kind === 'torch_stand') {
+        const postGeo = new THREE.CylinderGeometry(0.14 * s, 0.22 * s, 2.6 * s, 7);
+        const flameGeo = new THREE.OctahedronGeometry(0.32 * s, 0);
+        this.reusableGeos.push(postGeo, flameGeo);
+        const fMat = new THREE.MeshBasicMaterial({ color: sp.accentColor || '#F59E0B' });
+        this.disposableChunkMats.push(fMat);
+        const post = new THREE.Mesh(postGeo, rockMat);
+        post.position.y = 1.3 * s;
+        post.castShadow = true;
+        const flame = new THREE.Mesh(flameGeo, fMat);
+        flame.position.y = 2.75 * s;
+        grp.add(post, flame);
+      } else if (sp.kind === 'dungeon_gate') {
+        const colGeo = new THREE.BoxGeometry(0.85 * s, 4.4 * s, 0.9 * s);
+        const archGeo = new THREE.BoxGeometry(4.4 * s, 0.85 * s, 1.05 * s);
+        const portalGeo = new THREE.PlaneGeometry(2.4 * s, 3.6 * s);
+        this.reusableGeos.push(colGeo, archGeo, portalGeo);
+        const pColor = sp.accentColor || '#A855F7';
+        const pMat = new THREE.MeshBasicMaterial({
+          color: pColor,
+          transparent: true,
+          opacity: 0.62,
+          side: THREE.DoubleSide,
+        });
+        this.disposableChunkMats.push(pMat);
+        for (const side of [-1, 1]) {
+          const col = new THREE.Mesh(colGeo, rockMat);
+          col.position.set(side * 1.65 * s, 2.2 * s, 0);
+          col.castShadow = true;
+          grp.add(col);
+        }
+        const arch = new THREE.Mesh(archGeo, rockMat);
+        arch.position.y = 4.4 * s;
+        arch.castShadow = true;
+        const portal = new THREE.Mesh(portalGeo, pMat);
+        portal.position.y = 2.0 * s;
+        grp.add(arch, portal);
       } else {
         const bGeo = new THREE.DodecahedronGeometry(1.1 * s, 0);
         this.reusableGeos.push(bGeo);
@@ -1117,6 +1301,40 @@ export class WebGLRenderer3D {
       mesh.position.set(ez.x, 0.15, ez.z);
       this.chunkGroup.add(mesh);
     }
+
+    // Physical World Temples Shrines (Overworld)
+    if (arena.isOverworld) {
+      for (const temple of WORLD_TEMPLES) {
+        const claimed = claimedTemplesSet.has(temple.id);
+        const grp = new THREE.Group();
+        grp.position.set(temple.x, 0, temple.z);
+        const baseGeo = new THREE.CylinderGeometry(2.0, 2.5, 0.85, 8);
+        const altarGeo = new THREE.CylinderGeometry(0.55, 0.82, 1.65, 6);
+        const crysGeo = new THREE.OctahedronGeometry(0.72, 0);
+        const haloGeo = new THREE.TorusGeometry(1.35, 0.09, 8, 24);
+        this.reusableGeos.push(baseGeo, altarGeo, crysGeo, haloGeo);
+        const tCol = claimed ? '#64748B' : temple.accentColor;
+        const tMat = new THREE.MeshStandardMaterial({
+          color: tCol,
+          emissive: tCol,
+          emissiveIntensity: claimed ? 0.12 : 0.85,
+          roughness: 0.2,
+          metalness: 0.5,
+        });
+        this.disposableChunkMats.push(tMat);
+        const base = new THREE.Mesh(baseGeo, rockMat);
+        base.position.y = 0.42;
+        const altar = new THREE.Mesh(altarGeo, rockMat);
+        altar.position.y = 1.6;
+        const crystal = new THREE.Mesh(crysGeo, tMat);
+        crystal.position.y = 3.15;
+        const halo = new THREE.Mesh(haloGeo, tMat);
+        halo.rotation.x = Math.PI / 2;
+        halo.position.y = 3.15;
+        grp.add(base, altar, crystal, halo);
+        this.chunkGroup.add(grp);
+      }
+    }
   }
 
   private samplePlatformHeight(arena: ArenaDef, x: number, z: number): number {
@@ -1138,7 +1356,8 @@ export class WebGLRenderer3D {
       f.avatar,
       this.sharedShadowGeo,
       this.sharedShadowTex,
-      f.weaponLevel || 1
+      f.weaponLevel || 1,
+      Boolean(f.isCompanion)
     );
     this.entitiesGroup.add(rig.root);
     return rig;
@@ -1194,7 +1413,7 @@ export class WebGLRenderer3D {
     let leftArm: THREE.Group | undefined;
     let rightArm: THREE.Group | undefined;
 
-    if (m.archetype === 'ash_stalker') {
+    if (m.archetype === 'ash_stalker' || m.archetype === 'frost_wolf') {
       const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.3 * s, 0.78 * s, 4, 10), primaryMat);
       torso.rotation.x = Math.PI / 2;
       torso.position.y = 0.62 * s;
@@ -1217,13 +1436,20 @@ export class WebGLRenderer3D {
       spike.rotation.x = -0.35;
       bodyGroup.add(spike);
 
+      if (m.archetype === 'frost_wolf') {
+        const tail = new THREE.Mesh(new THREE.ConeGeometry(0.16 * s, 0.64 * s, 6), accentMat);
+        tail.position.set(0, 0.74 * s, -0.66 * s);
+        tail.rotation.x = -0.75;
+        bodyGroup.add(tail);
+      }
+
       for (const [lx, lz] of [[-0.22, 0.34], [0.22, 0.34], [-0.22, -0.34], [0.22, -0.34]]) {
         const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.095 * s, 0.42 * s, 4, 8), primaryMat);
         leg.position.set(lx * s, 0.32 * s, lz * s);
         leg.castShadow = true;
         bodyGroup.add(leg);
       }
-    } else if (m.archetype === 'venom_crawler') {
+    } else if (m.archetype === 'venom_crawler' || m.archetype === 'sand_scorpion') {
       const shell = new THREE.Mesh(new THREE.SphereGeometry(0.55 * s, 12, 10), primaryMat);
       shell.scale.set(1.2, 0.68, 1.4);
       shell.position.y = 0.45 * s;
@@ -1232,6 +1458,12 @@ export class WebGLRenderer3D {
       const venomSac = new THREE.Mesh(new THREE.SphereGeometry(0.24 * s, 10, 8), accentMat);
       venomSac.position.set(0, 0.66 * s, -0.26 * s);
       bodyGroup.add(venomSac);
+      if (m.archetype === 'sand_scorpion') {
+        const stinger = new THREE.Mesh(new THREE.ConeGeometry(0.14 * s, 0.95 * s, 6), accentMat);
+        stinger.position.set(0, 1.05 * s, -0.45 * s);
+        stinger.rotation.x = 0.6;
+        bodyGroup.add(stinger);
+      }
       for (const sSide of [-1, 1]) {
         const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.11 * s, 0.44 * s, 6), accentMat);
         tusk.position.set(sSide * 0.24 * s, 0.48 * s, 0.68 * s);
@@ -1245,7 +1477,13 @@ export class WebGLRenderer3D {
           bodyGroup.add(leg);
         }
       }
-    } else if (m.archetype === 'frost_specter' || m.archetype === 'ember_imp' || m.archetype === 'wraith_knight' || m.archetype === 'shadow_reaper') {
+    } else if (
+      m.archetype === 'frost_specter' ||
+      m.archetype === 'ember_imp' ||
+      m.archetype === 'wraith_knight' ||
+      m.archetype === 'shadow_reaper' ||
+      m.archetype === 'abyssal_mage'
+    ) {
       const cloakGeo = this.createSculptedTorsoGeometry(1.1 * s, 0.9 * s, 1.45 * s);
       const cloak = new THREE.Mesh(cloakGeo, primaryMat);
       cloak.position.y = 0.32 * s;
@@ -1261,6 +1499,12 @@ export class WebGLRenderer3D {
       eyeVisor.position.set(0, 1.8 * s, 0.22 * s);
       bodyGroup.add(eyeVisor);
 
+      if (m.archetype === 'abyssal_mage') {
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.38 * s, 0.05 * s, 6, 16), accentMat);
+        halo.position.set(0, 2.02 * s, -0.05 * s);
+        bodyGroup.add(halo);
+      }
+
       rightArm = new THREE.Group();
       rightArm.position.set(0.38 * s, 1.46 * s, 0);
       const rShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.14 * s, 8, 8), primaryMat);
@@ -1269,13 +1513,87 @@ export class WebGLRenderer3D {
       rLimb.position.y = -0.26 * s;
       rightArm.add(rLimb);
 
-      if (m.archetype === 'wraith_knight' || m.archetype === 'shadow_reaper') {
+      if (m.archetype === 'wraith_knight' || m.archetype === 'shadow_reaper' || m.archetype === 'abyssal_mage') {
         const blade = new THREE.Mesh(new THREE.ConeGeometry(0.09 * s, 1.45 * s, 5), accentMat);
         blade.position.set(0, 0.16 * s, 0.38 * s);
         blade.rotation.x = Math.PI * 0.38;
         rightArm.add(blade);
       }
       bodyGroup.add(rightArm);
+    } else if (m.archetype === 'mire_slime') {
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.46 * s, 14, 12), primaryMat);
+      core.scale.set(1.2, 0.85, 1.2);
+      core.position.y = 0.42 * s;
+      core.castShadow = true;
+      const gelMat = new THREE.MeshStandardMaterial({
+        color: def.accentColor,
+        emissive: def.accentColor,
+        emissiveIntensity: 0.32,
+        transparent: true,
+        opacity: 0.56,
+        roughness: 0.15,
+      });
+      const gel = new THREE.Mesh(new THREE.SphereGeometry(0.62 * s, 14, 12), gelMat);
+      gel.scale.set(1.18, 0.88, 1.18);
+      gel.position.y = 0.46 * s;
+      const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.34 * s, 0.09 * s, 0.08 * s), accentMat);
+      eyes.position.set(0, 0.56 * s, 0.52 * s);
+      bodyGroup.add(core, gel, eyes);
+    } else if (m.archetype === 'forest_treant') {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.42 * s, 0.56 * s, 1.45 * s, 8), primaryMat);
+      trunk.position.y = 1.15 * s;
+      trunk.castShadow = true;
+      const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75 * s, 1), accentMat);
+      canopy.position.y = 2.02 * s;
+      canopy.castShadow = true;
+      const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.32 * s, 0.08 * s, 0.1 * s), accentMat);
+      eyes.position.set(0, 1.48 * s, 0.42 * s);
+      bodyGroup.add(trunk, canopy, eyes);
+      leftArm = new THREE.Group();
+      leftArm.position.set(-0.56 * s, 1.48 * s, 0);
+      const lBranch = new THREE.Mesh(new THREE.CapsuleGeometry(0.14 * s, 0.72 * s, 4, 8), primaryMat);
+      lBranch.position.y = -0.38 * s;
+      leftArm.add(lBranch);
+      rightArm = new THREE.Group();
+      rightArm.position.set(0.56 * s, 1.48 * s, 0);
+      const rBranch = new THREE.Mesh(new THREE.CapsuleGeometry(0.14 * s, 0.72 * s, 4, 8), primaryMat);
+      rBranch.position.y = -0.38 * s;
+      rightArm.add(rBranch);
+      bodyGroup.add(leftArm, rightArm);
+    } else if (m.archetype === 'storm_harpy') {
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24 * s, 0.65 * s, 4, 10), primaryMat);
+      torso.position.y = 1.25 * s;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.24 * s, 10, 8), primaryMat);
+      head.position.y = 1.85 * s;
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.26 * s, 0.07 * s, 0.08 * s), accentMat);
+      visor.position.set(0, 1.86 * s, 0.21 * s);
+      bodyGroup.add(torso, head, visor);
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.ConeGeometry(0.34 * s, 1.4 * s, 4), accentMat);
+        wing.position.set(side * 0.72 * s, 1.48 * s, -0.1 * s);
+        wing.rotation.z = side * 1.15;
+        bodyGroup.add(wing);
+      }
+    } else if (m.archetype === 'crimson_drake') {
+      const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36 * s, 0.85 * s, 4, 10), primaryMat);
+      torso.rotation.x = Math.PI / 2;
+      torso.position.y = 1.32 * s;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.28 * s, 10, 8), primaryMat);
+      head.position.set(0, 1.62 * s, 0.65 * s);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28 * s, 0.08 * s, 0.1 * s), accentMat);
+      visor.position.set(0, 1.64 * s, 0.88 * s);
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.14 * s, 0.95 * s, 6), accentMat);
+      tail.position.set(0, 1.25 * s, -0.78 * s);
+      tail.rotation.x = -0.8;
+      bodyGroup.add(torso, head, visor, tail);
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.ConeGeometry(0.45 * s, 1.75 * s, 4), accentMat);
+        wing.position.set(side * 0.88 * s, 1.56 * s, -0.08 * s);
+        wing.rotation.z = side * 1.05;
+        bodyGroup.add(wing);
+      }
     } else {
       // Unified Sculpted Golem / Titan / Epic Boss
       const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.42 * s, 12, 10), primaryMat);
@@ -1337,6 +1655,37 @@ export class WebGLRenderer3D {
       leftArm = buildMonsterArm(-1);
       rightArm = buildMonsterArm(1);
 
+      if (m.archetype === 'crystal_golem') {
+        for (const sSide of [-1, 1]) {
+          const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.26 * s, 0), accentMat);
+          shard.position.set(sSide * 0.56 * s, 2.02 * s, -0.05 * s);
+          bodyGroup.add(shard);
+        }
+      } else if (m.archetype === 'glacier_wyrm_boss') {
+        for (const sSide of [-1, 1]) {
+          const wing = new THREE.Mesh(new THREE.ConeGeometry(0.45 * s, 1.8 * s, 4), accentMat);
+          wing.position.set(sSide * 0.9 * s, 1.75 * s, -0.35 * s);
+          wing.rotation.z = sSide * 0.95;
+          bodyGroup.add(wing);
+        }
+      } else if (m.archetype === 'sun_pharaoh_boss') {
+        const disc = new THREE.Mesh(new THREE.TorusGeometry(0.32 * s, 0.06 * s, 8, 16), accentMat);
+        disc.position.set(0, 2.55 * s, 0);
+        bodyGroup.add(disc);
+      } else if (m.archetype === 'dungeon_overlord') {
+        for (const sSide of [-1, 1]) {
+          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.15 * s, 0.72 * s, 5), accentMat);
+          horn.position.set(sSide * 0.34 * s, 2.38 * s, 0);
+          horn.rotation.z = -sSide * 0.45;
+          bodyGroup.add(horn);
+        }
+      } else if (m.archetype === 'mummy_sentinel') {
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.32 * s, 0.05 * s, 6, 12), accentMat);
+        band.rotation.x = Math.PI / 2;
+        band.position.y = 1.48 * s;
+        bodyGroup.add(band);
+      }
+
       if (m.isBoss) {
         const cleaver = new THREE.Mesh(new THREE.ConeGeometry(0.16 * s, 1.85 * s, 5), accentMat);
         cleaver.position.set(0, -0.42 * s, 0.55 * s);
@@ -1395,6 +1744,11 @@ export class WebGLRenderer3D {
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.lerp(_c1, damp);
     }
+    this.skyDomeMat.uniforms.uHorizonColor.value.lerp(_c1, damp);
+    _c3.copy(_c1).multiplyScalar(0.34);
+    this.skyDomeMat.uniforms.uTopColor.value.lerp(_c3, damp);
+    _c3.copy(_c1).multiplyScalar(0.22);
+    this.skyDomeMat.uniforms.uBottomColor.value.lerp(_c3, damp);
 
     if (this.scene.fog instanceof THREE.FogExp2) {
       _c2.set(fogTargetHex);
@@ -1411,6 +1765,12 @@ export class WebGLRenderer3D {
     }
 
     // Key Sun Light + Tight Moving Shadow Frustum centered near focus target
+    const hour = payload.worldTimeHour ?? 12;
+    const isOverworldDiurnal = Boolean(payload.isOverworld);
+    const sunArc = isOverworldDiurnal
+      ? Math.max(0.32, Math.min(1.08, 0.68 + Math.sin(((hour - 6) / 24) * Math.PI * 2) * 0.4))
+      : 1.0;
+
     _c1.set(preset.keyColor);
     if (payload.isOverworld && payload.biomeSkyTint) {
       _c3.set(payload.biomeSkyTint);
@@ -1418,7 +1778,7 @@ export class WebGLRenderer3D {
     }
     this.keyLight.color.lerp(_c1, damp);
     const qualBoost = payload.quality === 'impossible' ? 1.12 : payload.quality === 'mythic' ? 1.06 : 1.0;
-    this.keyLight.intensity += (preset.keyIntensity * qualBoost - this.keyLight.intensity) * damp;
+    this.keyLight.intensity += (preset.keyIntensity * qualBoost * sunArc - this.keyLight.intensity) * damp;
 
     // Hemisphere Light
     _c1.set(preset.hemiSky);
@@ -1429,7 +1789,8 @@ export class WebGLRenderer3D {
     this.hemiLight.color.lerp(_c1, damp);
     _c2.set(preset.hemiGround);
     this.hemiLight.groundColor.lerp(_c2, damp);
-    this.hemiLight.intensity += (preset.hemiIntensity * qualBoost - this.hemiLight.intensity) * damp;
+    this.hemiLight.intensity +=
+      (preset.hemiIntensity * qualBoost * (0.72 + sunArc * 0.28) - this.hemiLight.intensity) * damp;
 
     // Rim Light
     _c1.set(preset.rimColor);
@@ -1446,6 +1807,22 @@ export class WebGLRenderer3D {
     this.keyLight.target.position.set(fx, 0, fz);
     this.keyLight.position.set(fx + preset.sunDir[0], preset.sunDir[1], fz + preset.sunDir[2]);
     this.rimLight.position.set(fx - preset.sunDir[0] * 0.8, 18, fz - preset.sunDir[2] * 0.8);
+
+    const highFx =
+      !this.isSoftwareGl &&
+      (payload.quality === 'high' ||
+        payload.quality === 'ultra' ||
+        payload.quality === 'mythic' ||
+        payload.quality === 'impossible');
+    if (highFx && p1) {
+      this.fillLight.position.set(fx, p1.y + 2.5, fz);
+      _c1.set(p1.overdriveActive ? '#F59E0B' : p1.avatar.accentColor || preset.rimColor);
+      this.fillLight.color.lerp(_c1, damp);
+      const targetFill = p1.overdriveActive ? 2.4 : payload.quality === 'impossible' ? 1.55 : 1.1;
+      this.fillLight.intensity += (targetFill - this.fillLight.intensity) * damp;
+    } else {
+      this.fillLight.intensity = 0;
+    }
   }
 
   public renderScene(payload: RenderScenePayload, cam: Camera3D, overlayCtx?: CanvasRenderingContext2D | null) {
@@ -1455,6 +1832,9 @@ export class WebGLRenderer3D {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastRenderTime) / 1000));
     this.lastRenderTime = now;
 
+    if (payload.displaySettings) {
+      this.setDisplaySettings(payload.displaySettings);
+    }
     this.ensureQualityMode(payload.quality);
     this.syncStaticWorld(payload);
     this.syncStreamedChunks(payload);
@@ -1467,13 +1847,25 @@ export class WebGLRenderer3D {
     }
     this.camera.position.set(cam.pos.x, cam.pos.y, cam.pos.z);
     this.camera.lookAt(cam.target.x, cam.target.y, cam.target.z);
+    this.skyDome.position.copy(this.camera.position);
+
+    // Animate shrine crystals, portals & glowing liquids at zero extra draw calls
+    for (let i = 0; i < this.animatedOrbs.length; i++) {
+      const item = this.animatedOrbs[i];
+      item.obj.position.y = item.baseY + Math.sin(payload.time * item.speed + i) * item.amp;
+      item.obj.rotation.y = payload.time * item.spin;
+    }
+    for (let i = 0; i < this.animatedLiquidMats.length; i++) {
+      const lm = this.animatedLiquidMats[i];
+      lm.mat.emissiveIntensity = lm.baseEmissive * (0.86 + Math.sin(payload.time * lm.speed + i) * 0.18);
+    }
 
     // 1. Fighters
     const activeFighters = new Set<string>();
     for (const f of payload.fighters) {
       activeFighters.add(f.id);
       let rig = this.fighterRigs.get(f.id);
-      const expectedSig = `${f.avatar.weaponId}|${f.avatar.headStyle}|${f.avatar.armorStyle}|${f.avatar.backGear}|${f.avatar.primaryColor}|${f.avatar.secondaryColor}|${f.avatar.accentColor}|${f.avatar.skinTone}|${f.avatar.heightScale}|${f.avatar.shoulderScale}|${f.avatar.build}|${f.avatar.materialFinish || 'matte'}`;
+      const expectedSig = `${f.avatar.weaponId}|${f.weaponLevel || 1}|${f.avatar.headStyle}|${f.avatar.armorStyle}|${f.avatar.backGear}|${f.avatar.primaryColor}|${f.avatar.secondaryColor}|${f.avatar.accentColor}|${f.avatar.skinTone}|${f.avatar.heightScale}|${f.avatar.shoulderScale}|${f.avatar.torsoScale || 1}|${f.avatar.weaponScale || 1}|${f.avatar.hairColor || ''}|${f.avatar.capeColor || ''}|${f.avatar.build}|${f.avatar.eyeGlow}|${f.avatar.helmetColor}|${f.avatar.materialFinish || 'matte'}|${f.isCompanion ? 'c' : 'p'}`;
       if (!rig || rig.signature !== expectedSig) {
         if (rig) {
           this.entitiesGroup.remove(rig.root);
@@ -1534,11 +1926,24 @@ export class WebGLRenderer3D {
         rig.rightElbow.rotation.x = -0.45;
         rig.leftElbow.rotation.x = -0.45;
       } else {
-        rig.rightArm.rotation.x = -stride * 0.55;
-        rig.leftArm.rotation.x = stride * 0.55;
+        const stance = (f.avatar.idleStance || 'warrior') as string;
+        const stanceBias =
+          stance === 'warrior' || stance === 'aggressive'
+            ? -0.34
+            : stance === 'mage' || stance === 'relaxed'
+              ? 0.06
+              : -0.22;
+        const elbowBias =
+          stance === 'warrior' || stance === 'aggressive'
+            ? -0.48
+            : stance === 'mage' || stance === 'relaxed'
+              ? -0.16
+              : -0.36;
+        rig.rightArm.rotation.x = stanceBias - stride * 0.55;
+        rig.leftArm.rotation.x = stanceBias * 0.8 + stride * 0.55;
         rig.rightArm.rotation.y = 0;
-        rig.rightElbow.rotation.x = -0.28;
-        rig.leftElbow.rotation.x = -0.28;
+        rig.rightElbow.rotation.x = elbowBias;
+        rig.leftElbow.rotation.x = elbowBias;
       }
 
       rig.backAnchor.rotation.x = Math.sin(payload.time * 4.5) * 0.08 + (f.animState === 'run' ? 0.25 : 0);
@@ -1647,6 +2052,60 @@ export class WebGLRenderer3D {
       this.lockOnGroup.scale.setScalar(Math.max(0.5, pulse));
     } else {
       this.lockOnGroup.visible = false;
+    }
+
+    // 2b. Dynamic Overworld Villagers, Guards & Caravan Traders
+    const npcList = payload.isOverworld ? payload.dynamicNpcs || payload.arena.worldNpcs || [] : [];
+    const activeNpcs = new Set<string>();
+    for (const npc of npcList) {
+      activeNpcs.add(npc.id);
+      let rig = this.dynamicNpcRigs.get(npc.id);
+      if (!rig) {
+        const grp = new THREE.Group();
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: npc.robeColor || '#1E3A5F',
+          roughness: 0.52,
+          metalness: npc.role === 'guard' ? 0.55 : 0.18,
+        });
+        const skinMat = new THREE.MeshStandardMaterial({ color: '#F1C27D', roughness: 0.6 });
+        const haloMat = new THREE.MeshBasicMaterial({ color: npc.accentColor || '#38BDF8' });
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 1.35, 10), bodyMat);
+        body.position.y = 0.68;
+        body.castShadow = true;
+        grp.add(body);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), skinMat);
+        head.position.y = 1.6;
+        grp.add(head);
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.05, 8, 18), haloMat);
+        halo.rotation.x = Math.PI / 2;
+        halo.position.y = 2.08;
+        grp.add(halo);
+        if (npc.role === 'guard') {
+          const spear = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6),
+            new THREE.MeshStandardMaterial({ color: '#94A3B8', metalness: 0.65, roughness: 0.3 })
+          );
+          spear.position.set(0.45, 1.15, 0.2);
+          grp.add(spear);
+        }
+        this.entitiesGroup.add(grp);
+        rig = { root: grp, body, halo };
+        this.dynamicNpcRigs.set(npc.id, rig);
+      }
+      const isMoving = 'isMoving' in npc && Boolean(npc.isMoving);
+      const walkPhase =
+        'walkPhase' in npc && typeof npc.walkPhase === 'number' ? npc.walkPhase : 0;
+      const bounce = isMoving ? Math.abs(Math.sin(walkPhase * 8)) * 0.08 : Math.sin(payload.time * 2 + npc.x) * 0.025;
+      rig.root.position.set(npc.x, bounce, npc.z);
+      rig.root.rotation.y = npc.yaw;
+      rig.halo.rotation.z = payload.time * 1.4;
+    }
+    for (const [id, rig] of this.dynamicNpcRigs.entries()) {
+      if (!activeNpcs.has(id)) {
+        this.entitiesGroup.remove(rig.root);
+        this.disposeObjectTree(rig.root);
+        this.dynamicNpcRigs.delete(id);
+      }
     }
 
     for (const [id, rig] of this.monsterRigs.entries()) {
@@ -1816,8 +2275,10 @@ export class WebGLRenderer3D {
       mat.opacity = Math.max(0, d.alpha * 0.55);
     }
 
-    // 9. Instanced Particles (zero allocations!)
-    const pCount = Math.min(this.maxParticles, payload.particles.length);
+    // 9. Instanced Particles (zero allocations, honors particleDensity!)
+    const ptDensity = payload.displaySettings?.particleDensity || 'high';
+    const ptMult = ptDensity === 'low' ? 0.35 : ptDensity === 'medium' ? 0.65 : 1.0;
+    const pCount = Math.min(this.maxParticles, Math.ceil(payload.particles.length * ptMult));
     this.particleInstanced.count = pCount;
     for (let i = 0; i < pCount; i++) {
       const pt = payload.particles[i];
@@ -1942,12 +2403,18 @@ export class WebGLRenderer3D {
       ctx.fillStyle = 'rgba(8, 12, 22, 0.82)';
       ctx.fillRect(sx - bw / 2, sy - 6, bw, 7);
       const ratio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
-      ctx.fillStyle = f.team === 'player1' ? '#22C55E' : f.team === 'player2' ? '#38BDF8' : '#EF4444';
+      ctx.fillStyle = f.isCompanion
+        ? '#10B981'
+        : f.team === 'player1'
+          ? '#22C55E'
+          : f.team === 'player2'
+            ? '#38BDF8'
+            : '#EF4444';
       ctx.fillRect(sx - bw / 2 + 1, sy - 5, (bw - 2) * ratio, 5);
       ctx.font = 'bold 11px Tajawal, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#F8FAFC';
-      ctx.fillText(f.name, sx, sy - 11);
+      ctx.fillStyle = f.isCompanion ? '#6EE7B7' : '#F8FAFC';
+      ctx.fillText(f.isCompanion ? `★ ${f.name}` : f.name, sx, sy - 11);
     }
 
     // Monster & Boss HP bars
@@ -1971,14 +2438,15 @@ export class WebGLRenderer3D {
       }
     }
 
-    // World NPC & Portal Labels
-    if (payload.showFloorLabels && payload.arena.worldNpcs) {
-      for (const npc of payload.arena.worldNpcs) {
+    // World NPC, Portal & Dungeon Gate Labels
+    const labelNpcs = payload.dynamicNpcs || payload.arena.worldNpcs;
+    if (payload.showFloorLabels && labelNpcs) {
+      for (const npc of labelNpcs) {
         const pt = this.projectToScreen(npc.x, 2.35, npc.z, w, h);
         if (!pt) continue;
         ctx.font = 'bold 11px Tajawal, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#38BDF8';
+        ctx.fillStyle = npc.accentColor || '#38BDF8';
         ctx.fillText(npc.name, pt[0], pt[1]);
       }
     }
@@ -1991,6 +2459,41 @@ export class WebGLRenderer3D {
         ctx.textAlign = 'center';
         ctx.fillStyle = wp.color;
         ctx.fillText(wp.label, pt[0], pt[1]);
+      }
+    }
+
+    if (payload.showFloorLabels && payload.arena.sceneryProps) {
+      for (const sp of payload.arena.sceneryProps) {
+        if (sp.kind === 'dungeon_gate') {
+          const pt = this.projectToScreen(sp.x, 4.9 * (sp.scale || 1), sp.z, w, h);
+          if (!pt) continue;
+          ctx.font = 'bold 12px Tajawal, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = sp.accentColor || '#A855F7';
+          ctx.fillText('بوابة مغارة [G]', pt[0], pt[1]);
+        } else if (sp.kind === 'cottage' && sp.buildingId) {
+          const bld = WORLD_BUILDINGS.find((b) => b.id === sp.buildingId);
+          if (!bld) continue;
+          const pt = this.projectToScreen(sp.x, 5.2 * (sp.scale || 1), sp.z, w, h);
+          if (!pt) continue;
+          ctx.font = 'bold 12px Tajawal, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = bld.accentColor || '#FDE68A';
+          ctx.fillText(`🏛️ ${bld.nameAr} [G]`, pt[0], pt[1]);
+        }
+      }
+    }
+
+    if (payload.showFloorLabels && payload.arena.isOverworld) {
+      const claimedSet = new Set(payload.claimedTemples || []);
+      for (const temple of WORLD_TEMPLES) {
+        const pt = this.projectToScreen(temple.x, 4.6, temple.z, w, h);
+        if (!pt) continue;
+        const claimed = claimedSet.has(temple.id);
+        ctx.font = 'bold 12px Tajawal, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = claimed ? '#94A3B8' : temple.accentColor;
+        ctx.fillText(claimed ? `✓ ${temple.nameAr}` : `⛩️ ${temple.nameAr} [G]`, pt[0], pt[1]);
       }
     }
 
@@ -2024,6 +2527,8 @@ export class WebGLRenderer3D {
 
     this.clearGroupDisposables(this.worldGroup, this.disposableStaticMats);
     this.clearGroupDisposables(this.chunkGroup, this.disposableChunkMats);
+    this.animatedOrbs.length = 0;
+    this.animatedLiquidMats.length = 0;
 
     for (const rig of this.fighterRigs.values()) this.disposeObjectTree(rig.root);
     this.fighterRigs.clear();
@@ -2040,6 +2545,8 @@ export class WebGLRenderer3D {
     for (const g of this.reusableGeos) g.dispose();
     this.reusableGeos = [];
 
+    this.skyDomeGeo.dispose();
+    this.skyDomeMat.dispose();
     this.sharedParticleGeo.dispose();
     this.sharedParticleMat.dispose();
     this.sharedProjGeo.dispose();
@@ -2088,23 +2595,31 @@ function buildWeaponGroupShared(
   const w = WEAPONS[weaponId] || WEAPONS.vanguard_sword;
   const lvlBoost = Math.max(0, weaponLevel - 1) * 0.12;
   const grp = new THREE.Group();
-  const metalMat = new THREE.MeshStandardMaterial({
+  const metalMat = new THREE.MeshPhysicalMaterial({
     color: w.bladeColor,
-    metalness: 0.85,
-    roughness: Math.max(0.1, 0.22 - lvlBoost * 0.03),
+    metalness: 0.88,
+    roughness: Math.max(0.08, 0.2 - lvlBoost * 0.03),
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.35,
     emissive: w.energyColor,
-    emissiveIntensity: 0.25 + lvlBoost,
+    emissiveIntensity: 0.28 + lvlBoost,
   });
   const hiltMat = new THREE.MeshStandardMaterial({
     color: w.hiltColor,
-    metalness: 0.6,
-    roughness: 0.35,
+    metalness: 0.62,
+    roughness: 0.34,
   });
-  const gemMat = new THREE.MeshStandardMaterial({
+  const gemMat = new THREE.MeshPhysicalMaterial({
     color: accentColor || w.energyColor,
     emissive: w.energyColor,
-    emissiveIntensity: 0.9 + lvlBoost * 0.35,
-    roughness: 0.12,
+    emissiveIntensity: 0.95 + lvlBoost * 0.35,
+    roughness: 0.08,
+    metalness: 0.2,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.05,
+    iridescence: 0.55,
+    envMapIntensity: 1.5,
   });
 
   if (offhandOnly) {
@@ -2197,11 +2712,14 @@ function buildUnifiedFighterRig(
   av: AvatarConfig,
   shadowGeo: THREE.BufferGeometry,
   shadowTex: THREE.Texture,
-  weaponLevel = 1
+  weaponLevel = 1,
+  isCompanion = false
 ): FighterVisualRig {
   const h = av.heightScale;
-  const wScale = (av.build === 'heavy' ? 1.22 : av.build === 'agile' ? 0.88 : 1.0) * av.shoulderScale;
-  const dScale = av.armorStyle === 'titan_mail' || av.armorStyle === 'paladin_aegis' ? wScale * 0.82 : wScale * 0.7;
+  const torsoMul = av.torsoScale ?? 1.0;
+  const weapMul = av.weaponScale ?? 1.0;
+  const wScale = (av.build === 'heavy' ? 1.22 : av.build === 'agile' ? 0.88 : 1.0) * av.shoulderScale * torsoMul;
+  const dScale = (av.armorStyle === 'titan_mail' || av.armorStyle === 'paladin_aegis' ? wScale * 0.82 : wScale * 0.7);
 
   const root = new THREE.Group();
   const squashGroup = new THREE.Group();
@@ -2224,9 +2742,9 @@ function buildUnifiedFighterRig(
 
   const auraGeo = new THREE.RingGeometry(0.75, 0.92, 24);
   const auraMat = new THREE.MeshBasicMaterial({
-    color: av.accentColor,
+    color: isCompanion ? '#10B981' : av.accentColor,
     transparent: true,
-    opacity: av.auraStyle === 'none' ? 0.18 : 0.45,
+    opacity: isCompanion ? 0.62 : av.auraStyle === 'none' ? 0.18 : 0.45,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -2237,24 +2755,34 @@ function buildUnifiedFighterRig(
 
   const finish = av.materialFinish || 'matte';
   const baseMetal = av.armorStyle === 'plate' || av.armorStyle === 'paladin_aegis' ? 0.65 : 0.25;
-  const bodyMat = new THREE.MeshStandardMaterial({
+  const isCloth =
+    av.armorStyle === 'mystic' || av.armorStyle === 'arcane_robe' || av.armorStyle === 'nomad_cloak';
+  const bodyMat = new THREE.MeshPhysicalMaterial({
     color: av.primaryColor,
-    roughness: finish === 'metallic' ? 0.18 : finish === 'runic' ? 0.28 : 0.56,
-    metalness: finish === 'metallic' ? 0.86 : finish === 'runic' ? 0.52 : baseMetal * 0.65,
+    roughness: finish === 'metallic' ? 0.16 : finish === 'runic' ? 0.26 : 0.54,
+    metalness: finish === 'metallic' ? 0.88 : finish === 'runic' ? 0.54 : baseMetal * 0.65,
+    clearcoat: finish === 'metallic' ? 0.55 : finish === 'runic' ? 0.32 : 0.12,
+    clearcoatRoughness: 0.2,
+    sheen: isCloth ? 0.65 : 0,
+    sheenColor: new THREE.Color(av.accentColor || '#38BDF8'),
+    envMapIntensity: 1.2,
     emissive: finish === 'runic' ? av.accentColor || '#38BDF8' : '#000000',
-    emissiveIntensity: finish === 'runic' ? 0.16 : 0,
+    emissiveIntensity: finish === 'runic' ? 0.18 : 0,
   });
-  const trimMat = new THREE.MeshStandardMaterial({
+  const trimMat = new THREE.MeshPhysicalMaterial({
     color: av.secondaryColor,
-    roughness: finish === 'metallic' ? 0.16 : 0.3,
-    metalness: finish === 'metallic' ? 0.88 : 0.6,
+    roughness: finish === 'metallic' ? 0.14 : 0.28,
+    metalness: finish === 'metallic' ? 0.9 : 0.64,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 1.25,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: av.accentColor,
     emissive: av.accentColor,
-    emissiveIntensity: 0.5,
-    roughness: 0.2,
-    metalness: 0.55,
+    emissiveIntensity: 0.55,
+    roughness: 0.18,
+    metalness: 0.58,
   });
   const skinMat = new THREE.MeshStandardMaterial({
     color: av.skinTone,
@@ -2356,6 +2884,11 @@ function buildUnifiedFighterRig(
     roughness: 0.28,
     metalness: 0.62,
   });
+  const hairMat = new THREE.MeshStandardMaterial({
+    color: av.hairColor || av.helmetColor,
+    roughness: 0.48,
+    metalness: 0.2,
+  });
   if (av.headStyle === 'knight_helm' || av.headStyle === 'shadow_hood' || av.headStyle === 'tech_visor') {
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.248 * h, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.66), helmMat);
     headGrp.add(dome);
@@ -2381,7 +2914,7 @@ function buildUnifiedFighterRig(
     haloOrb.position.y = 0.32 * h;
     headGrp.add(haloOrb);
   } else {
-    const hair = new THREE.Mesh(new THREE.ConeGeometry(0.25 * h, 0.3 * h, 7), helmMat);
+    const hair = new THREE.Mesh(new THREE.ConeGeometry(0.25 * h, 0.3 * h, 7), hairMat);
     hair.position.set(0, 0.2 * h, -0.03 * h);
     hair.rotation.x = -0.18;
     headGrp.add(hair);
@@ -2434,11 +2967,13 @@ function buildUnifiedFighterRig(
   const rightArmBuilt = makeArm(1);
 
   const weaponGroup = buildWeaponGroupShared(av.weaponId, av.accentColor, false, weaponLevel);
+  weaponGroup.scale.setScalar(weapMul);
   weaponGroup.position.set(0, -0.24 * h, 0.02);
   rightArmBuilt.elbowGrp.add(weaponGroup);
 
   if (av.weaponId === 'bastion_mace' || av.weaponId === 'aegis_greatshield' || av.weaponId === 'shadow_daggers') {
     const offhandGroup = buildWeaponGroupShared(av.weaponId, av.accentColor, true, weaponLevel);
+    offhandGroup.scale.setScalar(weapMul);
     offhandGroup.position.set(0, -0.24 * h, 0.02);
     leftArmBuilt.elbowGrp.add(offhandGroup);
   }
@@ -2447,10 +2982,17 @@ function buildUnifiedFighterRig(
 
   const backAnchor = new THREE.Group();
   backAnchor.position.set(0, 1.18 * h, -dScale * 0.28);
+  const capeMat = new THREE.MeshStandardMaterial({
+    color: av.capeColor || av.accentColor,
+    emissive: av.capeColor || av.accentColor,
+    emissiveIntensity: 0.22,
+    roughness: 0.45,
+    side: THREE.DoubleSide,
+  });
   if (av.backGear === 'battle_cape' || av.backGear === 'war_banner') {
     const cape = new THREE.Mesh(
       new THREE.CylinderGeometry(0.24 * wScale, 0.38 * wScale, 0.92 * h, 8, 1, true, Math.PI * 0.65, Math.PI * 0.7),
-      accentMat
+      capeMat
     );
     cape.position.y = -0.32 * h;
     cape.rotation.x = 0.18;
@@ -2474,20 +3016,34 @@ function buildUnifiedFighterRig(
   bodyGroup.add(backAnchor);
 
   const shieldSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(1.18 * h, 16, 12),
+    new THREE.SphereGeometry(1.18 * h, 18, 14),
     new THREE.MeshBasicMaterial({
       color: '#38BDF8',
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.22,
       wireframe: true,
       depthWrite: false,
     })
   );
+  const shieldShell = new THREE.Mesh(
+    new THREE.SphereGeometry(1.15 * h, 18, 14),
+    new THREE.MeshPhysicalMaterial({
+      color: '#38BDF8',
+      emissive: '#0284C7',
+      emissiveIntensity: 0.35,
+      transparent: true,
+      opacity: 0.16,
+      roughness: 0.08,
+      clearcoat: 0.9,
+      depthWrite: false,
+    })
+  );
+  shieldSphere.add(shieldShell);
   shieldSphere.position.y = 1.0 * h;
   shieldSphere.visible = false;
   tiltGroup.add(shieldSphere);
 
-  const sig = `${av.weaponId}|${weaponLevel}|${av.headStyle}|${av.armorStyle}|${av.backGear}|${av.primaryColor}|${av.secondaryColor}|${av.accentColor}|${av.skinTone}|${av.heightScale}|${av.shoulderScale}|${av.build}|${av.eyeGlow}|${av.helmetColor}|${av.materialFinish || 'matte'}`;
+  const sig = `${av.weaponId}|${weaponLevel}|${av.headStyle}|${av.armorStyle}|${av.backGear}|${av.primaryColor}|${av.secondaryColor}|${av.accentColor}|${av.skinTone}|${av.heightScale}|${av.shoulderScale}|${torsoMul}|${weapMul}|${av.hairColor || ''}|${av.capeColor || ''}|${av.build}|${av.eyeGlow}|${av.helmetColor}|${av.materialFinish || 'matte'}|${isCompanion ? 'c' : 'p'}`;
   return {
     signature: sig,
     root,
@@ -2590,7 +3146,7 @@ export class WebGLAvatarShowcase {
     this.hemiLight = new THREE.HemisphereLight('#93C5FD', '#182032', 1.15);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight('#FFE7BD', 2.4);
+    this.keyLight = new THREE.DirectionalLight('#FFE7BD', 2.45);
     this.keyLight.position.set(3.5, 6.2, 4.5);
     this.keyLight.shadow.camera.near = 0.5;
     this.keyLight.shadow.camera.far = 20;
@@ -2598,22 +3154,26 @@ export class WebGLAvatarShowcase {
     this.keyLight.shadow.camera.right = 2.8;
     this.keyLight.shadow.camera.top = 2.8;
     this.keyLight.shadow.camera.bottom = -2.8;
-    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.bias = -0.0004;
     this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.radius = 2.8;
     this.scene.add(this.keyLight);
 
-    this.rimLight = new THREE.DirectionalLight('#38BDF8', 1.15);
+    this.rimLight = new THREE.DirectionalLight('#38BDF8', 1.25);
     this.rimLight.position.set(-3.2, 3.6, -4.0);
     this.scene.add(this.rimLight);
 
     this.sharedShadowTex = createContactShadowTexture();
 
-    this.pedestalMat = new THREE.MeshStandardMaterial({
+    this.pedestalMat = new THREE.MeshPhysicalMaterial({
       color: '#17233B',
-      roughness: 0.34,
-      metalness: 0.65,
+      roughness: 0.28,
+      metalness: 0.68,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.2,
+      envMapIntensity: 1.25,
     });
-    this.pedestalMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.62, 1.82, 0.28, 32), this.pedestalMat);
+    this.pedestalMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.62, 1.82, 0.28, 36), this.pedestalMat);
     this.pedestalMesh.position.y = -0.14;
     this.pedestalMesh.receiveShadow = true;
     this.scene.add(this.pedestalMesh);
@@ -2816,13 +3376,13 @@ export class WebGLAvatarShowcase {
   ) {
     if (this.disposed || this.contextLost) return;
 
-    const sig = `${avatar.weaponId}|${weaponLevel}|${avatar.headStyle}|${avatar.armorStyle}|${avatar.backGear}|${avatar.primaryColor}|${avatar.secondaryColor}|${avatar.accentColor}|${avatar.skinTone}|${avatar.heightScale}|${avatar.shoulderScale}|${avatar.build}|${avatar.eyeGlow}|${avatar.helmetColor}|${avatar.materialFinish || 'matte'}`;
+    const sig = `${avatar.weaponId}|${weaponLevel}|${avatar.headStyle}|${avatar.armorStyle}|${avatar.backGear}|${avatar.primaryColor}|${avatar.secondaryColor}|${avatar.accentColor}|${avatar.skinTone}|${avatar.heightScale}|${avatar.shoulderScale}|${avatar.torsoScale || 1}|${avatar.weaponScale || 1}|${avatar.hairColor || ''}|${avatar.capeColor || ''}|${avatar.build}|${avatar.eyeGlow}|${avatar.helmetColor}|${avatar.materialFinish || 'matte'}|p`;
     if (!this.rig || this.rig.signature !== sig) {
       if (this.rig) {
         this.scene.remove(this.rig.root);
         this.disposeTree(this.rig.root);
       }
-      this.rig = buildUnifiedFighterRig(avatar, this.sharedShadowGeo, this.sharedShadowTex, weaponLevel);
+      this.rig = buildUnifiedFighterRig(avatar, this.sharedShadowGeo, this.sharedShadowTex, weaponLevel, false);
       this.scene.add(this.rig.root);
     }
 
@@ -2875,11 +3435,24 @@ export class WebGLAvatarShowcase {
       rig.shieldSphere.visible = avatar.powerId === 'crystal_aegis' || avatar.powerId === 'iron_fortress';
       if (rig.shieldSphere.visible) rig.shieldSphere.rotation.y = time * 1.4;
     } else {
-      rig.rightArm.rotation.x = Math.sin(time * 1.8) * 0.08;
-      rig.leftArm.rotation.x = -Math.sin(time * 1.8) * 0.08;
+      const stance = (avatar.idleStance || 'warrior') as string;
+      const stanceBias =
+        stance === 'warrior' || stance === 'aggressive'
+          ? -0.34
+          : stance === 'mage' || stance === 'relaxed'
+            ? 0.06
+            : -0.22;
+      const elbowBias =
+        stance === 'warrior' || stance === 'aggressive'
+          ? -0.48
+          : stance === 'mage' || stance === 'relaxed'
+            ? -0.16
+            : -0.36;
+      rig.rightArm.rotation.x = stanceBias + Math.sin(time * 1.8) * 0.08;
+      rig.leftArm.rotation.x = stanceBias * 0.8 - Math.sin(time * 1.8) * 0.08;
       rig.rightArm.rotation.y = 0;
-      rig.rightElbow.rotation.x = -0.26;
-      rig.leftElbow.rotation.x = -0.26;
+      rig.rightElbow.rotation.x = elbowBias;
+      rig.leftElbow.rotation.x = elbowBias;
       rig.tiltGroup.rotation.x = 0;
       this.slashMesh.visible = false;
       this.powerRing.visible = false;

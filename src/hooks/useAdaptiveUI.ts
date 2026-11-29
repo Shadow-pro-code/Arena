@@ -27,7 +27,13 @@ export function useAdaptiveUI({
   const [vp, setVp] = useState(readViewportState);
 
   useEffect(() => {
-    const sync = () => setVp(readViewportState());
+    const sync = () =>
+      setVp((prev) => {
+        const next = readViewportState();
+        return prev.width === next.width && prev.height === next.height && prev.coarse === next.coarse
+          ? prev
+          : next;
+      });
     sync();
 
     window.addEventListener('resize', sync);
@@ -66,14 +72,25 @@ export function useAdaptiveUI({
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    root.setAttribute('data-ui-tier', metrics.tier);
-    if (metrics.isShortLandscape || metrics.useCssLandscapeRotation) {
-      root.setAttribute('data-ui-compact-landscape', 'true');
-    } else {
+    if (root.getAttribute('data-ui-tier') !== metrics.tier) {
+      root.setAttribute('data-ui-tier', metrics.tier);
+    }
+    const compactFlag = metrics.isShortLandscape || metrics.useCssLandscapeRotation;
+    if (compactFlag) {
+      if (root.getAttribute('data-ui-compact-landscape') !== 'true') {
+        root.setAttribute('data-ui-compact-landscape', 'true');
+      }
+    } else if (root.hasAttribute('data-ui-compact-landscape')) {
       root.removeAttribute('data-ui-compact-landscape');
     }
-    root.style.setProperty('--ui-vw', `${metrics.effectiveWidth}px`);
-    root.style.setProperty('--ui-vh', `${metrics.effectiveHeight}px`);
+    const vwVal = `${metrics.effectiveWidth}px`;
+    const vhVal = `${metrics.effectiveHeight}px`;
+    if (root.style.getPropertyValue('--ui-vw') !== vwVal) {
+      root.style.setProperty('--ui-vw', vwVal);
+    }
+    if (root.style.getPropertyValue('--ui-vh') !== vhVal) {
+      root.style.setProperty('--ui-vh', vhVal);
+    }
   }, [metrics.tier, metrics.effectiveWidth, metrics.effectiveHeight, metrics.isShortLandscape, metrics.useCssLandscapeRotation]);
 
   return metrics;

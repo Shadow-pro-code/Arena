@@ -1,918 +1,899 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
-  Award,
-  Coins,
+  Check,
+  Crown,
   Edit3,
-  Flame,
-  Gem,
-  GitMerge,
+  GitBranch,
   Lock,
-  Network,
+  Maximize2,
   RotateCcw,
+  ShoppingBag,
   Sparkles,
-  Unlock,
-  Wand2,
+  Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
-import type { CustomSkillDef, PlayerProfile, PowerId, SkillRuneId } from '../types/game';
+import type {
+  AppLanguage,
+  PlayerProfile,
+  PowerId,
+  PowerSlots,
+  SkillRuneId,
+} from '../types/game';
 import {
   CORE_POWER_LIST,
   ELEMENT_META,
   FUSION_POWER_LIST,
   RANK_META,
   SKILL_NETWORK_NODES,
-  SKILL_RUNES,
   SKILL_RUNE_LIST,
-  SKILL_SLOT_UNLOCK_COSTS,
-  SYNTHESIS_GEOMETRY_META,
+  WEAPONS,
   checkPowerRequirements,
   computeSkillNetworkBonuses,
+  getNetworkRespecCost,
   getPowerRank,
   resolvePowerDef,
 } from '../data/gameCatalog';
+import { FEATURED_COMBAT_FORGE_RECIPES } from '../data/worldLaws';
+import {
+  t,
+  trDesc,
+  trElement,
+  trEntity,
+  trNode,
+  trRankLabel,
+  trTagline,
+} from '../i18n/translations';
 
 interface SkillNetworkAndFusionPanelProps {
   profile: PlayerProfile;
-  powerSlotTarget: 0 | 1 | 2 | 3;
-  onSelectSlotTarget: (slot: 0 | 1 | 2 | 3) => void;
+  language: AppLanguage;
   onUnlockOrEquipPower: (
     powerId: PowerId,
-    slotIndex: 0 | 1 | 2 | 3,
+    slotIndex?: 0 | 1 | 2 | 3,
     deckIndex?: 0 | 1
   ) => { ok: boolean; message: string };
-  onSetActiveSkillDeck?: (deckIndex: 0 | 1) => void;
-  onUnlockNextSkillSlot: (payWith: 'gold_marks' | 'gems') => { ok: boolean; message: string };
+  onSetActiveSkillDeck: (deckIndex: 0 | 1) => void;
   onUpgradePower: (powerId: PowerId) => { ok: boolean; message: string };
+  onUnlockOrEquipRune: (powerId: PowerId, runeId: SkillRuneId) => { ok: boolean; message: string };
   onUnlockNetworkNode: (nodeId: string) => { ok: boolean; message: string };
-  onRespecNetworkNodes?: () => { ok: boolean; message: string };
-  onUnlockOrEquipRune?: (powerId: PowerId, runeId: SkillRuneId) => { ok: boolean; message: string };
+  onRespecNetworkNodes: () => { ok: boolean; message: string };
   onFusePowers: (fusionId: PowerId) => { ok: boolean; message: string };
-  onSynthesizeDynamicSkill?: (
-    skillAId: PowerId,
-    skillBId: PowerId,
-    customName: string
-  ) => { ok: boolean; message: string; createdSkill?: CustomSkillDef };
-  onRenameCustomSkill?: (skillId: string, newName: string) => boolean;
-  onNotify: (msg: string) => void;
-  onTriggerPreviewPower: () => void;
+  onRenameCustomSkill: (powerId: PowerId, newName: string) => { ok: boolean; message: string };
+  onNavigateStore?: () => void;
+  onShowToast: (msg: string) => void;
 }
 
-type SkillsSubTab = 'slots' | 'network' | 'fusion';
-
-const SKILL_SLOT_META: { index: 0 | 1 | 2 | 3; keyLabel: string; title: string; color: string }[] = [
-  { index: 0, keyLabel: 'Q', title: 'الخانة 1', color: '#38BDF8' },
-  { index: 1, keyLabel: 'R', title: 'الخانة 2', color: '#C084FC' },
-  { index: 2, keyLabel: 'Z', title: 'الخانة 3', color: '#10B981' },
-  { index: 3, keyLabel: 'X', title: 'الخانة 4', color: '#F59E0B' },
-];
+type PanelSubTab = 'slots' | 'network' | 'fusion';
+type BranchFilter = 'all' | 'core' | 'fury' | 'haste' | 'ether' | 'fusion';
 
 const BRANCH_COLORS: Record<string, string> = {
   core: '#E6B85C',
   fury: '#F97316',
   haste: '#38BDF8',
-  ether: '#10B981',
+  ether: '#818CF8',
   fusion: '#C084FC',
 };
 
 export const SkillNetworkAndFusionPanel: React.FC<SkillNetworkAndFusionPanelProps> = ({
   profile,
-  powerSlotTarget,
-  onSelectSlotTarget,
+  language,
   onUnlockOrEquipPower,
   onSetActiveSkillDeck,
-  onUnlockNextSkillSlot,
   onUpgradePower,
+  onUnlockOrEquipRune,
   onUnlockNetworkNode,
   onRespecNetworkNodes,
-  onUnlockOrEquipRune,
   onFusePowers,
-  onSynthesizeDynamicSkill,
   onRenameCustomSkill,
-  onNotify,
-  onTriggerPreviewPower,
+  onNavigateStore,
+  onShowToast,
 }) => {
-  const [subTab, setSubTab] = useState<SkillsSubTab>('slots');
-  const [editingDeck, setEditingDeck] = useState<0 | 1>(profile.avatar.activeDeckIndex === 1 ? 1 : 0);
-  const [selectedNodeId, setSelectedNodeId] = useState<string>('node_core_awakening');
-  const [synthA, setSynthA] = useState<PowerId>(profile.unlockedPowers[0] || 'inferno_nova');
-  const [synthB, setSynthB] = useState<PowerId>(profile.unlockedPowers[1] || 'thunder_strike');
-  const [synthName, setSynthName] = useState<string>('');
-  const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
-  const [editingCustomName, setEditingCustomName] = useState<string>('');
-
-  const activeDeckSlots =
-    editingDeck === 1
-      ? (profile.avatar.secondaryPowerSlots || profile.avatar.powerSlots)
-      : profile.avatar.powerSlots;
-
-  const netBonuses = computeSkillNetworkBonuses(profile.unlockedNetworkNodes);
-  const nextLockedSlot = profile.unlockedSkillSlots < 4 ? ((profile.unlockedSkillSlots + 1) as 2 | 3 | 4) : null;
-  const nextSlotCost = nextLockedSlot ? SKILL_SLOT_UNLOCK_COSTS[nextLockedSlot] : null;
-  const selectedNode = SKILL_NETWORK_NODES.find((n) => n.id === selectedNodeId) || SKILL_NETWORK_NODES[0];
-
-  const customSkills = profile.customSkills || [];
-  const allEquippablePowers = [
-    ...customSkills,
-    ...CORE_POWER_LIST,
-    ...FUSION_POWER_LIST.filter((fp) => profile.unlockedPowers.includes(fp.id)),
-  ];
-  const unlockedSkillDefs = profile.unlockedPowers.map((id) => resolvePowerDef(id, customSkills));
-  const synthDefA = resolvePowerDef(synthA, customSkills);
-  const synthDefB = resolvePowerDef(synthB, customSkills);
-  const previewMotion = synthDefA.motionKind || 'aoe_burst';
-  const previewElement = synthDefB.element || 'fire';
-  const previewClassicMatch = FUSION_POWER_LIST.find(
-    (fp) =>
-      fp.fusionPair &&
-      ((fp.fusionPair[0] === synthA && fp.fusionPair[1] === synthB) ||
-        (fp.fusionPair[1] === synthA && fp.fusionPair[0] === synthB))
+  const isEn = language === 'en';
+  const [subTab, setSubTab] = useState<PanelSubTab>('slots');
+  const [editingDeck, setEditingDeck] = useState<0 | 1>(
+    profile.avatar.activeDeckIndex === 1 ? 1 : 0
   );
-  const previewClassicReq = previewClassicMatch
-    ? checkPowerRequirements(previewClassicMatch, profile.avatar.stats, profile.level)
-    : null;
+  const [activeSlotIndex, setActiveSlotIndex] = useState<0 | 1 | 2 | 3>(0);
+
+  // Constellation pan/zoom/filter state
+  const [branchFilter, setBranchFilter] = useState<BranchFilter>('all');
+  const [selectedNodeId, setSelectedNodeId] = useState<string>(
+    SKILL_NETWORK_NODES[0]?.id || 'node_core_awakening'
+  );
+  const [zoom, setZoom] = useState(1.0);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const dragPanRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+  });
+
+  // Combat-Forged rename state
+  const [renameTargetId, setRenameTargetId] = useState<PowerId | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  const deck0Slots: PowerSlots = profile.avatar.powerSlots;
+  const deck1Slots: PowerSlots = profile.avatar.secondaryPowerSlots || profile.avatar.powerSlots;
+  const currentDeckSlots = editingDeck === 1 ? deck1Slots : deck0Slots;
+  const currentSlotPowerId = currentDeckSlots[activeSlotIndex];
+
+  const networkBonuses = useMemo(
+    () => computeSkillNetworkBonuses(profile.unlockedNetworkNodes),
+    [profile.unlockedNetworkNodes]
+  );
+
+  const networkRespecCost = getNetworkRespecCost(profile.unlockedNetworkNodes);
+  const selectedNode =
+    SKILL_NETWORK_NODES.find((n) => n.id === selectedNodeId) || SKILL_NETWORK_NODES[0];
+
+  const ownedSkills = useMemo(() => {
+    const defs = profile.unlockedPowers.map((id) => resolvePowerDef(id, profile.customSkills));
+    const unique = new Map<string, ReturnType<typeof resolvePowerDef>>();
+    for (const d of defs) unique.set(d.id, d);
+    return Array.from(unique.values());
+  }, [profile.unlockedPowers, profile.customSkills]);
+
+  const unownedCoreCount = useMemo(
+    () => CORE_POWER_LIST.filter((p) => !profile.unlockedPowers.includes(p.id)).length,
+    [profile.unlockedPowers]
+  );
+
+  const slotKeys = ['[Q]', '[R]', '[Z]', '[X]'];
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button[data-node-btn="true"]')) return;
+    dragPanRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pan.x,
+      origY: pan.y,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragPanRef.current.active) return;
+    const dx = e.clientX - dragPanRef.current.startX;
+    const dy = e.clientY - dragPanRef.current.startY;
+    setPan({
+      x: Math.max(-240, Math.min(240, dragPanRef.current.origX + dx)),
+      y: Math.max(-200, Math.min(200, dragPanRef.current.origY + dy)),
+    });
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    dragPanRef.current.active = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const handleWheelZoom = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.14 : -0.14;
+    setZoom((z) => Math.max(0.65, Math.min(2.2, Number((z + delta).toFixed(2)))));
+  };
+
+  const branchItems: { id: BranchFilter; label: string }[] = [
+    { id: 'all', label: isEn ? 'All (33)' : 'الكل (33)' },
+    { id: 'core', label: isEn ? 'Core' : 'المركز' },
+    { id: 'fury', label: isEn ? 'Fury' : 'الضراوة' },
+    { id: 'haste', label: isEn ? 'Chrono' : 'الزمن' },
+    { id: 'ether', label: isEn ? 'Ether' : 'الأثير' },
+    { id: 'fusion', label: isEn ? 'Fusion' : 'الدمج' },
+  ];
 
   return (
-    <div className="space-y-5">
-      {/* Header & Economy Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
-        <div>
-          <h3 className="font-display text-base font-bold text-[#F8FAFC] flex items-center gap-2">
-            <Sparkles className="w-4 h-4" style={{ color: 'var(--sys-accent)' }} />
-            <span>نظام المهارات: التخصيص والتطوير والشبكة والدمج</span>
-          </h3>
-          <p className="text-xs text-[#94A3B8] mt-0.5">
-            تبدأ بخانة نشطة واحدة [Q] — افتح الخانات [R] [Z] [X] تدريجياً، وطوّر شبكة المهارات وادمج القوى.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs font-mono-num">
-          <span className="flex items-center gap-1 text-[#E6B85C]">
-            <Coins className="w-3.5 h-3.5" /> {profile.gold}
-          </span>
-          <span className="flex items-center gap-1 text-[#38BDF8]">
-            <Gem className="w-3.5 h-3.5" /> {profile.gems}
-          </span>
-          <span className="flex items-center gap-1 text-[#10B981]">
-            <Award className="w-3.5 h-3.5" /> {profile.guildMarks} وسام
-          </span>
-        </div>
-      </div>
-
+    <div className="space-y-4">
       {/* Sub-Navigation */}
-      <div className="grid grid-cols-3 gap-2">
-        {(
-          [
-            { id: 'slots', label: `الخانات والتطوير (${profile.unlockedSkillSlots}/4)`, icon: Sparkles },
-            {
-              id: 'network',
-              label: `شبكة المهارات (${profile.unlockedNetworkNodes.length}/${SKILL_NETWORK_NODES.length})`,
-              icon: Network,
-            },
-            { id: 'fusion', label: `دمج المهارات (${FUSION_POWER_LIST.length})`, icon: GitMerge },
-          ] as const
-        ).map((st) => {
-          const Icon = st.icon;
-          const active = subTab === st.id;
-          return (
-            <button
-              key={st.id}
-              type="button"
-              onClick={() => setSubTab(st.id)}
-              className={`min-h-[42px] px-2.5 py-2 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                active
-                  ? 'system-btn-primary'
-                  : 'system-card text-[#CBD5E1] hover:text-[#F8FAFC]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{st.label}</span>
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 max-w-full">
+          <button
+            type="button"
+            onClick={() => setSubTab('slots')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-black whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              subTab === 'slots'
+                ? 'bg-[#38BDF8] text-[#06101E]'
+                : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>{isEn ? 'Skill Decks & Runes' : 'أطقم المهارات والرنّات'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('network')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-black whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              subTab === 'network'
+                ? 'bg-[#E6B85C] text-[#06101E]'
+                : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            <span>
+              {isEn ? 'Giant Constellation (33 Nodes)' : 'الشبكة النجمية العملاقة (33 عقدة)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('fusion')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-black whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              subTab === 'fusion'
+                ? 'bg-[#C084FC] text-[#06101E]'
+                : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{isEn ? 'Fusion & Synthesis' : 'مختبر الدمج والابتكار'}</span>
+          </button>
+        </div>
+
+        {onNavigateStore && (
+          <button
+            type="button"
+            onClick={onNavigateStore}
+            className="px-3 py-1.5 rounded-lg border border-[#E6B85C]/40 bg-[#E6B85C]/10 hover:bg-[#E6B85C]/20 text-xs font-bold text-[#FDE047] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            <span>
+              {isEn
+                ? `Buy Skills & Slots in Store (${unownedCoreCount})`
+                : `شراء المهارات والخانات بالمتجر (${unownedCoreCount})`}
+            </span>
+          </button>
+        )}
       </div>
 
-      {/* SUB-TAB 1: ACTIVE SLOTS + PROGRESSIVE UNLOCKER + POWER UPGRADING */}
+      {/* SUBTAB 1: DECK SLOTS & OWNED SKILLS */}
       {subTab === 'slots' && (
         <div className="space-y-4">
-          {/* Dual Skill Deck Selector (Deck 1 vs Deck 2) */}
-          <div className="p-2.5 rounded-xl bg-[#090F1D] border border-[#38BDF8]/30 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs text-[#CBD5E1]">
-              <strong className="text-[#F8FAFC]">نظام الطقمين المزدوج (8 مهارات):</strong>{' '}
-              <span className="text-[#94A3B8]">بدّل بين الطقم 1 والطقم 2 فورياً داخل القتال بزر [N]!</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {([0, 1] as const).map((dIdx) => {
-                const isSelected = editingDeck === dIdx;
-                const isDefaultActive = (profile.avatar.activeDeckIndex ?? 0) === dIdx;
-                return (
+          {/* Deck 1 / Deck 2 Switcher */}
+          <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {([0, 1] as const).map((deckIdx) => (
                   <button
-                    key={`deck_${dIdx}`}
+                    key={deckIdx}
                     type="button"
                     onClick={() => {
-                      setEditingDeck(dIdx);
-                      onSetActiveSkillDeck?.(dIdx);
-                      onNotify(`يتم الآن تعديل وتنشيط طقم المهارات ${dIdx + 1}`);
+                      setEditingDeck(deckIdx);
+                      onSetActiveSkillDeck(deckIdx);
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
-                      isSelected
-                        ? dIdx === 1
-                          ? 'bg-[#102944] text-[#38BDF8] border-[#38BDF8]'
-                          : 'bg-[#292011] text-[#E6B85C] border-[#E6B85C]'
-                        : 'bg-[#0E1629] text-[#94A3B8] border-white/10 hover:text-[#F8FAFC]'
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-black whitespace-nowrap ${
+                      editingDeck === deckIdx
+                        ? 'bg-[#38BDF8] text-[#06101E]'
+                        : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
                     }`}
                   >
-                    طقم {dIdx + 1} {isDefaultActive ? '• نشط' : ''}
+                    {isEn ? `Combat Deck ${deckIdx + 1}` : `الطقم القتالي ${deckIdx + 1}`}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs text-[#94A3B8]">
+                {isEn
+                  ? `Active Slots: ${profile.unlockedSkillSlots} / 4`
+                  : `الخانات المفتوحة: ${profile.unlockedSkillSlots} / 4`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {([0, 1, 2, 3] as const).map((idx) => {
+                const locked = idx >= profile.unlockedSkillSlots;
+                const pId = currentDeckSlots[idx];
+                const def = resolvePowerDef(pId, profile.customSkills);
+                const selected = activeSlotIndex === idx;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={locked}
+                    onClick={() => setActiveSlotIndex(idx)}
+                    className={`p-3 rounded-xl border text-start transition-colors ${
+                      locked
+                        ? 'border-white/10 bg-black/30 opacity-55 cursor-not-allowed'
+                        : selected
+                        ? 'border-[#38BDF8] bg-[#38BDF8]/15'
+                        : 'border-white/10 bg-white/5 hover:bg-white/10'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-mono text-[#94A3B8]">
+                      <span>{slotKeys[idx]}</span>
+                      {locked ? <Lock className="w-3 h-3" /> : <span>#{idx + 1}</span>}
+                    </div>
+                    <div className="text-xs font-black text-white mt-1 truncate">
+                      {locked
+                        ? isEn
+                          ? 'Unlock in Store'
+                          : 'تُفتح بالمتجر'
+                        : trEntity(language, def.id, def.name)}
+                    </div>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* 4-Slot Selector with Lock Indicators */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            {SKILL_SLOT_META.map((slot) => {
-              const isUnlocked = slot.index < profile.unlockedSkillSlots;
-              const equippedPower = resolvePowerDef(activeDeckSlots[slot.index], customSkills);
-              const equippedLv = equippedPower ? profile.powerLevels[equippedPower.id] || 1 : 1;
-              const isSelected = powerSlotTarget === slot.index;
-
-              return (
-                <button
-                  key={slot.index}
-                  type="button"
-                  onClick={() => {
-                    if (isUnlocked) {
-                      onSelectSlotTarget(slot.index);
-                    } else {
-                      onNotify(`الخانة ${slot.index + 1} [${slot.keyLabel}] مقفلة — افتحها من الشريط بالأسفل أولاً.`);
-                    }
-                  }}
-                  className={`p-3 rounded-xl border text-right transition-all ${
-                    !isUnlocked
-                      ? 'bg-[#080D18]/80 border-white/10 opacity-70 cursor-not-allowed'
-                      : isSelected
-                        ? 'bg-[#172542] border-[var(--sys-accent)] shadow-md cursor-pointer'
-                        : 'system-card cursor-pointer'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="text-[#94A3B8] flex items-center gap-1">
-                      {!isUnlocked && <Lock className="w-3 h-3 text-[#F59E0B]" />}
-                      <span>{slot.title}</span>
-                    </span>
-                    <span
-                      className="font-mono-num font-extrabold px-1.5 py-0.5 rounded bg-[#0A0F1A]"
-                      style={{ color: isUnlocked ? slot.color : '#64748B' }}
-                    >
-                      [{slot.keyLabel}]
-                    </span>
-                  </div>
-                  <div className="font-display text-xs sm:text-sm font-bold text-[#F8FAFC] truncate">
-                    {isUnlocked ? equippedPower?.name : 'خانة مقفلة'}
-                  </div>
-                  <div className="text-[10px] font-mono-num text-[#38BDF8] mt-0.5">
-                    {isUnlocked ? `المستوى ${equippedLv}/5` : 'تحتاج إلى فتح'}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Progressive Slot Unlocker Card */}
-          {nextLockedSlot && nextSlotCost ? (
-            <div className="system-card rounded-xl p-4 border-[var(--sys-accent)]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs font-bold text-[#E6B85C]">
-                  <Unlock className="w-4 h-4" />
-                  <span>فتح {nextSlotCost.label} لتوسيع ترسانة القتال</span>
-                </div>
-                <p className="text-xs text-[#94A3B8]">
-                  افتح الخانة باستخدام الذهب وشارات النقابة معاً، أو عبر الجواهر مباشرة.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = onUnlockNextSkillSlot('gold_marks');
-                    onNotify(res.message);
-                  }}
-                  className="min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg bg-[#E6B85C] hover:bg-[#F5D076] text-[#0A0F1A] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <Coins className="w-3.5 h-3.5" />
-                  <span>
-                    {nextSlotCost.gold} ذهب + {nextSlotCost.guildMarks} وسام
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = onUnlockNextSkillSlot('gems');
-                    onNotify(res.message);
-                  }}
-                  className="min-h-[40px] px-3.5 py-2 text-xs font-bold rounded-lg bg-[#162742] hover:bg-[#1F3558] text-[#38BDF8] border border-[#38BDF8]/40 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <Gem className="w-3.5 h-3.5" />
-                  <span>{nextSlotCost.gems} جوهرة</span>
-                </button>
-              </div>
+          {/* Owned Rune Selector for Currently Highlighted Skill */}
+          <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-black text-white">
+                {isEn ? 'Socket Rune on Selected Slot Skill:' : 'تركيب رونة على مهارة الخانة المحددة:'}{' '}
+                <span className="text-[#38BDF8]">
+                  {trEntity(
+                    language,
+                    currentSlotPowerId,
+                    resolvePowerDef(currentSlotPowerId, profile.customSkills).name
+                  )}
+                </span>
+              </span>
             </div>
-          ) : (
-            <div className="px-4 py-2.5 rounded-xl bg-[#102622] border border-[#10B981]/35 text-xs font-semibold text-[#6EE7B7]">
-              جميع خانات المهارات الأربع [Q] [R] [Z] [X] مفتوحة ومتاحة للاستخدام في القتال!
-            </div>
-          )}
-
-          {/* Owned + Core + Unlocked Fusion Powers List (Equip & Level 1-5 Upgrade) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {allEquippablePowers.map((pw) => {
-              const unlocked = profile.unlockedPowers.includes(pw.id);
-              const lv = profile.powerLevels[pw.id] || 1;
-              const scaledDamage = Math.round(pw.damage * (1 + (lv - 1) * 0.18));
-              const upgGold = lv * (pw.isFusion ? 320 : 220);
-              const upgMarks = lv * (pw.isFusion ? 8 : 5);
-
-              const activeSlotIndices = SKILL_SLOT_META.filter(
-                (s) => s.index < profile.unlockedSkillSlots && activeDeckSlots[s.index] === pw.id
-              ).map((s) => `[${s.keyLabel}]`);
-
-              const effectiveTarget: 0 | 1 | 2 | 3 =
-                powerSlotTarget < profile.unlockedSkillSlots ? powerSlotTarget : 0;
-              const isActiveInTarget = activeDeckSlots[effectiveTarget] === pw.id;
-              const targetKey = SKILL_SLOT_META[effectiveTarget].keyLabel;
-              const rank = getPowerRank(pw.id, lv, customSkills);
-              const rankMeta = RANK_META[rank];
-              const elMeta = ELEMENT_META[pw.element || 'fire'];
-              const equippedRuneId: SkillRuneId = profile.equippedRunes?.[pw.id] || 'standard';
-              const req = checkPowerRequirements(pw, profile.avatar.stats, profile.level);
-
-              return (
-                <div
-                  key={pw.id}
-                  className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 ${
-                    pw.isCustom
-                      ? 'bg-[#122038]/90 border-[#38BDF8]/55'
-                      : pw.isFusion
-                        ? 'bg-[#1F1233]/90 border-[#C084FC]/55'
-                        : activeSlotIndices.length > 0
-                          ? 'bg-[#14223D] border-[var(--sys-accent)]/60'
-                          : 'system-card'
-                  }`}
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-1.5 min-w-0">
-                        {pw.isCustom ? (
-                          <Wand2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                        ) : pw.isFusion ? (
-                          <Flame className="w-3.5 h-3.5 text-[#C084FC] shrink-0" />
-                        ) : null}
-                        <span className="truncate">{pw.name}</span>
-                        {pw.isCustom && onRenameCustomSkill && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingCustomId(pw.id);
-                              setEditingCustomName(pw.name);
-                            }}
-                            title="تغيير اسم المهارة"
-                            className="text-[#94A3B8] hover:text-[#38BDF8] cursor-pointer shrink-0"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                          </button>
-                        )}
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className="text-[10px] font-mono-num font-extrabold px-1.5 py-0.5 rounded border"
-                          style={{ color: rankMeta.color, backgroundColor: rankMeta.bg, borderColor: rankMeta.border }}
-                        >
-                          {rank}
-                        </span>
-                        <span className="text-[11px] font-mono-num text-[#38BDF8]">
-                          {unlocked ? `Lv.${lv}/5` : 'مقفلة'}
-                        </span>
-                      </div>
-                    </div>
-
-                    {editingCustomId === pw.id && onRenameCustomSkill && (
-                      <div className="flex items-center gap-1.5 pt-1">
-                        <input
-                          type="text"
-                          maxLength={32}
-                          value={editingCustomName}
-                          onChange={(e) => setEditingCustomName(e.target.value)}
-                          className="flex-1 px-2 py-1 text-xs bg-[#0A0F1A] border border-[#38BDF8]/40 rounded text-[#F1F5F9]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (onRenameCustomSkill(pw.id, editingCustomName)) {
-                              onNotify('تم تحديث اسم المهارة المبتكرة!');
-                            }
-                            setEditingCustomId(null);
-                          }}
-                          className="px-2 py-1 text-[11px] font-bold bg-[#38BDF8] text-[#0A0F1A] rounded cursor-pointer"
-                        >
-                          حفظ
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono-num text-[#94A3B8]">
-                      <span style={{ color: elMeta.color }}>{elMeta.label}</span>
-                      <span>·</span>
-                      <span>ضرر {scaledDamage}</span>
-                      <span>·</span>
-                      <span className="text-[#38BDF8]">{pw.energyCost} مانا</span>
-                      <span>·</span>
-                      <span>مدى {pw.radius}م</span>
-                      {pw.maxUsesPerWave && (
-                        <>
-                          <span>·</span>
-                          <span className="text-[#F59E0B] font-bold">حد: {pw.maxUsesPerWave}/موجة</span>
-                        </>
-                      )}
-                    </div>
-                    <p className="text-xs text-[#CBD5E1] leading-snug">{pw.description}</p>
-                    {(req.allLabels.length > 0 || !req.met) && (
-                      <div
-                        className={`px-2 py-1 rounded-lg text-[10px] font-bold border flex flex-wrap items-center gap-1.5 ${
-                          req.met
-                            ? 'bg-[#0C1D1A] border-[#10B981]/30 text-[#6EE7B7]'
-                            : 'bg-[#231216] border-[#EF4444]/40 text-[#FCA5A5]'
-                        }`}
-                      >
-                        {req.met ? <Unlock className="w-3 h-3 shrink-0" /> : <Lock className="w-3 h-3 shrink-0" />}
-                        <span>
-                          {req.met
-                            ? `متطلبات مكتملة: ${req.allLabels.join(' · ')}`
-                            : `مقفلة — ينقصك: ${req.missingLabels.join(' · ')}`}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Skill Runes Row */}
-                    {unlocked && onUnlockOrEquipRune && (
-                      <div className="pt-1.5 space-y-1">
-                        <div className="text-[10px] text-[#94A3B8]">
-                          الرونة النشطة: <strong style={{ color: SKILL_RUNES[equippedRuneId].color }}>{SKILL_RUNES[equippedRuneId].name}</strong>
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {SKILL_RUNE_LIST.map((r) => {
-                            const ownedRune = profile.unlockedRunes?.includes(r.id) || r.id === 'standard';
-                            const isEq = equippedRuneId === r.id;
-                            return (
-                              <button
-                                key={r.id}
-                                type="button"
-                                title={r.shortDesc}
-                                onClick={() => {
-                                  const res = onUnlockOrEquipRune(pw.id, r.id);
-                                  onNotify(res.message);
-                                }}
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition-colors ${
-                                  isEq
-                                    ? 'bg-[#172844] text-[#F8FAFC]'
-                                    : ownedRune
-                                      ? 'bg-[#0B1220] text-[#CBD5E1] border-white/15 hover:border-white/35'
-                                      : 'bg-[#080C16] text-[#94A3B8] border-white/10 hover:border-[#E6B85C]/40'
-                                }`}
-                                style={isEq ? { borderColor: r.color, color: r.color } : undefined}
-                              >
-                                {r.name}
-                                {!ownedRune ? ` (${r.costGold}ذ)` : ''}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
-                    {unlocked && lv < 5 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const res = onUpgradePower(pw.id);
-                          onNotify(res.message);
-                          if (res.ok) onTriggerPreviewPower();
-                        }}
-                        className="px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-[#16233D] hover:bg-[#1F3154] text-[#E6B85C] border border-[#E6B85C]/30 flex items-center gap-1 cursor-pointer"
-                      >
-                        <ArrowUpCircle className="w-3.5 h-3.5" />
-                        <span>
-                          تطوير ({upgGold}ذ + {upgMarks}وسام)
-                        </span>
-                      </button>
-                    ) : unlocked ? (
-                      <span className="text-[11px] font-bold text-[#10B981]">الحد الأقصى Lv.5 ({rank})</span>
-                    ) : (
-                      <span className="text-[11px] text-[#94A3B8]">{pw.tagline}</span>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = onUnlockOrEquipPower(pw.id, effectiveTarget, editingDeck);
-                        onNotify(res.message);
-                        if (res.ok) onTriggerPreviewPower();
-                      }}
-                      className={`px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-                        !req.met
-                          ? 'bg-[#241318] text-[#FCA5A5] border border-[#EF4444]/40'
-                          : isActiveInTarget
-                            ? 'bg-[#132924] text-[#10B981] border border-[#10B981]/40'
-                            : unlocked
-                              ? 'bg-[#1D2D4D] hover:bg-[#273C66] text-[#F1F5F9]'
-                              : 'system-btn-primary'
-                      }`}
-                    >
-                      {!req.met && <Lock className="w-3 h-3 shrink-0" />}
-                      <span>
-                        {!req.met
-                          ? 'متطلبات ناقصة'
-                          : isActiveInTarget
-                            ? `مجهزة [${targetKey}]`
-                            : unlocked
-                              ? `تعيين [${targetKey}]`
-                              : pw.costGems > 0
-                                ? `شراء (${pw.costGold} + ${pw.costGems}ج)`
-                                : `شراء (${pw.costGold} ذهب)`}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* SUB-TAB 2: INTERACTIVE 9-NODE SKILL NETWORK */}
-      {subTab === 'network' && (
-        <div className="space-y-4">
-          {/* Cumulative Active Bonuses Banner */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-center text-[11px]">
-            <div className="system-card rounded-lg p-2">
-              <div className="text-[#94A3B8]">مضاعف الضرر</div>
-              <div className="font-mono-num font-bold text-[#F97316] mt-0.5">{netBonuses.dmgMult}x</div>
-            </div>
-            <div className="system-card rounded-lg p-2">
-              <div className="text-[#94A3B8]">تقليص التبريد</div>
-              <div className="font-mono-num font-bold text-[#38BDF8] mt-0.5">
-                -{Math.round(netBonuses.cdrMult * 100)}%
-              </div>
-            </div>
-            <div className="system-card rounded-lg p-2">
-              <div className="text-[#94A3B8]">مدى المهارات</div>
-              <div className="font-mono-num font-bold text-[#E6B85C] mt-0.5">{netBonuses.radiusMult}x</div>
-            </div>
-            <div className="system-card rounded-lg p-2">
-              <div className="text-[#94A3B8]">طاقة قصوى إضافية</div>
-              <div className="font-mono-num font-bold text-[#10B981] mt-0.5">+{netBonuses.bonusEnergy}</div>
-            </div>
-            <div className="system-card rounded-lg p-2">
-              <div className="text-[#94A3B8]">توفير الطاقة</div>
-              <div className="font-mono-num font-bold text-[#2DD4BF] mt-0.5">
-                {Math.round((1 - netBonuses.energyCostMult) * 100)}%
-              </div>
-            </div>
-            <div className="system-card rounded-lg p-2">
-              <div className="text-[#94A3B8]">قوة الدمج</div>
-              <div className="font-mono-num font-bold text-[#C084FC] mt-0.5">{netBonuses.fusionMult}x</div>
-            </div>
-          </div>
-
-          {/* Interactive SVG + Node Constellation */}
-          <div className="relative h-[300px] sm:h-[330px] rounded-xl bg-[#070B16] border border-white/10 overflow-hidden">
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
-              {SKILL_NETWORK_NODES.map((node) => {
-                if (!node.requires) return null;
-                const parent = SKILL_NETWORK_NODES.find((p) => p.id === node.requires);
-                if (!parent) return null;
-                const bothUnlocked =
-                  profile.unlockedNetworkNodes.includes(node.id) &&
-                  profile.unlockedNetworkNodes.includes(parent.id);
+            <div className="flex flex-wrap gap-2">
+              {SKILL_RUNE_LIST.filter((r) => profile.unlockedRunes.includes(r.id)).map((r) => {
+                const equipped = (profile.equippedRunes[currentSlotPowerId] || 'standard') === r.id;
                 return (
-                  <line
-                    key={`edge_${node.id}`}
-                    x1={parent.x}
-                    y1={parent.y}
-                    x2={node.x}
-                    y2={node.y}
-                    stroke={bothUnlocked ? BRANCH_COLORS[node.branch] || '#38BDF8' : '#334155'}
-                    strokeWidth={bothUnlocked ? 1.1 : 0.65}
-                    strokeDasharray={bothUnlocked ? undefined : '2 1.5'}
-                  />
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => onShowToast(onUnlockOrEquipRune(currentSlotPowerId, r.id).message)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                      equipped
+                        ? 'border-[#38BDF8] bg-[#38BDF8]/15 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+                    }`}
+                  >
+                    {trEntity(language, r.id, r.name)}
+                  </button>
                 );
               })}
-            </svg>
-
-            {SKILL_NETWORK_NODES.map((node) => {
-              const unlocked = profile.unlockedNetworkNodes.includes(node.id);
-              const parentOk = !node.requires || profile.unlockedNetworkNodes.includes(node.requires);
-              const isSelected = selectedNode.id === node.id;
-              const col = BRANCH_COLORS[node.branch] || '#38BDF8';
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  onClick={() => setSelectedNodeId(node.id)}
-                  style={{
-                    left: `${node.x}%`,
-                    top: `${node.y}%`,
-                    borderColor: unlocked ? col : isSelected ? '#F8FAFC' : 'rgba(255,255,255,0.2)',
-                  }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-1.5 rounded-lg border-2 text-[10px] sm:text-[11px] font-bold transition-transform cursor-pointer ${
-                    unlocked
-                      ? 'bg-[#13223D] text-[#F8FAFC] shadow-lg'
-                      : parentOk
-                        ? 'bg-[#0E1629] text-[#CBD5E1] hover:scale-105'
-                        : 'bg-[#080C16] text-[#64748B] opacity-75'
-                  } ${isSelected ? 'scale-110 ring-2 ring-white/40 z-10' : ''}`}
-                >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: col }} />
-                    <span>{node.title}</span>
-                  </div>
-                </button>
-              );
-            })}
+            </div>
           </div>
 
-          {/* Selected Node Inspector & Unlock Action */}
-          <div className="system-card rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span
-                  className="font-display text-sm font-bold"
-                  style={{ color: BRANCH_COLORS[selectedNode.branch] }}
-                >
-                  {selectedNode.title}
-                </span>
-                <span className="text-[11px] font-mono-num px-2 py-0.5 rounded bg-[#0A101D] text-[#38BDF8]">
-                  {selectedNode.bonusLabel}
-                </span>
-              </div>
-              <p className="text-xs text-[#CBD5E1]">{selectedNode.description}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {profile.unlockedNetworkNodes.includes(selectedNode.id) ? (
-                <span className="px-3.5 py-2 rounded-lg bg-[#112722] border border-[#10B981]/35 text-xs font-bold text-[#10B981] inline-block">
-                  مُفعَّلة في الشبكة
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = onUnlockNetworkNode(selectedNode.id);
-                    onNotify(res.message);
-                  }}
-                  className="min-h-[42px] px-4 py-2 text-xs font-bold rounded-lg system-btn-primary cursor-pointer whitespace-nowrap"
-                >
-                  تفعيل ({selectedNode.costGold} ذهب + {selectedNode.costMarks} وسام)
-                </button>
-              )}
+          {/* Owned Skills Grid (Equip / Upgrade Lv 1-5) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {ownedSkills.map((p) => {
+              const level = profile.powerLevels[p.id] ?? 1;
+              const rank = getPowerRank(p.id, level, profile.customSkills);
+              const rankMeta = RANK_META[rank];
+              const req = checkPowerRequirements(p, profile.avatar.stats, profile.level, language);
+              const isEquippedInSlot = currentSlotPowerId === p.id;
+              const upgGold = level * (p.isFusion ? 320 : 220);
 
-              {onRespecNetworkNodes && profile.unlockedNetworkNodes.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = onRespecNetworkNodes();
-                    onNotify(res.message);
-                  }}
-                  className="min-h-[42px] px-3 py-2 text-xs font-bold rounded-lg bg-[#241418] hover:bg-[#351B22] text-[#FCA5A5] border border-[#EF4444]/35 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              return (
+                <div
+                  key={p.id}
+                  className={`isekai-card h-full min-w-0 p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 ${
+                    isEquippedInSlot ? 'border-[#38BDF8] bg-[#38BDF8]/8' : 'border-white/10'
+                  }`}
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>إعادة توزيع واسترداد</span>
-                </button>
-              )}
-            </div>
+                  <div className="space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] text-[#94A3B8]">
+                          {trTagline(language, p.id, p.tagline)} · Lv.{level} ·{' '}
+                          <span style={{ color: rankMeta.color }} className="font-bold">
+                            {trRankLabel(language, rank, rankMeta.label)}
+                          </span>
+                        </div>
+                        <div className="text-sm font-black text-white">
+                          {trEntity(language, p.id, p.name)}
+                        </div>
+                      </div>
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 mt-1"
+                        style={{ backgroundColor: p.color }}
+                      />
+                    </div>
+                    <p className="text-xs text-[#94A3B8] line-clamp-2">
+                      {trDesc(language, p.id, p.description)}
+                    </p>
+                    {!req.met && (
+                      <div className="text-[11px] text-amber-300">
+                        {isEn ? 'Requirements unmet:' : 'شروط غير مكتملة:'}{' '}
+                        {req.missingLabels.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!req.met}
+                      onClick={() =>
+                        onShowToast(
+                          onUnlockOrEquipPower(p.id, activeSlotIndex, editingDeck).message
+                        )
+                      }
+                      className={`flex-1 min-w-0 truncate py-1.5 px-3 rounded-lg text-xs font-black disabled:opacity-45 ${
+                        isEquippedInSlot
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
+                          : 'bg-[#38BDF8] text-[#06101E]'
+                      }`}
+                    >
+                      {isEquippedInSlot
+                        ? isEn
+                          ? `Equipped in ${slotKeys[activeSlotIndex]}`
+                          : `مجهّزة في ${slotKeys[activeSlotIndex]}`
+                        : isEn
+                        ? `Assign to ${slotKeys[activeSlotIndex]}`
+                        : `تعيين في ${slotKeys[activeSlotIndex]}`}
+                    </button>
+
+                    {level < 5 && (
+                      <button
+                        type="button"
+                        onClick={() => onShowToast(onUpgradePower(p.id).message)}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-bold text-white whitespace-nowrap shrink-0 flex items-center gap-1"
+                      >
+                        <ArrowUpCircle className="w-3.5 h-3.5 text-[#FDE047]" />
+                        <span className="font-mono tabular-nums">{upgGold}G</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
 
-      {/* SUB-TAB 3: UNIVERSAL DYNAMIC SYNTHESIS + CLASSIC FUSION LABORATORY */}
-      {subTab === 'fusion' && (
+      {/* SUBTAB 2: PAN & ZOOM 33-NODE CONSTELLATION */}
+      {subTab === 'network' && (
         <div className="space-y-4">
-          {/* Universal Dynamic Skill Synthesis Matrix */}
-          {onSynthesizeDynamicSkill && (
-            <div className="p-4 rounded-xl bg-gradient-to-br from-[#0F1B33] to-[#1A1130] border border-[#38BDF8]/45 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 className="font-display text-sm sm:text-base font-bold text-[#F8FAFC] flex items-center gap-1.5">
-                    <Wand2 className="w-4 h-4 text-[#38BDF8]" />
-                    <span>مختبر الدمج الشبكي الحر وابتكار المهارات</span>
-                  </h4>
-                  <p className="text-[11px] text-[#94A3B8] mt-0.5">
-                    اختر أي مهارتين مفتوحتين: تحدد المهارة الأولى «الشكل القتالي» والثانية «العنصر»، أو يكتشف النظام وصفة كلاسيكية تلقائياً!
-                  </p>
-                </div>
-                <span className="font-mono-num text-[11px] px-2.5 py-1 rounded bg-[#0A0F1A] border border-[#38BDF8]/30 text-[#38BDF8]">
-                  المبتكرة: {customSkills.length}/12
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <label className="space-y-1">
-                  <span className="text-[#CBD5E1] font-semibold">المهارة الأساسية (الشكل القتالي)</span>
-                  <select
-                    value={synthA}
-                    onChange={(e) => setSynthA(e.target.value as PowerId)}
-                    className="w-full px-3 py-2 rounded-lg bg-[#0A0F1A] border border-white/15 text-[#F8FAFC]"
-                  >
-                    {unlockedSkillDefs.map((pw) => (
-                      <option key={`sa_${pw.id}`} value={pw.id}>
-                        {pw.name} ({SYNTHESIS_GEOMETRY_META[pw.motionKind || 'aoe_burst'].label})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[#CBD5E1] font-semibold">المهارة الثانوية (العنصر والتأثير)</span>
-                  <select
-                    value={synthB}
-                    onChange={(e) => setSynthB(e.target.value as PowerId)}
-                    className="w-full px-3 py-2 rounded-lg bg-[#0A0F1A] border border-white/15 text-[#F8FAFC]"
-                  >
-                    {unlockedSkillDefs.map((pw) => (
-                      <option key={`sb_${pw.id}`} value={pw.id}>
-                        {pw.name} ({ELEMENT_META[pw.element || 'fire'].label})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <div className="p-3 rounded-lg bg-[#0A0F1A]/85 border border-white/10 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                {previewClassicMatch ? (
-                  <div className="space-y-1 text-[#E9D5FF]">
-                    <div>
-                      <span className="font-bold text-[#C084FC]">تطابق وصفة أسطورية: </span>
-                      {previewClassicMatch.name} (تُفتح تلقائياً عند توفر المستوى 2 لكل منهما)
-                    </div>
-                    {previewClassicReq && !previewClassicReq.met && (
-                      <div className="text-[11px] font-bold text-[#FCA5A5]">
-                        متطلبات السمات الناقصة: {previewClassicReq.missingLabels.join(' · ')}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-0.5">
-                    <div className="font-bold text-[#F8FAFC]">
-                      المزيج الناتج: <span className="text-[#38BDF8]">{SYNTHESIS_GEOMETRY_META[previewMotion].label}</span> +{' '}
-                      <span style={{ color: ELEMENT_META[previewElement].color }}>{ELEMENT_META[previewElement].label}</span>
-                    </div>
-                    <div className="text-[11px] text-[#94A3B8]">
-                      ضرر تقديري {Math.round((synthDefA.damage + synthDefB.damage) * 0.78)} · مدى{' '}
-                      {Math.max(synthDefA.radius, synthDefB.radius, 6.2).toFixed(1)}م · يطبق حالة «{ELEMENT_META[previewElement].statusLabel}»
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                <input
-                  type="text"
-                  maxLength={32}
-                  value={synthName}
-                  onChange={(e) => setSynthName(e.target.value)}
-                  placeholder="سمِّ مهارتك الجديدة (اختياري) مثال: إعصار الجحيم..."
-                  className="flex-1 px-3 py-2 text-xs bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F8FAFC] focus:outline-none focus:border-[#38BDF8]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = onSynthesizeDynamicSkill(synthA, synthB, synthName);
-                    onNotify(res.message);
-                    if (res.ok) {
-                      setSynthName('');
-                      onTriggerPreviewPower();
-                    }
-                  }}
-                  className="px-4 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-[#38BDF8] to-[#818CF8] text-[#0A0F1A] hover:brightness-105 cursor-pointer whitespace-nowrap"
-                >
-                  {previewClassicMatch ? 'إتمام الوصفة الكلاسيكية' : 'دمج وابتكار (520ذ + 12وسام)'}
-                </button>
-              </div>
+          {/* Summary + Paid Gold Respec */}
+          <div className="isekai-card p-3.5 rounded-xl border border-[#E6B85C]/30 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3 tabular-nums">
+              <span className="text-[#CBD5E1]">
+                {isEn ? 'Nodes:' : 'العقد المفتوحة:'}{' '}
+                <strong className="text-[#E6B85C] font-mono">
+                  {profile.unlockedNetworkNodes.length}/{SKILL_NETWORK_NODES.length}
+                </strong>
+              </span>
+              <span className="text-white/20">·</span>
+              <span className="text-[#CBD5E1]">
+                DMG <strong className="text-[#38BDF8]">+{Math.round((networkBonuses.dmgMult - 1) * 100)}%</strong>
+              </span>
+              <span className="text-[#CBD5E1]">
+                CDR <strong className="text-[#38BDF8]">-{Math.round(networkBonuses.cdrMult * 100)}%</strong>
+              </span>
+              <span className="text-[#CBD5E1]">
+                Radius <strong className="text-[#38BDF8]">+{Math.round((networkBonuses.radiusMult - 1) * 100)}%</strong>
+              </span>
+              <span className="text-[#CBD5E1]">
+                Fusion <strong className="text-[#C084FC]">+{Math.round((networkBonuses.fusionMult - 1) * 100)}%</strong>
+              </span>
             </div>
-          )}
 
-          <div className="p-3 rounded-xl bg-[#160F29] border border-[#C084FC]/35 text-xs text-[#E9D5FF]">
-            الوصفات الكلاسيكية الثابتة (تتطلب فتح المهارتين وترقيتهما إلى <strong>المستوى 2</strong> على الأقل):
+            <button
+              type="button"
+              onClick={() => onShowToast(onRespecNetworkNodes().message)}
+              className="px-3.5 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-xs font-black whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>
+                {t(language, 'respecNetwork')} ({networkRespecCost} {t(language, 'gold')})
+              </span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {FUSION_POWER_LIST.map((fusion) => {
-              const isUnlocked = profile.unlockedPowers.includes(fusion.id);
-              const [pA, pB] = fusion.fusionPair || ['inferno_nova', 'thunder_strike'];
-              const defA = resolvePowerDef(pA, customSkills);
-              const defB = resolvePowerDef(pB, customSkills);
-              const ownedA = profile.unlockedPowers.includes(pA);
-              const ownedB = profile.unlockedPowers.includes(pB);
-              const lvA = profile.powerLevels[pA] || 1;
-              const lvB = profile.powerLevels[pB] || 1;
-              const readyA = ownedA && lvA >= 2;
-              const readyB = ownedB && lvB >= 2;
-              const req = checkPowerRequirements(fusion, profile.avatar.stats, profile.level);
-
-              return (
-                <div
-                  key={fusion.id}
-                  className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
-                    isUnlocked
-                      ? 'bg-[#1D1233] border-[#C084FC]'
-                      : 'system-card border-[#C084FC]/30'
+          {/* Filter & Zoom Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {branchItems.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setBranchFilter(b.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 ${
+                    branchFilter === b.id
+                      ? 'bg-[#38BDF8] text-[#06101E]'
+                      : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
                   }`}
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-base font-bold text-[#F8FAFC] flex items-center gap-1.5">
-                        <GitMerge className="w-4 h-4 text-[#C084FC]" />
-                        <span>{fusion.name}</span>
+                  {b.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
+                className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-white border border-white/10"
+                title={isEn ? 'Zoom Out' : 'تصغير'}
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="text-xs font-mono text-[#CBD5E1] w-12 text-center tabular-nums">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+                className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-white border border-white/10"
+                title={isEn ? 'Zoom In' : 'تكبير'}
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setZoom(1.0);
+                  setPan({ x: 0, y: 0 });
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-[#CBD5E1] border border-white/10 flex items-center gap-1"
+              >
+                <Maximize2 className="w-3 h-3" />
+                <span>{isEn ? 'Center' : 'توسيط'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Interactive Pan & Zoom Star Constellation */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch min-w-0">
+            <div
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              onWheel={handleWheelZoom}
+              className="lg:col-span-2 min-w-0 relative h-[380px] sm:h-[430px] rounded-2xl border border-[#38BDF8]/25 bg-[#060B16] overflow-hidden cursor-grab active:cursor-grabbing select-none touch-none"
+            >
+              {/* Transform Layer */}
+              <div
+                className="absolute inset-0 origin-center"
+                style={{
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                }}
+              >
+                <svg
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                >
+                  {SKILL_NETWORK_NODES.map((node) => {
+                    if (!node.requires) return null;
+                    const parent = SKILL_NETWORK_NODES.find((p) => p.id === node.requires);
+                    if (!parent) return null;
+                    const bothUnlocked =
+                      profile.unlockedNetworkNodes.includes(node.id) &&
+                      profile.unlockedNetworkNodes.includes(parent.id);
+                    const dimmed =
+                      branchFilter !== 'all' &&
+                      node.branch !== branchFilter &&
+                      parent.branch !== branchFilter;
+                    return (
+                      <line
+                        key={`${parent.id}->${node.id}`}
+                        x1={parent.x}
+                        y1={parent.y}
+                        x2={node.x}
+                        y2={node.y}
+                        stroke={bothUnlocked ? BRANCH_COLORS[node.branch] || '#38BDF8' : '#334155'}
+                        strokeWidth={bothUnlocked ? 0.65 : 0.35}
+                        strokeOpacity={dimmed ? 0.15 : bothUnlocked ? 0.9 : 0.45}
+                      />
+                    );
+                  })}
+                </svg>
+
+                {SKILL_NETWORK_NODES.map((node) => {
+                  const unlocked = profile.unlockedNetworkNodes.includes(node.id);
+                  const canUnlock =
+                    !unlocked &&
+                    (!node.requires || profile.unlockedNetworkNodes.includes(node.requires));
+                  const isKeystone = node.id.endsWith('_keystone');
+                  const isSelected = selectedNode?.id === node.id;
+                  const dimmed = branchFilter !== 'all' && node.branch !== branchFilter;
+                  const color = BRANCH_COLORS[node.branch] || '#38BDF8';
+
+                  return (
+                    <button
+                      key={node.id}
+                      data-node-btn="true"
+                      type="button"
+                      onClick={() => setSelectedNodeId(node.id)}
+                      title={trNode(language, node.id, 'title', node.title)}
+                      style={{
+                        left: `${node.x}%`,
+                        top: `${node.y}%`,
+                        borderColor: unlocked || isSelected ? color : canUnlock ? '#94A3B8' : '#334155',
+                        backgroundColor: unlocked ? `${color}30` : '#0B1325',
+                        opacity: dimmed ? 0.25 : 1,
+                      }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center border-2 transition-transform ${
+                        isKeystone ? 'w-8 h-8 rotate-45 rounded-lg' : 'w-6 h-6 rounded-full'
+                      } ${isSelected ? 'scale-125 ring-2 ring-white z-20' : 'hover:scale-110 z-10'}`}
+                    >
+                      <span className={isKeystone ? '-rotate-45' : ''}>
+                        {unlocked ? (
+                          isKeystone ? (
+                            <Crown className="w-3.5 h-3.5 text-[#FDE047]" />
+                          ) : (
+                            <Check className="w-3 h-3 text-white" />
+                          )
+                        ) : isKeystone ? (
+                          <Crown className="w-3 h-3 text-[#64748B]" />
+                        ) : (
+                          <span
+                            className="block w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: canUnlock ? color : '#475569' }}
+                          />
+                        )}
                       </span>
-                      <span className="font-mono-num text-[11px] text-[#E6B85C]">
-                        ضرر {fusion.damage} · مدى {fusion.radius}م
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pointer-events-none absolute bottom-2.5 inset-x-3 flex flex-wrap justify-between gap-2 text-[11px] text-[#64748B]">
+                <span>{isEn ? 'Drag to pan · Wheel to zoom' : 'اسحب للتحريك · العجلة للتكبير'}</span>
+                <span>{isEn ? 'Crowns = Branch Keystones' : 'التيجان = عقد السيادة الكبرى'}</span>
+              </div>
+            </div>
+
+            {/* Selected Node Details */}
+            {selectedNode && (() => {
+              const unlocked = profile.unlockedNetworkNodes.includes(selectedNode.id);
+              const parent = selectedNode.requires
+                ? SKILL_NETWORK_NODES.find((p) => p.id === selectedNode.requires)
+                : null;
+              const parentMet = !parent || profile.unlockedNetworkNodes.includes(parent.id);
+              return (
+                <div className="isekai-card h-full min-w-0 p-4 rounded-2xl border border-white/10 flex flex-col justify-between gap-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-xs font-black"
+                        style={{ color: BRANCH_COLORS[selectedNode.branch] }}
+                      >
+                        {selectedNode.branch.toUpperCase()}
+                      </span>
+                      <span className="text-xs font-mono text-[#94A3B8]">
+                        {unlocked ? (isEn ? 'ACTIVE' : 'مفعّلة') : isEn ? 'LOCKED' : 'مقفلة'}
                       </span>
                     </div>
-                    <p className="text-xs text-[#CBD5E1] leading-relaxed">{fusion.description}</p>
-                    {req.allLabels.length > 0 && (
-                      <div
-                        className={`px-2 py-1 rounded-lg text-[10px] font-bold border flex items-center gap-1.5 ${
-                          req.met
-                            ? 'bg-[#0C1D1A] border-[#10B981]/30 text-[#6EE7B7]'
-                            : 'bg-[#231216] border-[#EF4444]/40 text-[#FCA5A5]'
-                        }`}
-                      >
-                        {req.met ? <Unlock className="w-3 h-3 shrink-0" /> : <Lock className="w-3 h-3 shrink-0" />}
-                        <span>
-                          {req.met
-                            ? `المتطلبات مكتملة: ${req.allLabels.join(' · ')}`
-                            : `ينقصك للدمج: ${req.missingLabels.join(' · ')}`}
-                        </span>
+
+                    <h3 className="text-base font-black text-white">
+                      {trNode(language, selectedNode.id, 'title', selectedNode.title)}
+                    </h3>
+                    <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                      {trNode(language, selectedNode.id, 'description', selectedNode.description)}
+                    </p>
+
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-[#38BDF8]">
+                      {trNode(language, selectedNode.id, 'bonusLabel', selectedNode.bonusLabel)}
+                    </div>
+
+                    {parent && (
+                      <div className="text-xs text-[#94A3B8]">
+                        {isEn ? 'Requires:' : 'يتطلب فتح:'}{' '}
+                        <strong className={parentMet ? 'text-emerald-300' : 'text-amber-300'}>
+                          {trNode(language, parent.id, 'title', parent.title)}
+                        </strong>
                       </div>
                     )}
-
-                    {/* Recipe Ingredients */}
-                    <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
-                      <div
-                        className={`p-2 rounded-lg border ${
-                          readyA
-                            ? 'bg-[#102622] border-[#10B981]/45 text-[#6EE7B7]'
-                            : 'bg-[#0A101E] border-white/10 text-[#94A3B8]'
-                        }`}
-                      >
-                        <div className="font-bold truncate">{defA.name}</div>
-                        <div className="font-mono-num mt-0.5">
-                          {ownedA ? `Lv.${lvA}/2+` : 'غير مفتوحة'}
-                        </div>
-                      </div>
-                      <div
-                        className={`p-2 rounded-lg border ${
-                          readyB
-                            ? 'bg-[#102622] border-[#10B981]/45 text-[#6EE7B7]'
-                            : 'bg-[#0A101E] border-white/10 text-[#94A3B8]'
-                        }`}
-                      >
-                        <div className="font-bold truncate">{defB.name}</div>
-                        <div className="font-mono-num mt-0.5">
-                          {ownedB ? `Lv.${lvB}/2+` : 'غير مفتوحة'}
-                        </div>
-                      </div>
-                    </div>
                   </div>
 
-                  <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
-                    {isUnlocked ? (
-                      <span className="text-xs font-bold text-[#10B981]">
-                        مهارة مدمجة جاهزة (يمكن تجهيزها من تبويب الخانات)
-                      </span>
-                    ) : (
-                      <>
-                        <span className="text-[11px] font-mono-num text-[#E6B85C]">
-                          {fusion.fusionCostGold} ذهب + {fusion.fusionCostMarks} وسام
+                  {unlocked ? (
+                    <div className="py-2.5 px-4 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-black text-center">
+                      {isEn ? 'Node Activated' : 'العقدة مفعّلة في بنائك'}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onShowToast(onUnlockNetworkNode(selectedNode.id).message)}
+                      className="system-btn-primary py-2.5 px-4 rounded-xl text-xs font-black w-full"
+                    >
+                      {isEn ? 'Activate Node' : 'تفعيل العقدة'}: {selectedNode.costGold}G +{' '}
+                      {selectedNode.costMarks} {isEn ? 'Marks' : 'وسام'}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 3: WORLD COMBAT-FORGED ARTS CODEX & CLASSIC FUSIONS */}
+      {subTab === 'fusion' && (
+        <div className="space-y-5">
+          {/* Live Combat Skill Forging Codex */}
+          <div className="isekai-card p-4 sm:p-5 rounded-xl border border-[#F59E0B]/35 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-bold text-[#F59E0B]">
+                  {isEn ? 'LIVE WORLD PHENOMENON' : 'ظاهرة قتالية حية في العالم'}
+                </div>
+                <h3 className="text-base font-black text-white mt-0.5">
+                  {isEn ? 'Combat-Forged Arts Codex (Weapon × Element)' : 'مخطوطة ابتكار المهارات أثناء القتال (سلاح × عنصر)'}
+                </h3>
+                <p className="text-xs text-[#94A3B8] mt-1 leading-relaxed max-w-2xl">
+                  {isEn
+                    ? 'True arts are born in battle, not menus! Chain a Weapon Strike and an Elemental Skill within 1.5s against an enemy (or cast an Elemental Skill while Mana Blade Infusion [Y] is active) to awaken a unique Weapon × Element skill permanently.'
+                    : 'الفنون الأسطورية لا تُشترى من قوائم ساكنة بل تولد وسط المعركة! قم بوصل ضربة سلاح ومهارة عنصرية خلال 1.5 ثانية ضد عدو (أو أطلق مهارة عنصرية أثناء تفعيل شحن النصل بالمانا [Y]) لتبتكر مهارة سلاح وعنصر فريدة تُسجّل هنا للأبد.'}
+                </p>
+              </div>
+              <div className="px-3 py-1.5 rounded-lg bg-[#0A1120] border border-[#E6B85C]/30 text-xs font-mono font-bold text-[#E6B85C] tabular-nums shrink-0">
+                {profile.customSkills.length} {isEn ? 'Awakened' : 'مبتكرة'}
+              </div>
+            </div>
+
+            {/* Discovered Combat-Forged Custom Skills */}
+            {profile.customSkills.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-white/10">
+                <div className="text-xs font-black text-[#34D399]">
+                  {isEn ? 'Your Awakened Combat Arts' : 'مهاراتك المبتكرة في ساحات القتال'}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {profile.customSkills.map((cs) => {
+                    const elMeta = ELEMENT_META[cs.element];
+                    const isRenaming = renameTargetId === cs.id;
+                    const equippedInSlot = currentDeckSlots.includes(cs.id);
+                    return (
+                      <div
+                        key={cs.id}
+                        className="p-3 rounded-xl bg-[#0A1120] border border-white/15 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white truncate">{cs.name}</div>
+                          <div className="text-[11px] text-[#94A3B8] truncate">
+                            {trElement(language, cs.element, 'label', elMeta.label)} ·{' '}
+                            {trTagline(language, cs.id, cs.tagline)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onShowToast(
+                                onUnlockOrEquipPower(cs.id, activeSlotIndex, editingDeck).message
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer ${
+                              equippedInSlot
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
+                                : 'bg-[#38BDF8] text-[#06101E]'
+                            }`}
+                          >
+                            {equippedInSlot
+                              ? isEn ? 'Equipped' : 'مجهزة'
+                              : `${isEn ? 'Equip' : 'تجهيز'} ${slotKeys[activeSlotIndex]}`}
+                          </button>
+                          {isRenaming ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                className="w-24 px-2 py-1 rounded bg-black/40 border border-white/20 text-xs text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onShowToast(onRenameCustomSkill(cs.id, renameDraft).message);
+                                  setRenameTargetId(null);
+                                }}
+                                className="px-2 py-1 rounded bg-[#38BDF8] text-[#06101E] text-xs font-bold cursor-pointer"
+                              >
+                                ✓
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenameTargetId(cs.id);
+                                setRenameDraft(cs.name);
+                              }}
+                              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-[#CBD5E1] cursor-pointer"
+                              title={isEn ? 'Rename' : 'إعادة تسمية'}
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Featured World Combat-Forged Recipes Discovery Grid */}
+            <div className="space-y-2 pt-2 border-t border-white/10">
+              <div className="text-xs font-black text-[#CBD5E1]">
+                {isEn ? 'Notable World Weapon × Element Awakenings' : 'وصفات ابتكار مشهورة في العالم (سلاح + عنصر)'}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {FEATURED_COMBAT_FORGE_RECIPES.map((rec) => {
+                  const forgeId = `custom_forge_${rec.weaponId}_${rec.element}`;
+                  const discovered = profile.customSkills.some((cs) => cs.id === forgeId);
+                  const wDef = WEAPONS[rec.weaponId];
+                  const wName = wDef ? trEntity(language, wDef.id, wDef.name) : rec.weaponId;
+                  const elMeta = ELEMENT_META[rec.element];
+                  return (
+                    <div
+                      key={rec.key}
+                      className={`p-3 rounded-xl border flex flex-col justify-between gap-2 ${
+                        discovered
+                          ? 'bg-[#0C1F1A] border-emerald-500/40'
+                          : 'bg-[#090E1B] border-white/10 opacity-85'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-[#E6B85C] truncate">
+                          {wName} + {trElement(language, rec.element, 'label', elMeta.label)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const res = onFusePowers(fusion.id);
-                            onNotify(res.message);
-                            if (res.ok) onTriggerPreviewPower();
-                          }}
-                          className={`min-h-[38px] px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-                            req.met
-                              ? 'system-btn-primary'
-                              : 'bg-[#241318] text-[#FCA5A5] border border-[#EF4444]/40'
+                        <span
+                          className={`px-2 py-0.5 rounded font-bold shrink-0 ${
+                            discovered
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-white/5 text-[#94A3B8]'
                           }`}
                         >
-                          {!req.met && <Lock className="w-3 h-3 shrink-0" />}
-                          <span>{req.met ? 'دمج وصناعة المهارة' : 'متطلبات ناقصة'}</span>
-                        </button>
-                      </>
-                    )}
+                          {discovered
+                            ? isEn ? 'Discovered' : 'مكتشفة'
+                            : isEn ? 'Forge in Battle' : 'تُبتكر في القتال'}
+                        </span>
+                      </div>
+                      <div>
+                        <div className="text-xs font-black text-white">
+                          {isEn ? rec.nameEn : rec.nameAr}
+                        </div>
+                        <p className="text-[11px] text-[#94A3B8] mt-0.5 leading-snug">
+                          {isEn ? rec.descEn : rec.descAr}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Classic Fusions */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {FUSION_POWER_LIST.map((fp) => {
+              const unlocked = profile.unlockedPowers.includes(fp.id);
+              const pairNames = (fp.fusionPair || [])
+                .map((id) => trEntity(language, id, resolvePowerDef(id).name))
+                .join(' + ');
+              return (
+                <div
+                  key={fp.id}
+                  className="isekai-card h-full min-w-0 p-4 rounded-xl border border-white/10 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="text-[11px] text-[#C084FC] font-bold">{pairNames}</div>
+                    <h4 className="text-sm font-black text-white mt-0.5">
+                      {trEntity(language, fp.id, fp.name)}
+                    </h4>
+                    <p className="text-xs text-[#94A3B8] mt-1">
+                      {trDesc(language, fp.id, fp.description)}
+                    </p>
                   </div>
+                  {unlocked ? (
+                    <div className="py-1.5 px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold text-center">
+                      {isEn ? 'Unlocked in Decks' : 'مفتوحة وجاهزة في الأطقم'}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onShowToast(onFusePowers(fp.id).message)}
+                      className="py-2 px-3 rounded-lg bg-[#C084FC] text-[#06101E] text-xs font-black"
+                    >
+                      {isEn ? 'Fuse' : 'دمج'}: {fp.fusionCostGold || 700}G +{' '}
+                      {fp.fusionCostMarks || 15} {isEn ? 'Marks' : 'وسام'}
+                    </button>
+                  )}
                 </div>
               );
             })}

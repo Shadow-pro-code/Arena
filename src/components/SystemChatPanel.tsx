@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MessageSquare, Send, Sparkles, Users, Wifi, WifiOff, X, Zap } from 'lucide-react';
-import type { ChatMessage, ConnectionMode, OnlineRoomSummary } from '../types/game';
+import { Send, Sparkles, Users, Wifi, WifiOff, X, Zap } from 'lucide-react';
+import type { AppLanguage, ChatMessage, ConnectionMode, OnlineRoomSummary } from '../types/game';
 import { QUICK_CHAT_PHRASES, getRankLabel } from '../data/gameCatalog';
+import { trQuickChat } from '../i18n/translations';
 
 interface SystemChatPanelProps {
+  language?: AppLanguage;
   playerName: string;
   playerRating: number;
   connected: boolean;
@@ -18,11 +20,16 @@ interface SystemChatPanelProps {
     senderRank: string,
     isQuick?: boolean
   ) => void;
+  manaCostPerSend?: number;
+  currentMana?: number;
+  inSafeCity?: boolean;
+  onBeforeSend?: () => boolean;
   compact?: boolean;
   onClose?: () => void;
 }
 
 export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
+  language = 'ar',
   playerName,
   playerRating,
   connected,
@@ -31,23 +38,36 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
   worldMessages,
   roomMessages,
   onSendChat,
+  manaCostPerSend = 0,
+  currentMana,
+  inSafeCity = true,
+  onBeforeSend,
   compact = false,
   onClose,
 }) => {
+  const isEn = language === 'en';
   const [channel, setChannel] = useState<'world' | 'room'>(activeRoom ? 'room' : 'world');
   const [draft, setDraft] = useState('');
+  const [manaWarning, setManaWarning] = useState('');
   const feedRef = useRef<HTMLDivElement | null>(null);
 
   const effectiveMode: ConnectionMode = connectionMode || (connected ? 'live_server' : 'static_local');
-  const chatReady = connected || effectiveMode === 'static_local';
+  const chatReady = connected || effectiveMode === 'p2p_peer' || effectiveMode === 'static_local';
+  const effectiveManaCost = inSafeCity ? 0 : manaCostPerSend;
+  const insufficientMana =
+    effectiveManaCost > 0 && typeof currentMana === 'number' && currentMana < effectiveManaCost;
+
+  const activeRoomId = activeRoom?.id ?? null;
+  const prevRoomIdRef = useRef<string | null>(activeRoomId);
 
   useEffect(() => {
-    if (activeRoom) {
+    if (activeRoomId && prevRoomIdRef.current !== activeRoomId) {
       setChannel('room');
-    } else if (channel === 'room') {
-      setChannel('world');
+    } else if (!activeRoomId) {
+      setChannel((prev) => (prev === 'room' ? 'world' : prev));
     }
-  }, [activeRoom, channel]);
+    prevRoomIdRef.current = activeRoomId;
+  }, [activeRoomId]);
 
   const activeList = channel === 'room' ? roomMessages : worldMessages;
 
@@ -57,21 +77,36 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
     }
   }, [activeList.length, channel]);
 
-  const senderRank = getRankLabel(playerRating);
+  const senderRank = getRankLabel(playerRating, language);
+
+  const tryCommitSend = (text: string, isQuick: boolean): boolean => {
+    if (onBeforeSend && !onBeforeSend()) {
+      setManaWarning(
+        isEn
+          ? `Insufficient Mana! Distant Whisper Crystal projection requires ${effectiveManaCost} Mana outside Safe Cities.`
+          : `المانا غير كافية! بث الهمس الأثيري خارج المدن الآمنة يستهلك ${effectiveManaCost} مانا.`
+      );
+      return false;
+    }
+    setManaWarning('');
+    onSendChat(channel, text, playerName, senderRank, isQuick);
+    return true;
+  };
 
   const handleSend = (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = draft.trim();
     if (!clean || !chatReady) return;
     if (channel === 'room' && !activeRoom) return;
-    onSendChat(channel, clean, playerName, senderRank, false);
-    setDraft('');
+    if (tryCommitSend(clean, false)) {
+      setDraft('');
+    }
   };
 
   const handleQuick = (phrase: string) => {
     if (!chatReady) return;
     if (channel === 'room' && !activeRoom) return;
-    onSendChat(channel, phrase, playerName, senderRank, true);
+    tryCommitSend(trQuickChat(language, phrase), true);
   };
 
   return (
@@ -81,32 +116,62 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
       }`}
     >
       {/* Header */}
-      <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-white/10 bg-[#070B16]/75 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+      <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-white/10 bg-[#070B16]/75 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <MessageSquare className="w-4 h-4 shrink-0" style={{ color: 'var(--sys-primary)' }} />
+          <Sparkles className="w-4 h-4 shrink-0 text-[#38BDF8]" />
           <div className="min-w-0">
             <h3 className="font-display text-sm sm:text-base font-bold text-[#F8FAFC] truncate">
-              نظام التواصل المباشر بين اللاعبين
+              {isEn ? 'Etheric Whisper Crystal' : 'بلورة الهمس الأثيرية'}
             </h3>
-            <div className="flex items-center gap-1.5 text-[11px]">
-              {connected ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {effectiveMode === 'live_server' && connected ? (
                 <span className="flex items-center gap-1 text-[#10B981]">
-                  <Wifi className="w-3 h-3" /> متصل بالخادم الحي
+                  <Wifi className="w-3 h-3" /> {isEn ? 'Aether Relay Synced' : 'رابط الأثير متّصل'}
+                </span>
+              ) : effectiveMode === 'p2p_peer' ? (
+                <span className="flex items-center gap-1 text-[#10B981]">
+                  <Wifi className="w-3 h-3" />{' '}
+                  {activeRoom
+                    ? isEn
+                      ? 'PeerJS P2P Direct Link'
+                      : 'اتصال PeerJS مباشر بالغرفة'
+                    : isEn
+                    ? 'PeerJS P2P Ready'
+                    : 'شبكة PeerJS P2P جاهزة'}
                 </span>
               ) : effectiveMode === 'connecting' ? (
                 <span className="flex items-center gap-1 text-[#F59E0B]">
-                  <WifiOff className="w-3 h-3" /> جارٍ الفحص والاتصال...
+                  <WifiOff className="w-3 h-3" /> {isEn ? 'Attuning Crystal...' : 'جارٍ ضبط البلورة...'}
                 </span>
               ) : (
                 <span className="flex items-center gap-1 text-[#38BDF8]">
-                  <Wifi className="w-3 h-3" /> بث محلي نشط (بدون خادم)
+                  <Wifi className="w-3 h-3" />{' '}
+                  {isEn ? 'Local Crystal Resonance' : 'رنين بلوري محلي نشط'}
                 </span>
               )}
+              <span className="text-[#475569]">·</span>
+              <span
+                className={`font-mono-num font-bold ${
+                  effectiveManaCost === 0
+                    ? 'text-[#34D399]'
+                    : insufficientMana
+                    ? 'text-[#F87171]'
+                    : 'text-[#38BDF8]'
+                }`}
+              >
+                {effectiveManaCost === 0
+                  ? isEn
+                    ? '0 Mana (Safe Sanctuary)'
+                    : '0 مانا (مدينة آمنة)'
+                  : isEn
+                  ? `${effectiveManaCost} Mana / Whisper (Wilderness)`
+                  : `${effectiveManaCost} مانا / همسة (برية أو معركة)`}
+              </span>
               {activeRoom && (
                 <>
                   <span className="text-[#475569]">·</span>
                   <span className="font-mono-num text-[#E6B85C] truncate">
-                    غرفة {activeRoom.code}
+                    {isEn ? 'Room' : 'ميثاق'} {activeRoom.code}
                   </span>
                 </>
               )}
@@ -126,13 +191,21 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
                   : 'text-[#94A3B8] hover:text-[#F1F5F9]'
               }`}
             >
-              العالم
+              {isEn ? 'Continent' : 'القارة'}
             </button>
             <button
               type="button"
               disabled={!activeRoom}
               onClick={() => setChannel('room')}
-              title={activeRoom ? 'دردشة الغرفة الحالية' : 'انضم إلى غرفة أولاً لتفعيل دردشة الغرفة'}
+              title={
+                activeRoom
+                  ? isEn
+                    ? 'Current party whisper channel'
+                    : 'قناة همس الفرقة الحالية'
+                  : isEn
+                  ? 'Join a party pact first to enable room whisper'
+                  : 'انضم لميثاق فرقة أولاً لتفعيل همس الغرفة'
+              }
               className={`px-2.5 py-1 text-[11px] font-bold rounded transition-colors flex items-center gap-1 whitespace-nowrap ${
                 !activeRoom
                   ? 'opacity-40 text-[#64748B] cursor-not-allowed'
@@ -142,7 +215,7 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
               }`}
             >
               <Users className="w-3 h-3" />
-              <span>الغرفة</span>
+              <span>{isEn ? 'Party' : 'الفرقة'}</span>
             </button>
           </div>
 
@@ -150,7 +223,7 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق الدردشة"
+              aria-label={isEn ? 'Close Whisper Crystal' : 'إغلاق بلورة الهمس'}
               className="min-w-[36px] min-h-[36px] p-1.5 rounded-lg bg-[#141E33] hover:bg-[#1E2C4A] text-[#F1F5F9] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -158,6 +231,12 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
           )}
         </div>
       </div>
+
+      {manaWarning && (
+        <div className="px-3 py-1.5 bg-[#2A1419] border-b border-[#EF4444]/35 text-[11px] font-bold text-[#FCA5A5] shrink-0">
+          {manaWarning}
+        </div>
+      )}
 
       {/* Messages Feed */}
       <div
@@ -171,14 +250,18 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
             <Sparkles className="w-5 h-5" style={{ color: 'var(--sys-primary)' }} />
             <span>
               {channel === 'room'
-                ? 'لا توجد رسائل في الغرفة بعد — استخدم الأزرار السريعة أو أرسل تحية!'
-                : 'بث العالم جاهز — تواصل مع محاربي إيثيريا وادعُهم للغرف!'}
+                ? isEn
+                  ? 'Party whisper crystal attuned — transmit a sigil or greeting!'
+                  : 'بلورة الفرقة مضبوطة — أرسل إشارة سريعة أو همسة للرفاق!'
+                : isEn
+                ? 'Continent crystal clear — project your voice across Etheria!'
+                : 'موجة القارة صافية — أرسل همستك الأثيرية عبر إيثيريا!'}
             </span>
           </div>
         ) : (
           activeList.map((msg) => {
             const isSelf = msg.senderName === playerName;
-            const timeLabel = new Date(msg.timestamp).toLocaleTimeString('ar-EG', {
+            const timeLabel = new Date(msg.timestamp).toLocaleTimeString(isEn ? 'en-US' : 'ar-EG', {
               hour: '2-digit',
               minute: '2-digit',
             });
@@ -204,7 +287,7 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
                     </span>
                     {msg.isQuick && (
                       <span className="inline-flex items-center gap-0.5 text-[10px] text-[#10B981] shrink-0">
-                        <Zap className="w-2.5 h-2.5" /> سريعة
+                        <Zap className="w-2.5 h-2.5" /> {isEn ? 'Sigil' : 'إشارة'}
                       </span>
                     )}
                   </div>
@@ -219,19 +302,22 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
         )}
       </div>
 
-      {/* Quick Phrases Strip (Zero-pill rectangular Manhwa buttons) */}
+      {/* Quick Phrases Strip */}
       <div className="px-3 py-1.5 border-t border-white/10 bg-[#080D18]/85 flex flex-wrap gap-1 shrink-0">
-        {QUICK_CHAT_PHRASES.map((phrase) => (
-          <button
-            key={phrase}
-            type="button"
-            disabled={!chatReady || (channel === 'room' && !activeRoom)}
-            onClick={() => handleQuick(phrase)}
-            className="px-2 py-1 text-[10px] sm:text-[11px] font-semibold rounded-md bg-[#111A2E] hover:bg-[#192846] disabled:opacity-40 text-[#CBD5E1] hover:text-[#F8FAFC] border border-white/10 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {phrase}
-          </button>
-        ))}
+        {QUICK_CHAT_PHRASES.map((phrase) => {
+          const label = trQuickChat(language, phrase);
+          return (
+            <button
+              key={phrase}
+              type="button"
+              disabled={!chatReady || insufficientMana || (channel === 'room' && !activeRoom)}
+              onClick={() => handleQuick(phrase)}
+              className="px-2 py-1 text-[10px] sm:text-[11px] font-semibold rounded-md bg-[#111A2E] hover:bg-[#192846] disabled:opacity-40 text-[#CBD5E1] hover:text-[#F8FAFC] border border-white/10 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Message Input Bar */}
@@ -247,20 +333,34 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
           onChange={(e) => setDraft(e.target.value)}
           placeholder={
             channel === 'room'
-              ? 'اكتب رسالة سريعة لأعضاء الغرفة...'
-              : 'اكتب رسالة في دردشة العالم المباشرة...'
+              ? isEn
+                ? 'Transmit whisper to party crystal...'
+                : 'همسة أثيرية لأعضاء الفرقة...'
+              : isEn
+              ? 'Send Etheric Whisper across Etheria...'
+              : 'أرسل همسة عبر بلورة الأثير...'
           }
-          className="flex-1 min-h-[42px] px-3 py-2 text-xs sm:text-sm bg-[#0D1526] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[var(--sys-primary)]"
+          className="flex-1 min-w-0 min-h-[42px] px-3 py-2 text-xs sm:text-sm bg-[#0D1526] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[var(--sys-primary)]"
         />
         <button
           type="submit"
-          disabled={!chatReady || !draft.trim() || (channel === 'room' && !activeRoom)}
+          disabled={!chatReady || insufficientMana || !draft.trim() || (channel === 'room' && !activeRoom)}
           className="min-h-[42px] px-4 py-2 text-xs font-bold system-btn-primary disabled:opacity-40 rounded-lg flex items-center gap-1.5 shrink-0 cursor-pointer"
         >
           <Send className="w-3.5 h-3.5" />
-          <span>إرسال</span>
+          <span>
+            {effectiveManaCost > 0
+              ? isEn
+                ? `Send (${effectiveManaCost}M)`
+                : `بث (${effectiveManaCost}م)`
+              : isEn
+              ? 'Whisper'
+              : 'همس'}
+          </span>
         </button>
       </form>
     </div>
   );
 };
+
+

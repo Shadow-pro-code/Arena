@@ -1,9 +1,11 @@
 import type {
   ArenaDef,
   AvatarConfig,
+  DisplaySettings,
   GraphicsQuality,
   MonsterArchetype,
   OverworldNodeDef,
+  RenderWorldNpc,
   SceneryPropDef,
   SecretBossDef,
   WorldChestDef,
@@ -13,6 +15,7 @@ import type {
   WorldPortalDef,
 } from '../types/game';
 import { MONSTERS, WEAPONS } from '../data/gameCatalog';
+import { WORLD_BUILDINGS, WORLD_TEMPLES } from '../data/worldLaws';
 import {
   renderUnifiedFighterMesh,
   renderUnifiedMonsterMesh,
@@ -54,6 +57,7 @@ export interface RenderFighter {
   shockedTimer?: number;
   parryFlash?: number;
   team: 'player1' | 'player2' | 'enemy';
+  isCompanion?: boolean;
   weaponLevel?: number;
   bankAngle?: number;
   vy?: number;
@@ -189,12 +193,16 @@ export interface RenderScenePayload {
   nearbyInteractable?: { label: string; kind: string } | null;
   isOverworld?: boolean;
   biomeSkyTint?: string;
+  worldTimeHour?: number;
+  dynamicNpcs?: RenderWorldNpc[];
   secretBossShrines?: SecretBossDef[];
   defeatedSecretBossIds?: string[];
   worldEventZones?: WorldEventZoneDef[];
   completedWorldEventIds?: string[];
+  claimedTemples?: string[];
   activeEventZoneId?: string;
   showFloatingDamage?: boolean;
+  displaySettings?: DisplaySettings;
   lockedTargetPos?: { x: number; y: number; z: number; radius: number } | null;
 }
 
@@ -428,6 +436,7 @@ export class SoftwareRenderer3D {
   private tmpOpenedChestSet = new Set<string>();
   private tmpDefeatedBossSet = new Set<string>();
   private tmpCompletedEventSet = new Set<string>();
+  private tmpClaimedTempleSet = new Set<string>();
 
   private vecPool: Vec3[] = [];
   private vecCursor = 0;
@@ -2007,6 +2016,16 @@ export class SoftwareRenderer3D {
       this.addTaperedCylinder({ x: prop.x, y: 2.35 * s, z: prop.z }, 1.65 * s, 0.25 * s, 2.1 * s, yaw, segs, '#1E6B47');
       this.addTaperedCylinder({ x: prop.x, y: 3.45 * s, z: prop.z }, 1.25 * s, 0.15 * s, 1.85 * s, yaw, segs, '#248255');
       this.addTaperedCylinder({ x: prop.x, y: 4.45 * s, z: prop.z }, 0.82 * s, 0, 1.45 * s, yaw, segs, '#34A86E');
+    } else if (prop.kind === 'oak_tree') {
+      this.addTaperedCylinder({ x: prop.x, y: 1.3 * s, z: prop.z }, 0.44 * s, 0.28 * s, 2.6 * s, yaw, segs, '#5C3A21');
+      this.addEllipsoid({ x: prop.x, y: 3.1 * s, z: prop.z }, 1.9 * s, 1.35 * s, 1.9 * s, yaw, segs, 4, '#15803D');
+      this.addEllipsoid({ x: prop.x - 0.85 * s, y: 2.75 * s, z: prop.z + 0.65 * s }, 1.15 * s, 0.95 * s, 1.15 * s, yaw, 6, 3, '#16A34A');
+      this.addEllipsoid({ x: prop.x + 0.78 * s, y: 3.55 * s, z: prop.z - 0.55 * s }, 1.1 * s, 0.9 * s, 1.1 * s, yaw, 6, 3, '#22C55E');
+    } else if (prop.kind === 'frost_pine') {
+      this.addTaperedCylinder({ x: prop.x, y: 1.1 * s, z: prop.z }, 0.32 * s, 0.18 * s, 2.2 * s, yaw, segs, '#475569');
+      this.addTaperedCylinder({ x: prop.x, y: 2.35 * s, z: prop.z }, 1.6 * s, 0.25 * s, 2.0 * s, yaw, segs, '#1E4E68');
+      this.addTaperedCylinder({ x: prop.x, y: 3.45 * s, z: prop.z }, 1.2 * s, 0.15 * s, 1.8 * s, yaw, segs, '#38BDF8');
+      this.addTaperedCylinder({ x: prop.x, y: 4.45 * s, z: prop.z }, 0.8 * s, 0, 1.45 * s, yaw, segs, '#E0F2FE');
     } else if (prop.kind === 'cottage') {
       const wall = prop.color || '#D8CFC2';
       const roof = prop.accentColor || '#991B1B';
@@ -2015,8 +2034,17 @@ export class SoftwareRenderer3D {
         this.localToWorld({ x: prop.x, y: 0.9 * s, z: prop.z }, yaw, 0, 0, 1.63 * s),
         { x: 0.85 * s, y: 1.75 * s, z: 0.1 },
         yaw,
-        '#4A3324'
+        prop.buildingId ? '#92400E' : '#4A3324'
       );
+      if (prop.buildingId) {
+        this.addBox(
+          this.localToWorld({ x: prop.x, y: 1.95 * s, z: prop.z }, yaw, 0, 0, 1.66 * s),
+          { x: 1.25 * s, y: 0.26 * s, z: 0.12 },
+          yaw,
+          '#FDE68A',
+          { unlit: true }
+        );
+      }
       this.addBox(
         this.localToWorld({ x: prop.x, y: 1.65 * s, z: prop.z }, yaw, 1.05 * s, 0, 1.63 * s),
         { x: 0.62 * s, y: 0.62 * s, z: 0.08 },
@@ -2082,6 +2110,36 @@ export class SoftwareRenderer3D {
         '#F97316',
         { unlit: true }
       );
+    } else if (prop.kind === 'stone_bridge') {
+      const col = prop.color || '#64748B';
+      const trim = prop.accentColor || '#E6B85C';
+      this.addBox({ x: prop.x, y: 0.25 * s, z: prop.z }, { x: 4.2 * s, y: 0.45 * s, z: 8.6 * s }, yaw, col);
+      for (const side of [-1, 1]) {
+        const rail = this.localToWorld({ x: prop.x, y: 0.8 * s, z: prop.z }, yaw, side * 1.85 * s, 0, 0);
+        this.addBox(rail, { x: 0.28 * s, y: 0.72 * s, z: 8.4 * s }, yaw, col);
+        for (const end of [-1, 1]) {
+          const post = this.localToWorld({ x: prop.x, y: 1.45 * s, z: prop.z }, yaw, side * 1.85 * s, 0, end * 4.0 * s);
+          this.addEllipsoid(post, 0.22 * s, 0.24 * s, 0.22 * s, time * 2, 6, 3, trim, { unlit: true });
+        }
+      }
+    } else if (prop.kind === 'cliff_spire') {
+      const col = prop.color || '#334155';
+      const trim = prop.accentColor || '#38BDF8';
+      this.addTaperedCylinder({ x: prop.x, y: 2.2 * s, z: prop.z }, 2.1 * s, 0.55 * s, 4.4 * s, yaw, segs, col);
+      this.addTaperedCylinder({ x: prop.x + 0.9 * s, y: 1.4 * s, z: prop.z - 0.5 * s }, 1.25 * s, 0.25 * s, 2.8 * s, yaw, 6, trim, { unlit: true, alpha: 0.7 });
+    } else if (prop.kind === 'torch_stand') {
+      const trim = prop.accentColor || '#F59E0B';
+      this.addTaperedCylinder({ x: prop.x, y: 1.2 * s, z: prop.z }, 0.16 * s, 0.12 * s, 2.4 * s, yaw, 6, '#475569');
+      this.addEllipsoid({ x: prop.x, y: 2.55 * s + Math.sin(time * 9) * 0.06, z: prop.z }, 0.24 * s, 0.34 * s, 0.24 * s, time * 4, 6, 3, trim, { unlit: true });
+    } else if (prop.kind === 'dungeon_gate') {
+      const col = prop.color || '#1E293B';
+      const trim = prop.accentColor || '#10B981';
+      for (const side of [-1, 1]) {
+        const pillar = this.localToWorld({ x: prop.x, y: 2.2 * s, z: prop.z }, yaw, side * 1.95 * s, 0, 0);
+        this.addBox(pillar, { x: 0.95 * s, y: 4.4 * s, z: 1.15 * s }, yaw, col);
+      }
+      this.addBox({ x: prop.x, y: 4.35 * s, z: prop.z }, { x: 5.0 * s, y: 0.9 * s, z: 1.2 * s }, yaw, col);
+      this.addTorusRing({ x: prop.x, y: 2.25 * s, z: prop.z }, 1.55 * s, 0.18 * s, yaw, 0, 12, trim, { unlit: true });
     }
   }
 
@@ -2197,9 +2255,11 @@ export class SoftwareRenderer3D {
     }
   }
 
-  private addWorldNpcMesh(npc: WorldNpcDef, time: number, quality: GraphicsQuality) {
+  private addWorldNpcMesh(npc: WorldNpcDef | RenderWorldNpc, time: number, quality: GraphicsQuality) {
     const segs = this.getSegCount(quality);
-    const bob = Math.sin(time * 2.2 + npc.x) * 0.04;
+    const moving = 'isMoving' in npc && Boolean(npc.isMoving);
+    const walkPhase = 'walkPhase' in npc ? (npc.walkPhase ?? 0) : 0;
+    const bob = moving ? Math.abs(Math.sin(walkPhase * 8)) * 0.08 : Math.sin(time * 2.2 + npc.x) * 0.04;
     const o: Vec3 = { x: npc.x, y: bob, z: npc.z };
     const robe = npc.robeColor || '#1E3A5F';
     const accent = npc.accentColor || '#E6B85C';
@@ -2208,13 +2268,19 @@ export class SoftwareRenderer3D {
     this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 1.38, 0), 0.4, 0.26, 0.38, npc.yaw, segs, accent);
     this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 1.56, 0), 0.14, 0.12, 0.18, npc.yaw, 6, '#E8BA97');
     this.addEllipsoid(this.localToWorld(o, npc.yaw, 0, 1.84, 0), 0.24, 0.26, 0.24, npc.yaw, segs, 4, '#F1C6A3');
-    this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 2.04, -0.02), 0.35, 0.06, 0.46, npc.yaw, segs, robe);
-
-    if (npc.role === 'blacksmith') {
+    if (npc.role === 'guard') {
+      this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 2.02, 0), 0.28, 0.22, 0.34, npc.yaw, segs, '#94A3B8');
+      const spearPos = this.localToWorld(o, npc.yaw, 0.48, 1.25, 0.22);
+      this.addTaperedCylinder(spearPos, 0.045, 0.035, 2.35, npc.yaw, 6, '#7C4F2B');
+      this.addOctahedron(this.localToWorld(o, npc.yaw, 0.48, 2.48, 0.22), 0.14, 0.26, npc.yaw, '#CBD5E1', { unlit: true });
+      this.addBox(this.localToWorld(o, npc.yaw, -0.44, 1.15, 0.16), { x: 0.14, y: 0.75, z: 0.52 }, npc.yaw, accent);
+    } else if (npc.role === 'blacksmith') {
+      this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 2.04, -0.02), 0.35, 0.06, 0.46, npc.yaw, segs, robe);
       const hammer = this.localToWorld(o, npc.yaw, 0.48, 1.05, 0.22);
       this.addTaperedCylinder(hammer, 0.06, 0.05, 1.15, npc.yaw, 6, '#7C4F2B');
       this.addBox(this.localToWorld(o, npc.yaw, 0.48, 1.65, 0.22), { x: 0.38, y: 0.22, z: 0.24 }, npc.yaw, '#94A3B8');
     } else if (npc.role === 'alchemist') {
+      this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 2.04, -0.02), 0.35, 0.06, 0.46, npc.yaw, segs, robe);
       this.addEllipsoid(
         this.localToWorld(o, npc.yaw, 0.44, 1.25 + Math.sin(time * 4) * 0.06, 0.26),
         0.18,
@@ -2226,12 +2292,14 @@ export class SoftwareRenderer3D {
         '#34D399',
         { unlit: true }
       );
-    } else if (npc.role === 'merchant') {
+    } else if (npc.role === 'merchant' || npc.role === 'caravan') {
+      this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 2.04, -0.02), 0.35, 0.06, 0.46, npc.yaw, segs, robe);
       this.addBox(this.localToWorld(o, npc.yaw, 0, 1.12, -0.38), { x: 0.65, y: 0.72, z: 0.36 }, npc.yaw, '#92400E');
       this.addEllipsoid(this.localToWorld(o, npc.yaw, 0, 1.56, -0.38), 0.22, 0.16, 0.22, 0, 6, 3, '#FBBF24', {
         unlit: true,
       });
     } else {
+      this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 2.04, -0.02), 0.35, 0.06, 0.46, npc.yaw, segs, robe);
       const staffPos = this.localToWorld(o, npc.yaw, 0.46, 1.1, 0.2);
       this.addTaperedCylinder(staffPos, 0.06, 0.05, 2.1, npc.yaw, 6, '#7C4F2B');
       this.addEllipsoid(
@@ -2397,6 +2465,8 @@ export class SoftwareRenderer3D {
     if (scene.defeatedSecretBossIds) for (const id of scene.defeatedSecretBossIds) this.tmpDefeatedBossSet.add(id);
     this.tmpCompletedEventSet.clear();
     if (scene.completedWorldEventIds) for (const id of scene.completedWorldEventIds) this.tmpCompletedEventSet.add(id);
+    this.tmpClaimedTempleSet.clear();
+    if (scene.claimedTemples) for (const id of scene.claimedTemples) this.tmpClaimedTempleSet.add(id);
 
     // 1. Sky & Horizon Mountains (offscreen cached)
     this.drawSkyAndBackdrop(ctx, scene.arena, camYaw, scene.quality, scene.time, scene.biomeSkyTint);
@@ -2405,9 +2475,10 @@ export class SoftwareRenderer3D {
     this.drawArenaGround(ctx, scene.arena, scene.quality, scene.time);
 
     // 3. Ground Shadows, Telegraph Rings & Manhwa Runic Casting Circles
+    const shadowsEnabled = scene.displaySettings?.shadowsEnabled ?? scene.quality !== 'eco';
     const shadowCull = scene.quality === 'eco' || scene.quality === 'balanced' ? 36 : 56;
     const shadowCullSq = shadowCull * shadowCull;
-    if (scene.quality !== 'eco') {
+    if (shadowsEnabled && scene.quality !== 'eco') {
       for (const p of scene.arena.pillars) {
         if (playerPos) {
           const dx = p.x - px;
@@ -2419,7 +2490,20 @@ export class SoftwareRenderer3D {
     }
     for (const f of scene.fighters) {
       if (f.animState !== 'dead') {
-        this.drawGroundShadow(ctx, f.x, f.y, f.z, 0.88 * f.avatar.shoulderScale, 0.42);
+        if (shadowsEnabled) {
+          this.drawGroundShadow(ctx, f.x, f.y, f.z, 0.88 * f.avatar.shoulderScale, 0.42);
+        }
+        if (f.isCompanion) {
+          this.drawGroundRing(ctx, {
+            x: f.x,
+            y: f.y + 0.04,
+            z: f.z,
+            radius: 1.05 + Math.sin(scene.time * 4) * 0.08,
+            maxRadius: 1.15,
+            color: '#10B981',
+            alpha: 0.55,
+          });
+        }
         if (f.animState === 'power' || f.overdriveActive || f.shieldActive) {
           const runeCol = f.overdriveActive ? '#F59E0B' : f.shieldActive ? '#10B981' : f.avatar.accentColor || '#38BDF8';
           const pulse = 1.45 + Math.sin(scene.time * 9) * 0.14;
@@ -2453,7 +2537,9 @@ export class SoftwareRenderer3D {
         if (dx * dx + dz * dz > shadowCullSq) continue;
       }
       const def = MONSTERS[m.archetype] || MONSTERS.ash_stalker;
-      this.drawGroundShadow(ctx, m.x, m.y, m.z, 0.9 * def.scale, 0.42);
+      if (shadowsEnabled) {
+        this.drawGroundShadow(ctx, m.x, m.y, m.z, 0.9 * def.scale, 0.42);
+      }
       if (m.telegraphTimer > 0) {
         this.drawGroundRing(ctx, {
           x: m.x,
@@ -2529,8 +2615,9 @@ export class SoftwareRenderer3D {
           this.addSceneryProp(prop, scene.time, scene.quality);
         }
       }
-      if (scene.arena.worldNpcs) {
-        for (const npc of scene.arena.worldNpcs) {
+      const npcsToDraw = scene.dynamicNpcs ?? scene.arena.worldNpcs;
+      if (npcsToDraw) {
+        for (const npc of npcsToDraw) {
           if (playerPos) {
             const dx = npc.x - px;
             const dz = npc.z - pz;
@@ -2641,6 +2728,36 @@ export class SoftwareRenderer3D {
           });
         }
       }
+      for (const temple of WORLD_TEMPLES) {
+        if (playerPos) {
+          const dx = temple.x - px;
+          const dz = temple.z - pz;
+          if (dx * dx + dz * dz > bossCullSq) continue;
+        }
+        const claimed = this.tmpClaimedTempleSet.has(temple.id);
+        this.addTaperedCylinder({ x: temple.x, y: 0.42, z: temple.z }, 2.5, 2.0, 0.85, 0, 8, '#1E293B');
+        this.addTaperedCylinder({ x: temple.x, y: 1.65, z: temple.z }, 0.8, 0.55, 1.7, 0.4, 6, '#334155');
+        this.addOctahedron(
+          { x: temple.x, y: 3.15 + Math.sin(scene.time * 2.8 + temple.x) * 0.16, z: temple.z },
+          0.62,
+          1.28,
+          scene.time * 1.4,
+          claimed ? '#64748B' : temple.accentColor,
+          { unlit: !claimed }
+        );
+        if (!claimed) {
+          this.addTorusRing({ x: temple.x, y: 3.15, z: temple.z }, 1.25, 0.1, scene.time * 1.8, Math.PI / 2 - 0.25, 10, temple.accentColor, { unlit: true });
+          this.drawGroundRing(ctx, {
+            x: temple.x,
+            y: 0.05,
+            z: temple.z,
+            radius: 3.8 + Math.sin(scene.time * 3) * 0.2,
+            maxRadius: 4.0,
+            color: temple.accentColor,
+            alpha: 0.72,
+          });
+        }
+      }
     }
 
     if (scene.dashTrails && scene.quality !== 'eco') {
@@ -2722,7 +2839,10 @@ export class SoftwareRenderer3D {
       ctx.globalAlpha = 1;
     }
 
-    for (const pt of scene.particles) {
+    const ptDensity = scene.displaySettings?.particleDensity || 'high';
+    const ptStep = ptDensity === 'low' ? 3 : ptDensity === 'medium' ? 2 : 1;
+    for (let i = 0; i < scene.particles.length; i += ptStep) {
+      const pt = scene.particles[i];
       const pr = this.project({ x: pt.x, y: pt.y, z: pt.z });
       if (!pr) continue;
       const rad = Math.max(1.5, pt.size * pr.scale * 0.08);
@@ -2767,7 +2887,7 @@ export class SoftwareRenderer3D {
     }
 
     for (const f of scene.fighters) {
-      if (f.team === 'player1' || f.animState === 'dead') continue;
+      if ((f.team === 'player1' && !f.isCompanion) || f.animState === 'dead') continue;
       const top = this.project({ x: f.x, y: f.y + 2.55 * f.avatar.heightScale, z: f.z });
       if (!top) continue;
       const barW = 68;
@@ -2775,12 +2895,12 @@ export class SoftwareRenderer3D {
       const pct = Math.max(0, Math.min(1, f.hp / f.maxHp));
       ctx.fillStyle = 'rgba(10, 13, 18, 0.85)';
       ctx.fillRect(top.sx - barW / 2 - 1, top.sy - barH / 2 - 1, barW + 2, barH + 2);
-      ctx.fillStyle = f.team === 'player2' ? '#38BDF8' : '#EF4444';
+      ctx.fillStyle = f.isCompanion ? '#10B981' : f.team === 'player2' ? '#38BDF8' : '#EF4444';
       ctx.fillRect(top.sx - barW / 2, top.sy - barH / 2, barW * pct, barH);
       ctx.font = '700 12px Tajawal, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#F8FAFC';
-      ctx.fillText(f.name, top.sx, top.sy - 8);
+      ctx.fillStyle = f.isCompanion ? '#6EE7B7' : '#F8FAFC';
+      ctx.fillText(f.isCompanion ? `★ ${f.name}` : f.name, top.sx, top.sy - 8);
     }
 
     // 7b. Shrines, Overworld NPCs & Portals Floating Labels
@@ -2809,10 +2929,11 @@ export class SoftwareRenderer3D {
     }
 
     if (isOverworld) {
-      if (scene.arena.worldNpcs) {
+      const labelNpcs = scene.dynamicNpcs ?? scene.arena.worldNpcs;
+      if (labelNpcs) {
         ctx.font = '700 12px Tajawal, sans-serif';
         const npcSq = 34 * 34;
-        for (const npc of scene.arena.worldNpcs) {
+        for (const npc of labelNpcs) {
           if (playerPos) {
             const dx = npc.x - px;
             const dz = npc.z - pz;
@@ -2868,6 +2989,52 @@ export class SoftwareRenderer3D {
           if (!p) continue;
           ctx.fillStyle = portal.color;
           ctx.fillText(portal.label, p.sx, p.sy);
+        }
+      }
+      if (scene.arena.sceneryProps) {
+        ctx.font = '700 12px Tajawal, sans-serif';
+        const gateSq = 36 * 36;
+        const bldSq = 30 * 30;
+        for (const sp of scene.arena.sceneryProps) {
+          if (sp.kind === 'dungeon_gate') {
+            if (playerPos) {
+              const dx = sp.x - px;
+              const dz = sp.z - pz;
+              if (dx * dx + dz * dz > gateSq) continue;
+            }
+            const p = this.project({ x: sp.x, y: 4.9 * (sp.scale || 1), z: sp.z });
+            if (!p) continue;
+            ctx.fillStyle = sp.accentColor || '#A855F7';
+            ctx.fillText('بوابة مغارة [G]', p.sx, p.sy);
+          } else if (sp.kind === 'cottage' && sp.buildingId) {
+            if (playerPos) {
+              const dx = sp.x - px;
+              const dz = sp.z - pz;
+              if (dx * dx + dz * dz > bldSq) continue;
+            }
+            const bld = WORLD_BUILDINGS.find((b) => b.id === sp.buildingId);
+            if (!bld) continue;
+            const p = this.project({ x: sp.x, y: 5.2 * (sp.scale || 1), z: sp.z });
+            if (!p) continue;
+            ctx.fillStyle = bld.accentColor || '#FDE68A';
+            ctx.fillText(`🏛️ ${bld.nameAr} [G]`, p.sx, p.sy);
+          }
+        }
+      }
+      if (isOverworld) {
+        ctx.font = '700 12px Tajawal, sans-serif';
+        const templeSq = 44 * 44;
+        for (const temple of WORLD_TEMPLES) {
+          if (playerPos) {
+            const dx = temple.x - px;
+            const dz = temple.z - pz;
+            if (dx * dx + dz * dz > templeSq) continue;
+          }
+          const claimed = this.tmpClaimedTempleSet.has(temple.id);
+          const p = this.project({ x: temple.x, y: 4.6, z: temple.z });
+          if (!p) continue;
+          ctx.fillStyle = claimed ? '#94A3B8' : temple.accentColor;
+          ctx.fillText(claimed ? `✓ ${temple.nameAr}` : `⛩️ ${temple.nameAr} [G]`, p.sx, p.sy);
         }
       }
       if (scene.secretBossShrines) {

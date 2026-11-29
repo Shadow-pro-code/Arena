@@ -86,72 +86,72 @@ const BIOME_SPECS: Record<string, BiomeSpec> = {
     name: 'السهول الهامسة',
     color: '#22C55E',
     skyTint: '#1D4258',
-    props: ['pine_tree', 'boulder', 'campfire'],
+    props: ['pine_tree', 'oak_tree', 'boulder', 'campfire'],
     nodeKinds: ['herb', 'ore'],
-    monsters: ['ash_stalker', 'ember_imp'],
+    monsters: ['ash_stalker', 'ember_imp', 'mire_slime'],
   },
   emerald_forest: {
     id: 'emerald_forest',
     name: 'غابات الزمرد العتيقة',
     color: '#10B981',
     skyTint: '#133A3E',
-    props: ['pine_tree', 'ruin_pillar', 'boulder'],
+    props: ['oak_tree', 'pine_tree', 'ruin_pillar', 'boulder'],
     nodeKinds: ['herb', 'crystal'],
-    monsters: ['venom_crawler', 'ash_stalker', 'wraith_knight'],
+    monsters: ['venom_crawler', 'ash_stalker', 'forest_treant', 'mire_slime', 'wraith_knight'],
   },
   silver_mines: {
     id: 'silver_mines',
     name: 'أودية المناجم الفضية',
     color: '#F59E0B',
     skyTint: '#2E2A42',
-    props: ['boulder', 'campfire', 'ruin_pillar'],
+    props: ['boulder', 'oak_tree', 'campfire', 'ruin_pillar'],
     nodeKinds: ['ore'],
-    monsters: ['obsidian_golem', 'ember_imp'],
+    monsters: ['obsidian_golem', 'ember_imp', 'storm_harpy'],
   },
   crystal_lake: {
     id: 'crystal_lake',
     name: 'حوض البلورات المتلألئة',
     color: '#38BDF8',
     skyTint: '#11335C',
-    props: ['crystal_cluster', 'pine_tree', 'boulder'],
+    props: ['crystal_cluster', 'pine_tree', 'oak_tree', 'boulder'],
     nodeKinds: ['crystal', 'herb'],
-    monsters: ['frost_specter', 'wraith_knight'],
+    monsters: ['frost_specter', 'crystal_golem', 'frost_wolf', 'storm_harpy'],
   },
   forgotten_ruins: {
     id: 'forgotten_ruins',
     name: 'الأطلال المنسية العريقة',
     color: '#60A5FA',
     skyTint: '#1C2545',
-    props: ['ruin_pillar', 'crystal_cluster', 'boulder'],
+    props: ['ruin_pillar', 'crystal_cluster', 'boulder', 'cliff_spire'],
     nodeKinds: ['crystal', 'ore'],
-    monsters: ['wraith_knight', 'shadow_reaper', 'obsidian_golem'],
+    monsters: ['mummy_sentinel', 'wraith_knight', 'sand_scorpion', 'storm_harpy'],
   },
   dragon_ridge: {
     id: 'dragon_ridge',
     name: 'تلال التنين البركانية',
     color: '#F97316',
     skyTint: '#3B1E2A',
-    props: ['boulder', 'ruin_pillar', 'campfire'],
+    props: ['boulder', 'ruin_pillar', 'campfire', 'cliff_spire'],
     nodeKinds: ['ore', 'crystal'],
-    monsters: ['ember_imp', 'obsidian_golem', 'magma_boss'],
+    monsters: ['ember_imp', 'obsidian_golem', 'sand_scorpion', 'crimson_drake', 'magma_boss'],
   },
   frost_peaks: {
     id: 'frost_peaks',
     name: 'قمم الصقيع الشمالية',
     color: '#7DD3FC',
     skyTint: '#142A4A',
-    props: ['crystal_cluster', 'pine_tree', 'boulder'],
+    props: ['crystal_cluster', 'frost_pine', 'boulder', 'cliff_spire'],
     nodeKinds: ['crystal', 'ore'],
-    monsters: ['frost_specter', 'shadow_reaper'],
+    monsters: ['frost_wolf', 'frost_specter', 'crystal_golem'],
   },
   abyssal_frontiers: {
     id: 'abyssal_frontiers',
     name: 'تخوم الهاوية الخارجية',
     color: '#A855F7',
     skyTint: '#22133B',
-    props: ['crystal_cluster', 'ruin_pillar', 'boulder'],
+    props: ['crystal_cluster', 'ruin_pillar', 'boulder', 'cliff_spire'],
     nodeKinds: ['crystal', 'ore', 'herb'],
-    monsters: ['shadow_reaper', 'wraith_knight', 'void_colossus'],
+    monsters: ['abyssal_mage', 'shadow_reaper', 'storm_harpy', 'crimson_drake', 'void_colossus'],
   },
 };
 
@@ -211,7 +211,7 @@ function createProceduralChunk(cx: number, cz: number, baseArena: ArenaDef): Str
       const rz = (hashSeed(cx, cz, 101 + i * 3) - 0.5) * (CHUNK_SIZE - 26);
       const px = centerX + rx;
       const pz = centerZ + rz;
-      if (Math.hypot(px, pz) < 34 || Math.hypot(px, pz) > OVERWORLD_STREAM_RADIUS_M - 15) continue;
+      if (Math.hypot(px, pz) < 86 || Math.hypot(px, pz) > OVERWORLD_STREAM_RADIUS_M - 15) continue;
 
       const kindIdx = Math.floor(hashSeed(cx, cz, 102 + i * 3) * spec.props.length);
       const kind = spec.props[kindIdx];
@@ -234,7 +234,7 @@ function createProceduralChunk(cx: number, cz: number, baseArena: ArenaDef): Str
       const rz = (hashSeed(cx, cz, 421 + i * 5) - 0.5) * (CHUNK_SIZE - 45);
       const nx = Math.round(centerX + rx);
       const nz = Math.round(centerZ + rz);
-      if (Math.hypot(nx, nz) < 42 || Math.hypot(nx, nz) > OVERWORLD_STREAM_RADIUS_M - 20) continue;
+      if (Math.hypot(nx, nz) < 88 || Math.hypot(nx, nz) > OVERWORLD_STREAM_RADIUS_M - 20) continue;
 
       const nKind = spec.nodeKinds[Math.floor(hashSeed(cx, cz, 422 + i * 5) * spec.nodeKinds.length)];
       nodes.push({
@@ -271,7 +271,7 @@ function createProceduralChunk(cx: number, cz: number, baseArena: ArenaDef): Str
       for (let i = 0; i < mCount; i++) {
         const mx = Math.round(centerX + (hashSeed(cx, cz, 800 + i * 4) - 0.5) * (CHUNK_SIZE - 55));
         const mz = Math.round(centerZ + (hashSeed(cx, cz, 801 + i * 4) - 0.5) * (CHUNK_SIZE - 55));
-        if (Math.hypot(mx, mz) < 38 || Math.hypot(mx, mz) > OVERWORLD_STREAM_RADIUS_M - 20) continue;
+        if (Math.hypot(mx, mz) < 90 || Math.hypot(mx, mz) > OVERWORLD_STREAM_RADIUS_M - 20) continue;
         const mPoolIdx = Math.floor(hashSeed(cx, cz, 802 + i * 4) * spec.monsters.length);
         patrolSpots.push({
           archetype: spec.monsters[mPoolIdx],
@@ -343,7 +343,7 @@ export class ChunkWorldStreamer {
     return this.activeChunks.has(getChunkKey(cx, cz));
   }
 
-  public update(playerX: number, playerZ: number, quality: GraphicsQuality): StreamUpdateResult {
+  public update(playerX: number, playerZ: number, quality: GraphicsQuality, canChartChunk = true): StreamUpdateResult {
     const coord = worldToChunkCoord(playerX, playerZ);
     const centerKey = getChunkKey(coord.cx, coord.cz);
     const streamRadius = quality === 'eco' || quality === 'balanced' ? 1 : quality === 'impossible' ? 3 : 2; // 3x3 on weak devices, 5x5 on high-mythic, 7x7 on impossible
@@ -377,11 +377,11 @@ export class ChunkWorldStreamer {
           this.spawnedChunkMonsters.delete(existingKey);
         }
       }
+    }
 
-      if (!this.visitedKeys.has(centerKey)) {
-        this.visitedKeys.add(centerKey);
-        newlyEnteredKeys.push(centerKey);
-      }
+    if ((canChartChunk || centerKey === '0,0') && !this.visitedKeys.has(centerKey)) {
+      this.visitedKeys.add(centerKey);
+      newlyEnteredKeys.push(centerKey);
     }
 
     const activeProps: SceneryPropDef[] = [];

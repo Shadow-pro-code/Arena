@@ -1,17 +1,31 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppDestination,
   ArenaId,
   ArenaModifierId,
   AvatarConfig,
+  ChatMessage,
+  DungeonId,
   GameMode,
   MatchResult,
+  PowerId,
   RivalChampion,
   StarterBlessing,
 } from './types/game';
-import { RIVAL_CHAMPIONS, computeFighterDerivedStats } from './data/gameCatalog';
+import { RIVAL_CHAMPIONS, computeFighterDerivedStats, computePowerRating } from './data/gameCatalog';
 import { usePlayerProgress } from './hooks/usePlayerProgress';
 import { useMultiplayerSocket } from './hooks/useMultiplayerSocket';
+import {
+  getCurrentCloudUser,
+  isSupabaseConfigured,
+  loadCloudGameSave,
+  onCloudAuthChange,
+  saveCloudGameSave,
+  signInCloudAnonymously,
+  signInCloudWithPassword,
+  signOutCloud,
+  signUpCloudWithPassword,
+} from './lib/supabaseClient';
 import { TopNav } from './components/TopNav';
 import { BattleHub } from './components/BattleHub';
 import { AvatarForge } from './components/AvatarForge';
@@ -20,15 +34,23 @@ import { RewardsView } from './components/RewardsView';
 import { PvpCompetitionView } from './components/PvpCompetitionView';
 import { ArenaCombatView } from './components/ArenaCombatView';
 import { StoryPrologueModal } from './components/StoryPrologueModal';
+import { HeroCreationModal } from './components/HeroCreationModal';
+import { StorageAndBagModal } from './components/StorageAndBagModal';
+import { WorldMapModal } from './components/WorldMapModal';
 import { HudCustomizerModal } from './components/HudCustomizerModal';
-import { DEFAULT_HUD_CONFIG, DEFAULT_KEY_BINDINGS, formatKeyCodeLabel } from './data/controlDefaults';
+import { QuickGuideModal } from './components/QuickGuideModal';
+import { DEFAULT_DISPLAY_SETTINGS, DEFAULT_HUD_CONFIG, DEFAULT_KEY_BINDINGS, formatKeyCodeLabel } from './data/controlDefaults';
 
 export function App() {
   const {
     profile,
+    replaceProfileFromCloud,
+    importProfileJson,
+    completeHeroCreation,
     completeIntro,
     updateAvatar,
     allocateStat,
+    respecStats,
     unlockOrEquipWeapon,
     upgradeWeapon,
     unlockOrEquipPower,
@@ -41,8 +63,8 @@ export function App() {
     unlockNetworkNode,
     respecNetworkNodes,
     fusePowers,
-    synthesizeDynamicSkill,
     renameCustomSkill,
+    registerCombatForgedSkill,
     unlockOrEquipGear,
     upgradeGear,
     unequipGearSlot,
@@ -74,8 +96,29 @@ export function App() {
     openChest,
     buyChest,
     setSystemTheme,
+    setLanguage,
     setQuality,
     setRenderEngine,
+    setDisplaySettings,
+    resetDisplaySettings,
+    unlockCompanion,
+    selectCompanionArchetype,
+    upgradeCompanionBond,
+    setCompanionOrder,
+    buyOrEquipPhysicalBag,
+    upgradeSpatialStorage,
+    transferStorageItem,
+    toggleCartographySkill,
+    addMapPin,
+    updateMapPin,
+    deleteMapPin,
+    claimTempleBlessing,
+    buyDungeonSeal,
+    restAtInn,
+    canEnterDungeon,
+    consumeDungeonKeyForEntry,
+    setSelectedDungeon,
+    setDungeonDifficulty,
     setCameraView,
     setSoundEnabled,
     setDeviceMode,
@@ -91,12 +134,213 @@ export function App() {
 
   const [destination, setDestination] = useState<AppDestination>('hub');
   const [selectedArena, setSelectedArena] = useState<ArenaId>(profile.favoriteArena);
-  const [selectedMode, setSelectedMode] = useState<GameMode>('unified_clash');
+  const [selectedMode, setSelectedMode] = useState<GameMode>('world_explore');
+  const [endlessMode, setEndlessMode] = useState(false);
   const [activeArenaModifiers, setActiveArenaModifiers] = useState<ArenaModifierId[]>([]);
+  const [savedWorldPos, setSavedWorldPos] = useState<{ x: number; z: number } | null>(null);
+  const [combatFromWorld, setCombatFromWorld] = useState(false);
   const [activeRival, setActiveRival] = useState<RivalChampion>(RIVAL_CHAMPIONS[0]);
   const [localP2Avatar, setLocalP2Avatar] = useState<AvatarConfig>(RIVAL_CHAMPIONS[1].avatar);
   const [showStoryModal, setShowStoryModal] = useState(false);
   const [showHubCustomizer, setShowHubCustomizer] = useState(false);
+  const [showQuickGuide, setShowQuickGuide] = useState(false);
+  const [showStorageModal, setShowStorageModal] = useState(false);
+  const [showWorldMapModal, setShowWorldMapModal] = useState(false);
+  const [hubNotice, setHubNotice] = useState<string | null>(null);
+
+  const language = profile.language || 'ar';
+  const isEn = language === 'en';
+  const powerRating = computePowerRating(profile);
+
+  // Supabase Cloud Save state
+  const cloudConfigured = isSupabaseConfigured();
+  const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+  const [cloudIsAnon, setCloudIsAnon] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudLastSavedAt, setCloudLastSavedAt] = useState<string | null>(null);
+  const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
+  const [cloudStatusKind, setCloudStatusKind] = useState<'ok' | 'error' | 'info'>('info');
+  const initialCloudLoadRef = useRef(false);
+  const profileLatestRef = useRef(profile);
+  profileLatestRef.current = profile;
+
+  const {
+    importCloudChatHistory,
+    getAllChatHistory,
+    fetchLeaderboard: fetchMpLeaderboard,
+  } = mp;
+
+  const handleCloudLoad = useCallback(async () => {
+    setCloudBusy(true);
+    const res = await loadCloudGameSave();
+    setCloudBusy(false);
+    if (res.error) {
+      setCloudStatusKind('error');
+      setCloudStatusMsg(res.error);
+      return;
+    }
+    if (!res.save) {
+      setCloudStatusKind('info');
+      setCloudStatusMsg(
+        isEn
+          ? 'No previous cloud save found yet — your next save will initialize this account.'
+          : 'لا يوجد حفظ سحابي سابق لهذا الحساب بعد — سيتم إنشاؤه عند أول حفظ.'
+      );
+      return;
+    }
+    if (res.save.profileData && Object.keys(res.save.profileData).length > 0) {
+      replaceProfileFromCloud(res.save.profileData);
+    }
+    if (res.save.chatHistory.length > 0) {
+      importCloudChatHistory(res.save.chatHistory);
+    }
+    setCloudLastSavedAt(res.save.updatedAt);
+    setCloudStatusKind('ok');
+    setCloudStatusMsg(
+      isEn
+        ? 'Loaded cloud hero progress & chat history!'
+        : 'تم تحميل تقدم البطل وسجل المحادثات من السحابة بنجاح!'
+    );
+  }, [isEn, importCloudChatHistory, replaceProfileFromCloud]);
+
+  const handleCloudSave = useCallback(async () => {
+    setCloudBusy(true);
+    const res = await saveCloudGameSave(profileLatestRef.current, getAllChatHistory());
+    setCloudBusy(false);
+    if (!res.ok) {
+      setCloudStatusKind('error');
+      setCloudStatusMsg(res.error || (isEn ? 'Cloud save failed.' : 'تعذر الحفظ السحابي.'));
+      return;
+    }
+    if (res.updatedAt) setCloudLastSavedAt(res.updatedAt);
+    setCloudStatusKind('ok');
+    setCloudStatusMsg(
+      isEn
+        ? 'Progress & full chat log saved to cloud!'
+        : 'تم حفظ التقدم وسجل المحادثات الكامل في السحابة!'
+    );
+  }, [isEn, getAllChatHistory]);
+
+  useEffect(() => {
+    if (!cloudConfigured) return;
+    let active = true;
+    getCurrentCloudUser().then((user) => {
+      if (!active || !user) return;
+      setCloudUserEmail(user.email ?? null);
+      setCloudIsAnon(Boolean(user.is_anonymous));
+      if (!initialCloudLoadRef.current) {
+        initialCloudLoadRef.current = true;
+        void handleCloudLoad();
+      }
+    });
+    const unsub = onCloudAuthChange((user) => {
+      setCloudUserEmail(user?.email ?? null);
+      setCloudIsAnon(Boolean(user?.is_anonymous));
+      if (user) {
+        void fetchMpLeaderboard();
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [cloudConfigured, handleCloudLoad, fetchMpLeaderboard]);
+
+  const handleCloudSignIn = async (email: string, password: string) => {
+    setCloudBusy(true);
+    const res = await signInCloudWithPassword(email, password);
+    setCloudBusy(false);
+    if (res.error) {
+      setCloudStatusKind('error');
+      setCloudStatusMsg(res.error);
+      return;
+    }
+    setCloudUserEmail(res.user?.email ?? email);
+    setCloudIsAnon(false);
+    await handleCloudLoad();
+  };
+
+  const handleCloudSignUp = async (email: string, password: string) => {
+    setCloudBusy(true);
+    const res = await signUpCloudWithPassword(email, password);
+    setCloudBusy(false);
+    if (res.error) {
+      setCloudStatusKind('error');
+      setCloudStatusMsg(res.error);
+      return;
+    }
+    if (res.needsConfirm) {
+      setCloudStatusKind('info');
+      setCloudStatusMsg(
+        isEn
+          ? 'Account created! Confirm your email link, then sign in.'
+          : 'تم إنشاء الحساب! فعّل رابط التأكيد في بريدك ثم سجّل الدخول.'
+      );
+      return;
+    }
+    setCloudUserEmail(res.user?.email ?? email);
+    setCloudIsAnon(false);
+    await handleCloudSave();
+  };
+
+  const handleCloudAnon = async () => {
+    setCloudBusy(true);
+    const res = await signInCloudAnonymously();
+    setCloudBusy(false);
+    if (res.error) {
+      setCloudStatusKind('error');
+      setCloudStatusMsg(res.error);
+      return;
+    }
+    setCloudIsAnon(true);
+    setCloudStatusKind('ok');
+    setCloudStatusMsg(
+      isEn ? 'Guest cloud session linked!' : 'تم ربط جلسة ضيف سحابية بنجاح!'
+    );
+  };
+
+  const handleCloudSignOut = async () => {
+    setCloudBusy(true);
+    await signOutCloud();
+    setCloudBusy(false);
+    setCloudUserEmail(null);
+    setCloudIsAnon(false);
+    setCloudLastSavedAt(null);
+    setCloudStatusKind('info');
+    setCloudStatusMsg(isEn ? 'Signed out from cloud.' : 'تم تسجيل الخروج من السحابة.');
+  };
+
+  const handleExportSaveJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      profile: profileLatestRef.current,
+      chatHistory: mp.getAllChatHistory(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `maydan-save-${Date.now()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportSaveJson = (rawText: string) => {
+    const res = importProfileJson(rawText);
+    if (res.ok) {
+      try {
+        const parsed = JSON.parse(rawText) as { chatHistory?: ChatMessage[] };
+        if (Array.isArray(parsed.chatHistory)) {
+          mp.importCloudChatHistory(parsed.chatHistory);
+        }
+      } catch {
+        // ignore chat import error if profile succeeded
+      }
+    }
+    return res;
+  };
 
   const toggleArenaModifier = (id: ArenaModifierId) => {
     setActiveArenaModifiers((prev) =>
@@ -113,20 +357,11 @@ export function App() {
     }
   }, [mp.activeRoom, destination]);
 
-  const handleSelectArena = (arenaId: ArenaId) => {
-    setSelectedArena(arenaId);
-    setFavoriteArena(arenaId);
-  };
-
-  const handleStartCombat = (mode: GameMode, arenaId: ArenaId) => {
-    setSelectedMode(mode);
-    setSelectedArena(arenaId);
-    if (mode === 'pvp_ranked') {
-      const sorted = [...RIVAL_CHAMPIONS].sort(
-        (a, b) => Math.abs(a.rating - profile.rating) - Math.abs(b.rating - profile.rating)
-      );
-      setActiveRival(sorted[0]);
-    }
+  const handleEnterOpenWorld = () => {
+    setHubNotice(null);
+    setCombatFromWorld(false);
+    setSavedWorldPos(null);
+    setSelectedMode('world_explore');
     setDestination('combat');
   };
 
@@ -191,12 +426,26 @@ export function App() {
       weaponId: profile.avatar.weaponId,
       rankTitle: profile.avatar.title,
     });
+    if (cloudConfigured && (cloudUserEmail || cloudIsAnon)) {
+      window.setTimeout(() => {
+        void saveCloudGameSave(profileLatestRef.current, mp.getAllChatHistory()).then((r) => {
+          if (r.ok && r.updatedAt) setCloudLastSavedAt(r.updatedAt);
+        });
+      }, 250);
+    }
   };
 
   const handleExitCombat = () => {
     if (selectedMode === 'pvp_online') {
+      if (cloudConfigured && (cloudUserEmail || cloudIsAnon)) {
+        void saveCloudGameSave(profileLatestRef.current, mp.getAllChatHistory()).then((r) => {
+          if (r.ok && r.updatedAt) setCloudLastSavedAt(r.updatedAt);
+        });
+      }
       mp.leaveRoom();
     }
+    setCombatFromWorld(false);
+    setSavedWorldPos(null);
     setDestination('hub');
   };
 
@@ -206,7 +455,65 @@ export function App() {
     setSelectedMode('unified_clash');
   };
 
-  const handleCompleteIntro = (blessing: StarterBlessing) => {
+  const handleEnterArenaFromGate = (
+    targetArenaId: ArenaId,
+    targetMode: 'unified_clash' | 'monster_raid',
+    worldPos: { x: number; z: number }
+  ) => {
+    setHubNotice(null);
+    setSavedWorldPos({ x: worldPos.x, z: worldPos.z });
+    setCombatFromWorld(true);
+    setSelectedArena(targetArenaId);
+    setFavoriteArena(targetArenaId);
+    if (!profile.arenaEndlessUnlocked[targetArenaId]) {
+      setEndlessMode(false);
+    }
+    setSelectedMode(targetMode);
+    setDestination('combat');
+  };
+
+  const handleEnterDungeonFromGate = (
+    dgId: DungeonId,
+    worldPos: { x: number; z: number }
+  ): { ok: boolean; reason?: string } => {
+    const gate = canEnterDungeon(dgId);
+    if (!gate.ok) {
+      return { ok: false, reason: gate.reason };
+    }
+    consumeDungeonKeyForEntry(dgId);
+    setSavedWorldPos({ x: worldPos.x, z: worldPos.z });
+    setCombatFromWorld(true);
+    setSelectedDungeon(dgId);
+    setSelectedMode('dungeon_raid');
+    setDestination('combat');
+    return { ok: true };
+  };
+
+  const handleReturnToWorld = () => {
+    setCombatFromWorld(false);
+    setSelectedMode('world_explore');
+    setDestination('combat');
+  };
+
+  const handleEnterDungeonGate = (dgId: DungeonId): { ok: boolean; reason?: string } => {
+    const gate = canEnterDungeon(dgId);
+    if (!gate.ok) {
+      return { ok: false, reason: gate.reason };
+    }
+    consumeDungeonKeyForEntry(dgId);
+    setSelectedDungeon(dgId);
+    setSelectedMode('dungeon_raid');
+    setDestination('combat');
+    return { ok: true };
+  };
+
+  const closeStoryModal = useCallback(() => setShowStoryModal(false), []);
+  const closeHubCustomizer = useCallback(() => setShowHubCustomizer(false), []);
+  const closeQuickGuide = useCallback(() => setShowQuickGuide(false), []);
+  const closeStorageModal = useCallback(() => setShowStorageModal(false), []);
+  const closeWorldMapModal = useCallback(() => setShowWorldMapModal(false), []);
+
+  const handleCompleteIntro = (blessing?: StarterBlessing) => {
     completeIntro(blessing);
     setShowStoryModal(false);
   };
@@ -215,86 +522,128 @@ export function App() {
     setSystemTheme(profile.systemTheme === 'royal_cyan' ? 'crimson_abyss' : 'royal_cyan');
   };
 
+  const handleToggleLanguage = () => {
+    setLanguage(language === 'ar' ? 'en' : 'ar');
+  };
+
+  const handleBuySkillInStore = (powerId: PowerId) => {
+    const targetSlot = Math.min(
+      Math.max(0, profile.unlockedSkillSlots - 1),
+      profile.unlockedPowers.length
+    ) as 0 | 1 | 2 | 3;
+    return unlockOrEquipPower(powerId, targetSlot, 0);
+  };
+
   return (
     <div
       data-system-theme={profile.systemTheme}
+      dir={isEn ? 'ltr' : 'rtl'}
       className={`min-h-[100dvh] isekai-rune-bg text-[#F1F5F9] flex flex-col ${
-        destination !== 'combat' ? 'pb-20 md:pb-0 safe-pad-bottom landscape-phone-root' : ''
+        destination !== 'combat' ? 'pb-24 lg:pb-0 safe-pad-bottom landscape-phone-root' : ''
       }`}
     >
       {destination !== 'combat' && (
         <TopNav
           active={destination}
-          profile={profile}
-          systemTheme={profile.systemTheme}
-          onToggleSystemTheme={handleToggleSystemTheme}
           onNavigate={setDestination}
-          onQuickFight={() => handleStartCombat(selectedMode, selectedArena)}
+          gold={profile.gold}
+          gems={profile.gems}
+          level={profile.level}
+          rating={powerRating}
+          theme={profile.systemTheme}
+          language={language}
+          onToggleTheme={handleToggleSystemTheme}
+          onToggleLanguage={handleToggleLanguage}
+          onOpenSettings={() => setShowHubCustomizer(true)}
+          onOpenGuide={() => setShowQuickGuide(true)}
+          onQuickFight={handleEnterOpenWorld}
         />
       )}
 
       {destination === 'hub' && (
         <BattleHub
           profile={profile}
-          selectedArena={selectedArena}
-          selectedMode={selectedMode}
-          selectedModifiers={activeArenaModifiers}
+          language={language}
           onlinePlayers={mp.onlinePlayers}
-          onSelectArena={handleSelectArena}
-          onSelectMode={setSelectedMode}
-          onToggleModifier={toggleArenaModifier}
-          onStartCombat={handleStartCombat}
+          hubNotice={hubNotice}
+          onDismissHubNotice={() => setHubNotice(null)}
+          onEnterOpenWorld={handleEnterOpenWorld}
           onNavigate={setDestination}
           onOpenStory={() => setShowStoryModal(true)}
           onOpenCustomizer={() => setShowHubCustomizer(true)}
-          onChangeQuality={setQuality}
-          onChangeRenderEngine={setRenderEngine}
-          onChangeCamera={setCameraView}
-          onChangeDeviceMode={setDeviceMode}
-          onToggleLandscape={setLandscapeLocked}
-          onToggleSound={() => setSoundEnabled(!profile.soundEnabled)}
+          onOpenGuide={() => setShowQuickGuide(true)}
+          onOpenStorage={() => setShowStorageModal(true)}
+          onOpenWorldMap={() => setShowWorldMapModal(true)}
         />
       )}
 
       {destination === 'forge' && (
         <AvatarForge
           profile={profile}
+          language={language}
           onSaveAvatar={(next) => updateAvatar(next, true)}
           onEquipTitle={equipTitle}
-          onAllocateStat={allocateStat}
+          onAllocateStat={(stat) => allocateStat(stat, 1)}
+          onRespecStats={respecStats}
           onUnlockOrEquipPower={unlockOrEquipPower}
           onSetActiveSkillDeck={setActiveSkillDeck}
-          onUnlockNextSkillSlot={unlockNextSkillSlot}
           onUpgradePower={upgradePower}
           onUnlockNetworkNode={unlockNetworkNode}
           onRespecNetworkNodes={respecNetworkNodes}
           onUnlockOrEquipRune={unlockOrEquipRune}
           onFusePowers={fusePowers}
-          onSynthesizeDynamicSkill={synthesizeDynamicSkill}
-          onRenameCustomSkill={renameCustomSkill}
+          onRenameCustomSkill={(powerId, newName) => {
+            const ok = renameCustomSkill(powerId, newName);
+            return {
+              ok,
+              message: ok
+                ? isEn
+                  ? 'Skill renamed!'
+                  : 'تمت إعادة تسمية المهارة!'
+                : isEn
+                ? 'Invalid skill name.'
+                : 'اسم غير صالح.',
+            };
+          }}
           onSaveLoadoutSlot={saveLoadoutSlot}
           onApplyLoadoutSlot={applyLoadoutSlot}
-          onStartCombat={() => handleStartCombat(selectedMode, selectedArena)}
+          onNavigateStore={() => setDestination('armory')}
+          onStartCombat={handleEnterOpenWorld}
         />
       )}
 
       {destination === 'armory' && (
         <ArmoryView
           profile={profile}
-          onUnlockOrEquip={unlockOrEquipWeapon}
+          language={language}
+          onUnlockOrEquipWeapon={unlockOrEquipWeapon}
           onUpgradeWeapon={upgradeWeapon}
           onUnlockOrEquipGear={unlockOrEquipGear}
           onUpgradeGear={upgradeGear}
-          onUnequipGear={unequipGearSlot}
-          onCraftRecipe={craftRecipe}
+          onUnequipGearSlot={unequipGearSlot}
+          onUnlockSkill={handleBuySkillInStore}
+          onUpgradeSkill={upgradePower}
+          onUnlockRune={unlockOrEquipRune}
+          onUnlockSkillSlot={unlockNextSkillSlot}
           onBuyConsumable={buyConsumable}
+          onBuyDungeonSeal={buyDungeonSeal}
+          onCraftRecipe={craftRecipe}
+          onBuyOrEquipPhysicalBag={buyOrEquipPhysicalBag}
+          onUpgradeSpatialStorage={upgradeSpatialStorage}
+          onUnlockCompanion={unlockCompanion}
+          onSelectCompanionArchetype={selectCompanionArchetype}
+          onUpgradeCompanionBond={upgradeCompanionBond}
+          onSetCompanionOrder={setCompanionOrder}
+          onOpenStorageModal={() => setShowStorageModal(true)}
           onBuyChest={buyChest}
+          onOpenChest={openChest}
         />
       )}
 
       {destination === 'rewards' && (
         <RewardsView
           profile={profile}
+          language={language}
           onClaimQuest={claimQuest}
           onClaimChallenge={claimMapChallenge}
           onClaimDaily={claimDailyChallenge}
@@ -314,6 +663,7 @@ export function App() {
       {destination === 'pvp' && (
         <PvpCompetitionView
           profile={profile}
+          language={language}
           connected={mp.connected}
           connectionMode={mp.connectionMode}
           customServerUrl={mp.customServerUrl}
@@ -331,14 +681,35 @@ export function App() {
           onChallengeChampion={handleChallengeChampion}
           onStartLocalPvp={handleStartLocalPvp}
           onSendChat={mp.sendChatMessage}
+          cloudSync={{
+            configured: cloudConfigured,
+            userEmail: cloudUserEmail,
+            isAnonymous: cloudIsAnon,
+            busy: cloudBusy,
+            lastSavedAt: cloudLastSavedAt,
+            statusMessage: cloudStatusMsg,
+            statusKind: cloudStatusKind,
+            onSignIn: handleCloudSignIn,
+            onSignUp: handleCloudSignUp,
+            onSignInAnonymous: handleCloudAnon,
+            onSignOut: handleCloudSignOut,
+            onCloudLoad: handleCloudLoad,
+            onCloudSave: handleCloudSave,
+            onExportJson: handleExportSaveJson,
+            onImportJson: handleImportSaveJson,
+          }}
         />
       )}
 
       {destination === 'combat' && (
         <ArenaCombatView
           profile={profile}
+          language={language}
           mode={selectedMode}
           arenaId={selectedArena}
+          endlessMode={endlessMode}
+          dungeonId={profile.selectedDungeon}
+          dungeonDifficulty={profile.dungeonDifficulty}
           activeModifiers={activeArenaModifiers}
           rivalChampion={activeRival}
           localP2Avatar={localP2Avatar}
@@ -348,6 +719,7 @@ export function App() {
           koAnnouncement={mp.koAnnouncement}
           systemTheme={profile.systemTheme}
           onToggleSystemTheme={handleToggleSystemTheme}
+          onChangeLanguage={setLanguage}
           chatConnected={mp.connected}
           chatMode={mp.connectionMode}
           worldMessages={mp.worldMessages}
@@ -359,6 +731,8 @@ export function App() {
           onBindOnlineListeners={mp.setCombatListeners}
           onChangeQuality={setQuality}
           onChangeRenderEngine={setRenderEngine}
+          onChangeDisplaySettings={setDisplaySettings}
+          onResetDisplaySettings={resetDisplaySettings}
           onChangeKeyBindings={setKeyBindings}
           onResetKeyBindings={resetKeyBindings}
           onChangeHudConfig={setHudConfig}
@@ -388,27 +762,110 @@ export function App() {
           onSellAllResources={sellAllResourcesForMarks}
           onExchangeGuildMarks={exchangeGuildMarks}
           onWarpFromWorld={handleWarpFromWorld}
+          onEnterDungeonGate={handleEnterDungeonGate}
+          initialWorldPos={selectedMode === 'world_explore' ? savedWorldPos ?? undefined : undefined}
+          launchedFromWorld={combatFromWorld}
+          onEnterArenaFromGate={handleEnterArenaFromGate}
+          onEnterDungeonFromGate={handleEnterDungeonFromGate}
+          onToggleEndlessMode={setEndlessMode}
+          onToggleModifier={toggleArenaModifier}
+          onChangeDungeonDifficulty={setDungeonDifficulty}
+          canEnterDungeon={canEnterDungeon}
+          onReturnToWorld={handleReturnToWorld}
+          onToggleCartography={toggleCartographySkill}
+          onAddMapPin={addMapPin}
+          onUpdateMapPin={updateMapPin}
+          onDeleteMapPin={deleteMapPin}
+          onTransferStorageItem={transferStorageItem}
+          onRestAtInn={restAtInn}
+          onBuyDungeonSeal={buyDungeonSeal}
+          onUnlockCompanion={unlockCompanion}
+          onSelectCompanionArchetype={selectCompanionArchetype}
+          onUpgradeCompanionBond={upgradeCompanionBond}
+          onSetCompanionOrder={setCompanionOrder}
+          onForgeCombatSkill={registerCombatForgedSkill}
+          onUpgradeWeapon={upgradeWeapon}
+          onCraftRecipe={craftRecipe}
+          onBuyOrEquipPhysicalBag={buyOrEquipPhysicalBag}
+          onBuyConsumable={buyConsumable}
+          onUpgradeSpatialStorage={upgradeSpatialStorage}
+          onClaimTempleBlessing={claimTempleBlessing}
           onToggleSound={() => setSoundEnabled(!profile.soundEnabled)}
           onMatchComplete={handleMatchComplete}
           onExit={handleExitCombat}
         />
       )}
 
+      <HeroCreationModal
+        open={!profile.hasCreatedHero && destination !== 'combat'}
+        profile={profile}
+        language={language}
+        onComplete={completeHeroCreation}
+      />
+
       <StoryPrologueModal
-        open={(!profile.hasSeenIntro || showStoryModal) && destination !== 'combat'}
+        open={profile.hasCreatedHero && (!profile.hasSeenIntro || showStoryModal) && destination !== 'combat'}
+        language={language}
         playerName={profile.avatar.name}
         hasSeenIntro={profile.hasSeenIntro}
         onCompleteIntro={handleCompleteIntro}
-        onClose={() => setShowStoryModal(false)}
+        onEnterOpenWorld={() => {
+          completeIntro();
+          setShowStoryModal(false);
+          handleEnterOpenWorld();
+        }}
+        onClose={closeStoryModal}
+      />
+
+      <StorageAndBagModal
+        open={showStorageModal && destination !== 'combat'}
+        onClose={closeStorageModal}
+        profile={profile}
+        language={language}
+        inCombat={false}
+        onTransferItem={transferStorageItem}
+        onUpgradeSpatial={upgradeSpatialStorage}
+        onGoToStore={() => {
+          setShowStorageModal(false);
+          setDestination('armory');
+        }}
+      />
+
+      <WorldMapModal
+        open={showWorldMapModal && destination !== 'combat'}
+        onClose={closeWorldMapModal}
+        profile={profile}
+        language={language}
+        cartographyActive={profile.cartographySkillActive}
+        inCombat={false}
+        onToggleCartography={toggleCartographySkill}
+        onAddMapPin={addMapPin}
+        onUpdateMapPin={updateMapPin}
+        onDeleteMapPin={deleteMapPin}
       />
 
       <HudCustomizerModal
         open={showHubCustomizer && destination !== 'combat'}
-        onClose={() => setShowHubCustomizer(false)}
+        onClose={closeHubCustomizer}
+        language={language}
+        onChangeLanguage={setLanguage}
+        systemTheme={profile.systemTheme}
+        onToggleSystemTheme={handleToggleSystemTheme}
         renderEngine={profile.renderEngine || 'auto'}
         onChangeRenderEngine={setRenderEngine}
         quality={profile.quality}
         onChangeQuality={setQuality}
+        displaySettings={profile.displaySettings || DEFAULT_DISPLAY_SETTINGS}
+        onChangeDisplaySettings={setDisplaySettings}
+        onResetDisplaySettings={resetDisplaySettings}
+        soundEnabled={profile.soundEnabled}
+        onToggleSound={() => setSoundEnabled(!profile.soundEnabled)}
+        deviceMode={profile.deviceMode}
+        onChangeDeviceMode={setDeviceMode}
+        landscapeLocked={profile.landscapeLocked}
+        onToggleLandscape={() => setLandscapeLocked(!profile.landscapeLocked)}
+        cameraView={profile.cameraView}
+        onChangeCamera={setCameraView}
         hudConfig={profile.hudConfig || DEFAULT_HUD_CONFIG}
         onChangeHudConfig={setHudConfig}
         onResetHudConfig={resetHudConfig}
@@ -417,16 +874,30 @@ export function App() {
         onResetKeyBindings={resetKeyBindings}
       />
 
+      <QuickGuideModal
+        isOpen={showQuickGuide && destination !== 'combat'}
+        language={language}
+        onClose={closeQuickGuide}
+      />
+
       {destination !== 'combat' && (() => {
         const kb = profile.keyBindings || DEFAULT_KEY_BINDINGS;
         return (
           <footer className="mt-auto border-t border-[#E6B85C]/15 bg-[#0B101D]/65 py-5 px-[var(--ui-pad-x)] text-xs text-[#94A3B8]">
             <div className="max-w-[var(--ui-shell-max)] mx-auto flex flex-wrap items-center justify-between gap-3">
-              <span>ميدان الأبطال — عالم إيثيريا المفتوح ببث القطاعات (14,000م · 100×) وساحات 3D</span>
+              <span>
+                {isEn
+                  ? 'Arena of Heroes — Streamed 14,000m Etheria Continent, 3D Dungeons & Combat Arenas'
+                  : 'ميدان الأبطال — عالم إيثيريا المفتوح ببث القطاعات (14,000م · 100×)، المغارات، وساحات 3D'}
+              </span>
               <span>
                 {profile.deviceMode === 'mobile'
-                  ? 'وضع الهاتف نشط: عصا تحكم 360° + قفز ومراوغة + خانات قابلة للتخصيص'
-                  : `الحاسوب: ${formatKeyCodeLabel(kb.moveForward)}/${formatKeyCodeLabel(kb.moveLeft)}/${formatKeyCodeLabel(kb.moveBackward)}/${formatKeyCodeLabel(kb.moveRight)} حركة · ${formatKeyCodeLabel(kb.jump)} قفز · ${formatKeyCodeLabel(kb.attack)} هجوم · ${formatKeyCodeLabel(kb.dodge)} مراوغة · ${formatKeyCodeLabel(kb.toggleHud)} إخفاء الواجهة`}
+                  ? isEn
+                    ? 'Mobile Mode Active: 360° Touch Joystick + Jump & Dodge + Customizable HUD'
+                    : 'وضع الهاتف نشط: عصا تحكم 360° + قفز ومراوغة + خانات قابلة للتخصيص'
+                  : isEn
+                  ? `PC: ${formatKeyCodeLabel(kb.moveForward, language)}/${formatKeyCodeLabel(kb.moveLeft, language)}/${formatKeyCodeLabel(kb.moveBackward, language)}/${formatKeyCodeLabel(kb.moveRight, language)} Move · ${formatKeyCodeLabel(kb.jump, language)} Jump · ${formatKeyCodeLabel(kb.attack, language)} Attack · ${formatKeyCodeLabel(kb.dodge, language)} Dodge · ${formatKeyCodeLabel(kb.toggleHud, language)} Hide HUD`
+                  : `الحاسوب: ${formatKeyCodeLabel(kb.moveForward, language)}/${formatKeyCodeLabel(kb.moveLeft, language)}/${formatKeyCodeLabel(kb.moveBackward, language)}/${formatKeyCodeLabel(kb.moveRight, language)} حركة · ${formatKeyCodeLabel(kb.jump, language)} قفز · ${formatKeyCodeLabel(kb.attack, language)} هجوم · ${formatKeyCodeLabel(kb.dodge, language)} مراوغة · ${formatKeyCodeLabel(kb.toggleHud, language)} إخفاء الواجهة`}
               </span>
             </div>
           </footer>

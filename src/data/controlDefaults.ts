@@ -1,10 +1,23 @@
 import type {
+  DisplaySettings,
   GraphicsQuality,
   HudCustomizationConfig,
   KeyActionId,
   KeyBindingsConfig,
   RenderEngineMode,
 } from '../types/game';
+
+export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
+  resolutionScale: 1.0,
+  fov: 58,
+  cameraDistance: 1.0,
+  shadowsEnabled: true,
+  bloomIntensity: 0.42,
+  particleDensity: 'high',
+  fpsLimit: 60,
+  sfxVolume: 0.8,
+  ambientVolume: 0.35,
+};
 
 export const DEFAULT_KEY_BINDINGS: KeyBindingsConfig = {
   moveForward: 'KeyW',
@@ -32,34 +45,38 @@ export const DEFAULT_KEY_BINDINGS: KeyBindingsConfig = {
   quickSwap: 'KeyB',
   swapDeck: 'KeyN',
   lockOn: 'KeyT',
+  manaInfusion: 'KeyY',
+  energyTransmute: 'KeyU',
 };
 
-export const KEY_ACTION_LABELS: { id: KeyActionId; label: string; group: 'movement' | 'combat' | 'utility' }[] = [
-  { id: 'moveForward', label: 'تقدّم للأمام', group: 'movement' },
-  { id: 'moveBackward', label: 'تراجع للخلف', group: 'movement' },
-  { id: 'moveLeft', label: 'حركة لليسار', group: 'movement' },
-  { id: 'moveRight', label: 'حركة لليمين', group: 'movement' },
-  { id: 'jump', label: 'قفز حر وتحكم بالهواء', group: 'movement' },
-  { id: 'sprint', label: 'ركض سريع (اندفاع)', group: 'movement' },
-  { id: 'dodge', label: 'مراوغة / دحرجة (تُدمج مع الهجوم)', group: 'combat' },
-  { id: 'attack', label: 'هجوم أساسي (+ نقر الفأرة الأيسر)', group: 'combat' },
-  { id: 'heavy', label: 'ضربة ثقيلة (+ نقر الفأرة الأيمن)', group: 'combat' },
-  { id: 'block', label: 'صدّ ودفاع / صدّ مثالي', group: 'combat' },
-  { id: 'lockOn', label: 'تثبيت الهدف القريب', group: 'combat' },
-  { id: 'quickSwap', label: 'التبديل السريع للمهارات', group: 'combat' },
-  { id: 'swapDeck', label: 'تبديل طقم المهارات (1 ↔ 2)', group: 'combat' },
-  { id: 'skill0', label: 'المهارة 1', group: 'combat' },
-  { id: 'skill1', label: 'المهارة 2', group: 'combat' },
-  { id: 'skill2', label: 'المهارة 3', group: 'combat' },
-  { id: 'skill3', label: 'المهارة 4', group: 'combat' },
-  { id: 'interact', label: 'تفاعل / جمع / فتح كنز', group: 'utility' },
-  { id: 'map', label: 'خريطة إيثيريا', group: 'utility' },
-  { id: 'camera', label: 'تبديل زاوية الكاميرا', group: 'utility' },
-  { id: 'toggleHud', label: 'إخفاء/إظهار واجهة القتال', group: 'utility' },
-  { id: 'potion1', label: 'جرعة الشفاء', group: 'utility' },
-  { id: 'potion2', label: 'لفيفة الطاقة والمانا', group: 'utility' },
-  { id: 'potion3', label: 'إكسير الغضب', group: 'utility' },
-  { id: 'potion4', label: 'الأداة التكتيكية السريعة', group: 'utility' },
+export const KEY_ACTION_LABELS: { id: KeyActionId; label: string; labelEn: string; group: 'movement' | 'combat' | 'utility' }[] = [
+  { id: 'moveForward', label: 'تقدّم للأمام', labelEn: 'Move Forward', group: 'movement' },
+  { id: 'moveBackward', label: 'تراجع للخلف', labelEn: 'Move Backward', group: 'movement' },
+  { id: 'moveLeft', label: 'حركة لليسار', labelEn: 'Move Left', group: 'movement' },
+  { id: 'moveRight', label: 'حركة لليمين', labelEn: 'Move Right', group: 'movement' },
+  { id: 'jump', label: 'قفز حر وتحكم بالهواء', labelEn: 'Free Jump / Air Control', group: 'movement' },
+  { id: 'sprint', label: 'ركض سريع (اندفاع)', labelEn: 'Sprint', group: 'movement' },
+  { id: 'dodge', label: 'مراوغة / دحرجة (تُدمج مع الهجوم)', labelEn: 'Dodge Roll', group: 'combat' },
+  { id: 'attack', label: 'هجوم أساسي (+ نقر الفأرة الأيسر)', labelEn: 'Primary Attack (LMB)', group: 'combat' },
+  { id: 'heavy', label: 'ضربة ثقيلة (+ نقر الفأرة الأيمن)', labelEn: 'Heavy Strike (RMB)', group: 'combat' },
+  { id: 'block', label: 'صدّ ودفاع / صدّ مثالي', labelEn: 'Guard / Perfect Parry', group: 'combat' },
+  { id: 'lockOn', label: 'تثبيت الهدف القريب', labelEn: 'Lock-On Nearest Target', group: 'combat' },
+  { id: 'manaInfusion', label: 'شحن السلاح بالمانا (نصل الأثير)', labelEn: 'Mana Blade Infusion', group: 'combat' },
+  { id: 'energyTransmute', label: 'تحويل المانا ↔ الستامينا', labelEn: 'Mana ↔ Stamina Transmute', group: 'combat' },
+  { id: 'quickSwap', label: 'التبديل السريع للمهارات', labelEn: 'Quick Skill Swap', group: 'combat' },
+  { id: 'swapDeck', label: 'تبديل طقم المهارات (1 ↔ 2)', labelEn: 'Swap Skill Deck (1 ↔ 2)', group: 'combat' },
+  { id: 'skill0', label: 'المهارة 1', labelEn: 'Skill Slot 1', group: 'combat' },
+  { id: 'skill1', label: 'المهارة 2', labelEn: 'Skill Slot 2', group: 'combat' },
+  { id: 'skill2', label: 'المهارة 3', labelEn: 'Skill Slot 3', group: 'combat' },
+  { id: 'skill3', label: 'المهارة 4', labelEn: 'Skill Slot 4', group: 'combat' },
+  { id: 'interact', label: 'تفاعل / جمع / فتح كنز', labelEn: 'Interact / Gather / Chest', group: 'utility' },
+  { id: 'map', label: 'خريطة إيثيريا', labelEn: 'Etheria World Map', group: 'utility' },
+  { id: 'camera', label: 'تبديل زاوية الكاميرا', labelEn: 'Cycle Camera View', group: 'utility' },
+  { id: 'toggleHud', label: 'إخفاء/إظهار واجهة القتال', labelEn: 'Toggle Zen HUD', group: 'utility' },
+  { id: 'potion1', label: 'جرعة الشفاء', labelEn: 'Healing Potion', group: 'utility' },
+  { id: 'potion2', label: 'لفيفة الطاقة والمانا', labelEn: 'Mana & Stamina Scroll', group: 'utility' },
+  { id: 'potion3', label: 'إكسير الغضب', labelEn: 'Fury Elixir', group: 'utility' },
+  { id: 'potion4', label: 'الأداة التكتيكية السريعة', labelEn: 'Tactical Gadget', group: 'utility' },
 ];
 
 export const DEFAULT_HUD_CONFIG: HudCustomizationConfig = {
@@ -86,43 +103,55 @@ export const DEFAULT_HUD_CONFIG: HudCustomizationConfig = {
 export const QUALITY_LEVELS: {
   id: GraphicsQuality;
   label: string;
+  labelEn: string;
   shortDesc: string;
+  shortDescEn: string;
 }[] = [
-  { id: 'eco', label: 'اقتصادي', shortDesc: 'أخف استهلاك للأجهزة الضعيفة والبطارية' },
-  { id: 'balanced', label: 'متوازن', shortDesc: 'سلاسة عالية مع تفاصيل متكاملة' },
-  { id: 'high', label: 'عالي', shortDesc: 'إضاءة أغنى وظلال ناعمة ومسافة رؤية أوسع' },
-  { id: 'ultra', label: 'فائق', shortDesc: 'توهّج ناعم وضباب قاري وانعكاسات خفيفة' },
-  { id: 'mythic', label: 'أسطوري', shortDesc: 'أقصى تفاصيل للمشاهد والسيوف والجسيمات' },
+  { id: 'eco', label: 'اقتصادي', labelEn: 'Eco', shortDesc: 'أخف استهلاك للأجهزة الضعيفة والبطارية', shortDescEn: 'Lowest GPU load for older devices and battery saving' },
+  { id: 'balanced', label: 'متوازن', labelEn: 'Balanced', shortDesc: 'سلاسة عالية مع تفاصيل متكاملة', shortDescEn: 'Smooth frame pacing with crisp core details' },
+  { id: 'high', label: 'عالي', labelEn: 'High', shortDesc: 'إضاءة أغنى وظلال ناعمة ومسافة رؤية أوسع', shortDescEn: 'Richer lighting, soft shadows, and longer draw distance' },
+  { id: 'ultra', label: 'فائق', labelEn: 'Ultra', shortDesc: 'توهّج ناعم وضباب قاري وانعكاسات خفيفة', shortDescEn: 'Soft bloom, atmospheric fog, and subtle reflections' },
+  { id: 'mythic', label: 'أسطوري', labelEn: 'Mythic', shortDesc: 'أقصى تفاصيل للمشاهد والسيوف والجسيمات', shortDescEn: 'Maximum scene density, weapon trails, and particles' },
   {
     id: 'impossible',
     label: 'الجودة المستحيلة',
+    labelEn: 'Impossible',
     shortDesc: 'طابع واقعي ناعم (GTA Vice Stylized) + إضاءة ديناميكية وتوهّج سينمائي',
+    shortDescEn: 'Stylized soft lighting + dynamic rims and cinematic bloom',
   },
 ];
 
 export const RENDER_ENGINE_OPTIONS: {
   id: RenderEngineMode;
   label: string;
+  labelEn: string;
   desc: string;
+  descEn: string;
 }[] = [
   {
     id: 'auto',
     label: 'تلقائي (ذكي)',
+    labelEn: 'Auto (Smart)',
     desc: 'يختار WebGL عند توفر بطاقة رسوم حقيقية أو المحرك الخفيف تلقائياً',
+    descEn: 'Selects hardware WebGL when available or lightweight Canvas2D automatically',
   },
   {
     id: 'webgl',
     label: 'WebGL 1/2',
+    labelEn: 'WebGL 1/2',
     desc: 'محرك Three.js ثلاثي الأبعاد بخامات ناعمة وإضاءة تلقائية لكل ساحة وإقليم',
+    descEn: 'Three.js 3D hardware renderer with stylized shaders and dynamic lighting',
   },
   {
     id: 'canvas2d',
     label: 'الخفيف (Canvas2D)',
+    labelEn: 'Lightweight (Canvas2D)',
     desc: 'محرك البرمجيات السريع بدون WebGL المتوافق مع كل المتصفحات',
+    descEn: 'Zero-WebGL fast software 3D renderer compatible with all browsers',
   },
 ];
 
-export function formatKeyCodeLabel(code: string): string {
+export function formatKeyCodeLabel(code: string, lang: 'ar' | 'en' = 'ar'): string {
   if (!code) return '-';
   if (code === 'Space') return 'Space';
   if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
@@ -130,6 +159,6 @@ export function formatKeyCodeLabel(code: string): string {
   if (code === 'AltLeft' || code === 'AltRight') return 'Alt';
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);
-  if (code.startsWith('Arrow')) return code.replace('Arrow', 'سهم ');
+  if (code.startsWith('Arrow')) return code.replace('Arrow', lang === 'en' ? 'Arrow ' : 'سهم ');
   return code;
 }

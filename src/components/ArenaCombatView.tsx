@@ -1,15 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowUp,
+  Backpack,
   Bell,
   Brain,
   Briefcase,
   Camera,
+  Check,
   CheckCircle2,
   Clock,
   Coins,
   Compass,
+  Copy,
   Cpu,
   Crosshair,
   Eye,
@@ -34,8 +37,10 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  Star,
   Swords,
   Target,
+  Users,
   Volume2,
   VolumeX,
   Wind,
@@ -43,14 +48,21 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   ArenaId,
   ArenaModifierId,
   AvatarConfig,
   CameraViewMode,
   ChatMessage,
+  CompanionOrder,
+  CompanionUnlockKind,
   ConnectionMode,
   ConsumableId,
+  CustomSkillDef,
   DeviceMode,
+  DisplaySettings,
+  DungeonDifficulty,
+  DungeonId,
   GameMode,
   GraphicsQuality,
   HudCustomizationConfig,
@@ -59,15 +71,20 @@ import type {
   OnlineFighterSnapshot,
   OnlineRoomSummary,
   OverworldNodeKind,
+  PhysicalBagId,
   PlayerProfile,
   PowerId,
   RenderEngineMode,
   ResolvedRenderEngine,
   RivalChampion,
   SecretBossDef,
+  StorageContainer,
   SystemTheme,
+  WeaponId,
   WorldChestDef,
   WorldEventZoneDef,
+  WorldMapPin,
+  WorldTempleId,
 } from '../types/game';
 import {
   ARENAS,
@@ -76,32 +93,56 @@ import {
   NPC_JOB_LIST,
   OVERWORLD_MAP,
   RANK_META,
-  SECRET_WORLD_BOSSES,
   WEAPONS,
-  WORLD_EVENT_ZONES,
   checkPowerRequirements,
+  dungeonToArenaDef,
   getPowerRank,
   resolvePowerDef,
 } from '../data/gameCatalog';
+import {
+  WORLD_BUILDINGS,
+  WORLD_MANA_STAMINA_LAWS,
+  WORLD_TEMPLES,
+  checkTempleQualification,
+} from '../data/worldLaws';
 import { SoftwareRenderer3D } from '../engine/renderer3d';
 import { WebGLRenderer3D } from '../engine/webglRenderer3d';
 import { resolveRenderEngine } from '../engine/webglCapability';
 import { CombatSimulation, HudSnapshot } from '../engine/combatSimulation';
+import { audioSynth } from '../engine/audioSynth';
 import type { OnlineDamageEvent, OnlineVfxEvent } from '../hooks/useMultiplayerSocket';
 import { SystemChatPanel } from './SystemChatPanel';
+import { copyTextSafe } from '../utils/clipboard';
 import { HudCustomizerModal } from './HudCustomizerModal';
-import { CHUNK_SIZE } from '../engine/worldStreamer';
+import { WorldMapModal } from './WorldMapModal';
+import { StorageAndBagModal } from './StorageAndBagModal';
+import { BuildingInteriorModal } from './BuildingInteriorModal';
+import { PendingWorldGate, WorldGateModal } from './WorldGateModal';
 import { useAdaptiveUI } from '../hooks/useAdaptiveUI';
 import {
+  DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_HUD_CONFIG,
   DEFAULT_KEY_BINDINGS,
   formatKeyCodeLabel,
 } from '../data/controlDefaults';
+import {
+  trDesc,
+  trEntity,
+  trHeavySkill,
+  trNpcLine,
+  trNpcService,
+  trTagline,
+  trTitleLabel,
+} from '../i18n/translations';
 
 interface ArenaCombatViewProps {
   profile: PlayerProfile;
+  language?: AppLanguage;
   mode: GameMode;
   arenaId: ArenaId;
+  endlessMode?: boolean;
+  dungeonId?: DungeonId;
+  dungeonDifficulty?: DungeonDifficulty;
   activeModifiers?: ArenaModifierId[];
   rivalChampion?: RivalChampion;
   localP2Avatar?: AvatarConfig;
@@ -111,6 +152,7 @@ interface ArenaCombatViewProps {
   koAnnouncement?: string;
   systemTheme?: SystemTheme;
   onToggleSystemTheme?: () => void;
+  onChangeLanguage?: (lang: AppLanguage) => void;
   chatConnected?: boolean;
   chatMode?: ConnectionMode;
   worldMessages?: ChatMessage[];
@@ -137,6 +179,10 @@ interface ArenaCombatViewProps {
   ) => void;
   onChangeQuality: (q: GraphicsQuality) => void;
   onChangeRenderEngine?: (mode: RenderEngineMode) => void;
+  onChangeDisplaySettings?: (
+    updater: DisplaySettings | ((prev: DisplaySettings) => DisplaySettings)
+  ) => void;
+  onResetDisplaySettings?: () => void;
   onChangeKeyBindings?: (next: KeyBindingsConfig) => void;
   onResetKeyBindings?: () => void;
   onChangeHudConfig?: (next: HudCustomizationConfig) => void;
@@ -147,7 +193,7 @@ interface ArenaCombatViewProps {
   onSwapCombatSkillSlot?: (slotIdx: 0 | 1 | 2 | 3, powerId: PowerId, deckIdx?: 0 | 1) => boolean;
   onSetActiveSkillDeck?: (deckIdx: 0 | 1) => void;
   onToggleCombatDeck?: () => 0 | 1;
-  onConsumeItem?: (id: ConsumableId) => boolean;
+  onConsumeItem?: (id: ConsumableId, source?: 'bag' | 'spatial') => boolean;
   onDiscoverRegion?: (regionId: string, name: string, gold: number, xp: number) => void;
   onOpenWorldChest?: (chest: WorldChestDef) => void;
   onGatherNode?: (kind: OverworldNodeKind, label: string) => void;
@@ -162,6 +208,49 @@ interface ArenaCombatViewProps {
   onSellAllResources?: () => { ok: boolean; message: string };
   onExchangeGuildMarks?: (option: 'gold' | 'gems' | 'mythic_chest') => { ok: boolean; message: string };
   onWarpFromWorld?: (arenaId: ArenaId) => void;
+  onEnterDungeonGate?: (dungeonId: DungeonId) => { ok: boolean; reason?: string } | void;
+  initialWorldPos?: { x: number; z: number };
+  launchedFromWorld?: boolean;
+  onEnterArenaFromGate?: (
+    arenaId: ArenaId,
+    mode: 'unified_clash' | 'monster_raid',
+    worldPos: { x: number; z: number }
+  ) => void;
+  onEnterDungeonFromGate?: (
+    dungeonId: DungeonId,
+    worldPos: { x: number; z: number }
+  ) => { ok: boolean; reason?: string } | void;
+  onToggleEndlessMode?: (next: boolean) => void;
+  onToggleModifier?: (id: ArenaModifierId) => void;
+  onChangeDungeonDifficulty?: (diff: DungeonDifficulty) => void;
+  canEnterDungeon?: (dungeonId: DungeonId) => { ok: boolean; reason?: string };
+  onReturnToWorld?: () => void;
+  onToggleCartography?: (next?: boolean) => void;
+  onAddMapPin?: (pin: Omit<WorldMapPin, 'id' | 'createdAt'>) => void;
+  onUpdateMapPin?: (
+    id: string,
+    patch: Partial<Pick<WorldMapPin, 'label' | 'note' | 'icon' | 'color'>>
+  ) => void;
+  onDeleteMapPin?: (id: string) => void;
+  onTransferStorageItem?: (
+    itemId: string,
+    from: StorageContainer,
+    to: StorageContainer,
+    qty?: number
+  ) => { ok: boolean; message: string };
+  onRestAtInn?: () => { ok: boolean; message: string };
+  onBuyDungeonSeal?: (method: 'gold' | 'marks') => { ok: boolean; message: string };
+  onUnlockCompanion?: (kind: CompanionUnlockKind, archetypeId?: string) => { ok: boolean; message: string };
+  onSelectCompanionArchetype?: (archetypeId: string) => { ok: boolean; message: string };
+  onUpgradeCompanionBond?: () => { ok: boolean; message: string };
+  onSetCompanionOrder?: (order: CompanionOrder) => void;
+  onForgeCombatSkill?: (skill: CustomSkillDef) => boolean;
+  onUpgradeWeapon?: (id: WeaponId, useStone?: boolean) => { ok: boolean; message: string };
+  onCraftRecipe?: (recipeId: string) => { ok: boolean; message: string };
+  onBuyOrEquipPhysicalBag?: (bagId: PhysicalBagId) => { ok: boolean; message: string };
+  onBuyConsumable?: (id: ConsumableId, qty?: number) => { ok: boolean; message: string };
+  onUpgradeSpatialStorage?: () => { ok: boolean; message: string };
+  onClaimTempleBlessing?: (templeId: WorldTempleId) => { ok: boolean; message: string };
   onToggleSound: () => void;
   onMatchComplete: (result: MatchResult) => void;
   onExit: () => void;
@@ -176,32 +265,52 @@ const CAMERA_CYCLE: CameraViewMode[] = [
   'cinematic_free',
 ];
 
-const CAMERA_LABELS: Record<CameraViewMode, string> = {
-  third_person: 'منظور ثالث',
-  over_shoulder: 'خلف الكتف',
-  isometric_3d: 'إيزومتري 3D',
-  side_fighter: 'جانبي قتالي',
-  top_tactical: 'علوي تكتيكي',
-  cinematic_free: 'سينمائي حر',
-};
+function getCameraLabel(view: CameraViewMode, isEn: boolean): string {
+  switch (view) {
+    case 'third_person':
+      return isEn ? '3rd Person' : 'منظور ثالث';
+    case 'over_shoulder':
+      return isEn ? 'Over Shoulder' : 'خلف الكتف';
+    case 'isometric_3d':
+      return isEn ? 'Isometric 3D' : 'إيزومتري 3D';
+    case 'side_fighter':
+      return isEn ? 'Side Fighter' : 'جانبي قتالي';
+    case 'top_tactical':
+      return isEn ? 'Top Tactical' : 'علوي تكتيكي';
+    case 'cinematic_free':
+      return isEn ? 'Cinematic Free' : 'سينمائي حر';
+  }
+}
 
 const QUALITY_CYCLE: GraphicsQuality[] = ['eco', 'balanced', 'high', 'ultra', 'mythic', 'impossible'];
 
-const QUALITY_LABELS: Record<GraphicsQuality, string> = {
-  eco: 'اقتصادي',
-  balanced: 'متوازن',
-  high: 'عالي',
-  ultra: 'فائق',
-  mythic: 'أسطوري',
-  impossible: 'مستحيلة',
-};
+function getQualityLabel(q: GraphicsQuality, isEn: boolean): string {
+  switch (q) {
+    case 'eco':
+      return isEn ? 'Eco' : 'اقتصادي';
+    case 'balanced':
+      return isEn ? 'Balanced' : 'متوازن';
+    case 'high':
+      return isEn ? 'High' : 'عالي';
+    case 'ultra':
+      return isEn ? 'Ultra' : 'فائق';
+    case 'mythic':
+      return isEn ? 'Mythic' : 'أسطوري';
+    case 'impossible':
+      return isEn ? 'Impossible' : 'مستحيلة';
+  }
+}
 
 const SKILL_ACCENTS = ['#38BDF8', '#C084FC', '#10B981', '#F59E0B'] as const;
 
 export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   profile,
+  language = 'ar',
   mode,
   arenaId,
+  endlessMode = false,
+  dungeonId = 'bone_crypt',
+  dungeonDifficulty = 'normal',
   activeModifiers = [],
   rivalChampion,
   localP2Avatar,
@@ -211,6 +320,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   koAnnouncement,
   systemTheme = 'royal_cyan',
   onToggleSystemTheme,
+  onChangeLanguage,
   chatConnected = false,
   chatMode,
   worldMessages = [],
@@ -222,6 +332,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   onBindOnlineListeners,
   onChangeQuality,
   onChangeRenderEngine,
+  onChangeDisplaySettings,
+  onResetDisplaySettings,
   onChangeKeyBindings,
   onResetKeyBindings,
   onChangeHudConfig,
@@ -247,10 +359,39 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   onSellAllResources,
   onExchangeGuildMarks,
   onWarpFromWorld,
+  onEnterDungeonGate,
+  initialWorldPos,
+  launchedFromWorld = false,
+  onEnterArenaFromGate,
+  onEnterDungeonFromGate,
+  onToggleEndlessMode,
+  onToggleModifier,
+  onChangeDungeonDifficulty,
+  canEnterDungeon,
+  onReturnToWorld,
+  onToggleCartography,
+  onAddMapPin,
+  onUpdateMapPin,
+  onDeleteMapPin,
+  onTransferStorageItem,
+  onRestAtInn,
+  onBuyDungeonSeal,
+  onUnlockCompanion,
+  onSelectCompanionArchetype,
+  onUpgradeCompanionBond,
+  onSetCompanionOrder,
+  onForgeCombatSkill,
+  onUpgradeWeapon,
+  onCraftRecipe,
+  onBuyOrEquipPhysicalBag,
+  onBuyConsumable,
+  onUpgradeSpatialStorage,
+  onClaimTempleBlessing,
   onToggleSound,
   onMatchComplete,
   onExit,
 }) => {
+  const isEn = language === 'en';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<CombatSimulation | null>(null);
@@ -267,10 +408,13 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
   const keyBindings = profile.keyBindings || DEFAULT_KEY_BINDINGS;
   const hudConfig = profile.hudConfig || DEFAULT_HUD_CONFIG;
+  const displaySettings = profile.displaySettings || DEFAULT_DISPLAY_SETTINGS;
   const keyBindingsRef = useRef(keyBindings);
   keyBindingsRef.current = keyBindings;
   const hudConfigRef = useRef(hudConfig);
   hudConfigRef.current = hudConfig;
+  const displaySettingsRef = useRef(displaySettings);
+  displaySettingsRef.current = displaySettings;
 
   const [forcedFallbackEngine, setForcedFallbackEngine] = useState<'canvas2d' | null>(null);
   const [engineToast, setEngineToast] = useState('');
@@ -278,7 +422,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     forcedFallbackEngine ?? resolveRenderEngine(profile.renderEngine || 'auto');
 
   useEffect(() => {
-    setForcedFallbackEngine(null);
+    setForcedFallbackEngine((prev) => (prev !== null ? null : prev));
   }, [profile.renderEngine]);
 
   const joystickRef = useRef<HTMLDivElement | null>(null);
@@ -296,7 +440,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
   const [sessionNonce, setSessionNonce] = useState(0);
   const [showWorldMap, setShowWorldMap] = useState(false);
-  const [worldMapScope, setWorldMapScope] = useState<'kingdom' | 'continent'>('kingdom');
+  const [roomCodeCopied, setRoomCodeCopied] = useState(false);
+  const [showStorageModal, setShowStorageModal] = useState(false);
   const [showChatDrawer, setShowChatDrawer] = useState(false);
   const [showCustomizer, setShowCustomizer] = useState(false);
   const [showUtilityDrawer, setShowUtilityDrawer] = useState(false);
@@ -305,11 +450,24 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const [quickSwapDeck, setQuickSwapDeck] = useState<0 | 1>(profile.avatar.activeDeckIndex === 1 ? 1 : 0);
   const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
   const [npcNotice, setNpcNotice] = useState('');
+  const [activeBuildingId, setActiveBuildingId] = useState<string | null>(null);
+  const [activeTempleId, setActiveTempleId] = useState<WorldTempleId | null>(null);
+  const [templeModalNotice, setTempleModalNotice] = useState('');
+  const [pendingGate, setPendingGate] = useState<PendingWorldGate | null>(null);
+  const [gateToast, setGateToast] = useState('');
 
   const showWorldMapRef = useRef(showWorldMap);
   showWorldMapRef.current = showWorldMap;
+  const showStorageModalRef = useRef(showStorageModal);
+  showStorageModalRef.current = showStorageModal;
   const activeNpcIdRef = useRef(activeNpcId);
   activeNpcIdRef.current = activeNpcId;
+  const activeBuildingIdRef = useRef(activeBuildingId);
+  activeBuildingIdRef.current = activeBuildingId;
+  const activeTempleIdRef = useRef(activeTempleId);
+  activeTempleIdRef.current = activeTempleId;
+  const pendingGateRef = useRef(pendingGate);
+  pendingGateRef.current = pendingGate;
   const showChatDrawerRef = useRef(showChatDrawer);
   showChatDrawerRef.current = showChatDrawer;
   const showCustomizerRef = useRef(showCustomizer);
@@ -328,6 +486,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     setQuickSwapNotice(null);
     setQuickSwapDeck(simRef.current ? simRef.current.getHudSnapshot().activeDeckIndex : (profile.avatar.activeDeckIndex === 1 ? 1 : 0));
     setShowWorldMap(false);
+    setShowStorageModal(false);
     setShowChatDrawer(false);
     setShowQuickSwap(true);
   };
@@ -351,7 +510,12 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const resizeCanvasFnRef = useRef<(() => void) | null>(null);
   const npcToastTimerRef = useRef<number | null>(null);
 
-  const displayMap = mode === 'world_explore' ? OVERWORLD_MAP : ARENAS[arenaId];
+  const displayMap =
+    mode === 'world_explore'
+      ? OVERWORLD_MAP
+      : mode === 'dungeon_raid'
+      ? dungeonToArenaDef(dungeonId, dungeonDifficulty)
+      : ARENAS[arenaId];
   const weapon = WEAPONS[profile.avatar.weaponId];
   const initialSlotPowers = profile.avatar.powerSlots.map((pid) =>
     resolvePowerDef(pid, profile.customSkills)
@@ -368,6 +532,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     maxStamina: 110,
     staminaExhausted: false,
     wave: 1,
+    totalWaves: mode === 'dungeon_raid' ? 4 : mode === 'unified_clash' && !endlessMode ? 5 : undefined,
+    isDungeon: mode === 'dungeon_raid',
     kills: 0,
     combo: 0,
     comboTimer: 0,
@@ -427,7 +593,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       treasure_compass: profile.consumables.treasure_compass || 0,
     },
     isOverworld: mode === 'world_explore',
-    currentRegionName: mode === 'world_explore' ? 'قرية الملاذ الآمنة' : undefined,
+    currentRegionName: mode === 'world_explore' ? (isEn ? 'Haven Sanctuary' : 'قرية الملاذ الآمنة') : undefined,
     nearbyInteractable: null,
     npcDialogue: null,
     discoveredRegionsCount: profile.discoveredRegions.length,
@@ -441,6 +607,20 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     activeChunksCount: 9,
     discoveredChunksCount: profile.exploredChunks.length,
     currentBiomeColor: '#22C55E',
+    inSafeCity: mode === 'world_explore',
+    companionName: profile.companionUnlocked ? profile.companion.name : undefined,
+    companionUnlocked: profile.companionUnlocked,
+    companionDeployed: Boolean(profile.companionUnlocked && profile.companion.enabled),
+    companionOrder: profile.companion.order || 'aggressive',
+    companionKind: profile.companionUnlockKind,
+    companionRole: profile.companion.role,
+    companionBondLevel: profile.companion.bondLevel || 1,
+    cartographyActive: Boolean(profile.cartographySkillActive),
+    manaInfusionActive: false,
+    transmuteCd: 0,
+    worldTimeHour: 9.5,
+    worldTimePhase: 'day',
+    worldForgedCount: 0,
   });
 
   const activePowerSlots = hud.slotPowers || profile.avatar.powerSlots;
@@ -451,9 +631,13 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const hardPaused =
     paused ||
     showWorldMap ||
+    showStorageModal ||
     showChatDrawer ||
     showCustomizer ||
     Boolean(activeNpcId) ||
+    Boolean(activeBuildingId) ||
+    Boolean(activeTempleId) ||
+    Boolean(pendingGate) ||
     Boolean(matchResult);
   const anyOverlayOpen = hardPaused || showQuickSwap;
   const anyOverlayOpenRef = useRef(anyOverlayOpen);
@@ -472,7 +656,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       }
     }
     if (anyOverlayOpen) {
-      setShowUtilityDrawer(false);
+      setShowUtilityDrawer((prev) => (prev ? false : prev));
     }
   }, [anyOverlayOpen, hardPaused, showQuickSwap, mode]);
 
@@ -505,6 +689,22 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [adaptive.useCssLandscapeRotation, adaptive.rawWidth, adaptive.rawHeight]);
 
+  const closeCustomizerStable = useCallback(() => setShowCustomizer(false), []);
+  const changeRenderEngineStable = useCallback(
+    (m: RenderEngineMode) => onChangeRenderEngine?.(m),
+    [onChangeRenderEngine]
+  );
+  const changeHudConfigStable = useCallback(
+    (cfg: HudCustomizationConfig) => onChangeHudConfig?.(cfg),
+    [onChangeHudConfig]
+  );
+  const resetHudConfigStable = useCallback(() => onResetHudConfig?.(), [onResetHudConfig]);
+  const changeKeyBindingsStable = useCallback(
+    (kb: KeyBindingsConfig) => onChangeKeyBindings?.(kb),
+    [onChangeKeyBindings]
+  );
+  const resetKeyBindingsStable = useCallback(() => onResetKeyBindings?.(), [onResetKeyBindings]);
+
   const handleToggleLandscape = async () => {
     const next = !landscapeMode;
     setLandscapeMode(next);
@@ -531,15 +731,19 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     }
   };
 
-  // Sync live quality, camera, keybindings, and floating damage setting into active simulation
+  // Sync live quality, camera, display settings, language, keybindings, and floating damage setting into active simulation
   useEffect(() => {
     if (simRef.current) {
       simRef.current.quality = profile.quality;
       simRef.current.cameraView = profile.cameraView;
       simRef.current.setKeyBindings(keyBindings);
       simRef.current.setShowFloatingDamage(hudConfig.widgets.floatingDamage);
+      simRef.current.setDisplaySettings(displaySettings);
+      simRef.current.setLanguage(language);
     }
-  }, [profile.quality, profile.cameraView, keyBindings, hudConfig.widgets.floatingDamage]);
+    webglRendererRef.current?.setDisplaySettings?.(displaySettings);
+    resizeCanvasFnRef.current?.();
+  }, [profile.quality, profile.cameraView, keyBindings, hudConfig.widgets.floatingDamage, displaySettings, language]);
 
   // Reset virtual joystick when switching to desktop touch-off mode
   useEffect(() => {
@@ -548,6 +752,19 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       setJoyKnobVisual(0, 0, false);
     }
   }, [showTouchControls]);
+
+  // Sync live consumables count and split Bag/Spatial containers + claimed Temples into CombatSimulation
+  useEffect(() => {
+    simRef.current?.syncLocalConsumables(profile.consumables);
+  }, [profile.consumables]);
+
+  useEffect(() => {
+    simRef.current?.syncStorageContainers(profile.physicalBagItems, profile.spatialStorageItems);
+  }, [profile.physicalBagItems, profile.spatialStorageItems]);
+
+  useEffect(() => {
+    simRef.current?.setClaimedTemples(profile.claimedTemples);
+  }, [profile.claimedTemples]);
 
   // Sync incoming online fighters snapshots
   useEffect(() => {
@@ -561,6 +778,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    audioSynth.startAmbient(mode === 'dungeon_raid' ? 56 : mode === 'world_explore' ? 76 : 66);
+
     let activeWebGL: WebGLRenderer3D | null = null;
     let overlayCtx: CanvasRenderingContext2D | null = null;
     let swCtx: CanvasRenderingContext2D | null = null;
@@ -569,9 +788,15 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     if (effectiveEngine === 'webgl') {
       try {
         activeWebGL = new WebGLRenderer3D(canvas, profile.quality, () => {
-          setEngineToast('تم التحويل للمحرك الخفيف مؤقتاً بعد فقدان سياق WebGL');
-          setForcedFallbackEngine('canvas2d');
+          if (disposedLoop) return;
+          setEngineToast(
+            isEn
+              ? 'Switched to lightweight engine after WebGL context loss'
+              : 'تم التحويل للمحرك الخفيف مؤقتاً بعد فقدان سياق WebGL'
+          );
+          setForcedFallbackEngine((prev) => (prev === 'canvas2d' ? prev : 'canvas2d'));
         });
+        activeWebGL.setDisplaySettings(displaySettingsRef.current);
         webglRendererRef.current = activeWebGL;
         rendererRef.current = null;
         if (overlayCanvasRef.current) {
@@ -579,8 +804,10 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         }
       } catch {
         effectiveEngine = 'canvas2d';
-        setEngineToast('تعذّر تشغيل WebGL — يعمل المحرك الخفيف تلقائياً');
-        setForcedFallbackEngine('canvas2d');
+        setEngineToast(
+          isEn ? 'WebGL unavailable — running lightweight engine' : 'تعذّر تشغيل WebGL — يعمل المحرك الخفيف تلقائياً'
+        );
+        setForcedFallbackEngine((prev) => (prev === 'canvas2d' ? prev : 'canvas2d'));
         return;
       }
     }
@@ -595,6 +822,15 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     const sim = new CombatSimulation({
       mode,
       arenaId,
+      endlessMode,
+      dungeonId,
+      dungeonDifficulty,
+      language,
+      displaySettings: displaySettingsRef.current,
+      companion: profile.companion,
+      companionUnlocked: profile.companionUnlocked,
+      companionUnlockKind: profile.companionUnlockKind,
+      initialWorldPos,
       playerAvatar: profile.avatar,
       playerWeaponLevel: profile.weaponLevels[profile.avatar.weaponId] || 1,
       equippedGear: profile.equippedGear,
@@ -607,8 +843,15 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       activeModifiers,
       autoDrinkHeal: hudConfig.autoDrinkHeal ?? true,
       initialExploredChunks: profile.exploredChunks,
+      initialCartographyActive: Boolean(profile.cartographySkillActive),
+      onToggleCartography: (active) => {
+        onToggleCartography?.(active);
+      },
       onExploreChunk,
       consumables: profile.consumables,
+      bagItems: profile.physicalBagItems,
+      spatialItems: profile.spatialStorageItems,
+      claimedTemples: profile.claimedTemples,
       onConsumeItem,
       initialDiscoveredRegions: profile.discoveredRegions,
       initialOpenedChests: profile.openedWorldChests,
@@ -619,6 +862,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       onGatherNode,
       onDefeatSecretBoss,
       onCompleteWorldEvent,
+      onForgeCombatSkill: (skill) => onForgeCombatSkill?.(skill) ?? false,
       onCritLanded,
       onFusionCast,
       onOpenQuickSwap: () => openQuickSwap(),
@@ -630,10 +874,46 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       },
       onOpenNpcWork: (npcId) => {
         setNpcNotice('');
+        setActiveBuildingId(null);
+        setActiveTempleId(null);
         setActiveNpcId(npcId);
       },
+      onInteractBuilding: (bId) => {
+        setNpcNotice('');
+        setActiveNpcId(null);
+        setActiveTempleId(null);
+        setActiveBuildingId(bId);
+      },
+      onInteractTemple: (tId) => {
+        setTempleModalNotice('');
+        setActiveNpcId(null);
+        setActiveBuildingId(null);
+        setActiveTempleId(tId);
+      },
       onWarpPortal: (targetArenaId) => {
-        onWarpFromWorld?.(targetArenaId);
+        setActiveNpcId(null);
+        setActiveBuildingId(null);
+        setActiveTempleId(null);
+        if (onEnterArenaFromGate) {
+          setPendingGate({ kind: 'arena', arenaId: targetArenaId });
+        } else {
+          onWarpFromWorld?.(targetArenaId);
+        }
+      },
+      onEnterDungeonGate: (targetDungeonId) => {
+        setActiveNpcId(null);
+        setActiveBuildingId(null);
+        setActiveTempleId(null);
+        if (onEnterDungeonFromGate) {
+          setPendingGate({ kind: 'dungeon', dungeonId: targetDungeonId });
+          return;
+        }
+        const res = onEnterDungeonGate?.(targetDungeonId);
+        if (res && !res.ok && res.reason) {
+          const msg = res.reason;
+          setGateToast(msg);
+          window.setTimeout(() => setGateToast((prev) => (prev === msg ? '' : prev)), 4000);
+        }
       },
       quality: profile.quality,
       cameraView: profile.cameraView,
@@ -651,12 +931,16 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       },
     });
     simRef.current = sim;
-    setMatchResult(null);
-    setPaused(false);
-    setShowWorldMap(false);
-    setShowChatDrawer(false);
-    setShowQuickSwap(false);
-    setActiveNpcId(null);
+    setMatchResult((prev) => (prev !== null ? null : prev));
+    setPaused((prev) => (prev ? false : prev));
+    setShowWorldMap((prev) => (prev ? false : prev));
+    setShowStorageModal((prev) => (prev ? false : prev));
+    setShowChatDrawer((prev) => (prev ? false : prev));
+    setShowQuickSwap((prev) => (prev ? false : prev));
+    setActiveNpcId((prev) => (prev !== null ? null : prev));
+    setActiveBuildingId((prev) => (prev !== null ? null : prev));
+    setActiveTempleId((prev) => (prev !== null ? null : prev));
+    setPendingGate((prev) => (prev !== null ? null : prev));
 
     if (mode === 'pvp_online' && onBindOnlineListeners) {
       onBindOnlineListeners(
@@ -687,7 +971,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       }
 
       const scale =
-        q === 'eco'
+        (q === 'eco'
           ? 0.72
           : q === 'balanced'
             ? Math.min(window.devicePixelRatio || 1, 1.18)
@@ -697,7 +981,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 ? Math.min(window.devicePixelRatio || 1, 1.65)
                 : q === 'mythic'
                   ? Math.min(window.devicePixelRatio || 1, 1.85)
-                  : Math.min(window.devicePixelRatio || 1, 2.0);
+                  : Math.min(window.devicePixelRatio || 1, 2.0)) *
+        (displaySettingsRef.current?.resolutionScale ?? 1);
       const w = Math.max(360, Math.floor(baseW * scale));
       const h = Math.max(220, Math.floor(baseH * scale));
       if (canvas.width !== w || canvas.height !== h) {
@@ -742,8 +1027,24 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
           setShowChatDrawer(false);
           return;
         }
+        if (activeBuildingIdRef.current) {
+          setActiveBuildingId(null);
+          return;
+        }
+        if (activeTempleIdRef.current) {
+          setActiveTempleId(null);
+          return;
+        }
+        if (pendingGateRef.current) {
+          setPendingGate(null);
+          return;
+        }
         if (activeNpcIdRef.current) {
           setActiveNpcId(null);
+          return;
+        }
+        if (showStorageModalRef.current) {
+          setShowStorageModal(false);
           return;
         }
         if (showWorldMapRef.current) {
@@ -769,12 +1070,27 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       }
       if (e.code === kb.map && mode === 'world_explore') {
         setActiveNpcId(null);
+        setActiveBuildingId(null);
+        setActiveTempleId(null);
+        setPendingGate(null);
         setShowChatDrawer(false);
         setShowQuickSwap(false);
+        setShowStorageModal(false);
         setShowWorldMap((prev) => !prev);
         return;
       }
-      if (showWorldMapRef.current || showQuickSwapRef.current || activeNpcIdRef.current || showChatDrawerRef.current) return;
+      if (
+        showWorldMapRef.current ||
+        showStorageModalRef.current ||
+        showQuickSwapRef.current ||
+        activeNpcIdRef.current ||
+        activeBuildingIdRef.current ||
+        activeTempleIdRef.current ||
+        pendingGateRef.current ||
+        showChatDrawerRef.current
+      ) {
+        return;
+      }
 
       if (e.code === kb.camera) {
         const idx = CAMERA_CYCLE.indexOf(sim.cameraView);
@@ -802,6 +1118,17 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     const frame = () => {
       if (disposedLoop) return;
       const now = performance.now();
+      const fpsLimit = displaySettingsRef.current?.fpsLimit || 60;
+      const minFrameMs = fpsLimit >= 120 ? 0 : (1000 / fpsLimit) * 0.88;
+      if (minFrameMs > 0 && now - lastTime < minFrameMs) {
+        if (activeWebGL) {
+          scheduledFrame = activeWebGL.scheduleNextFrame(frame);
+        } else {
+          rafId = requestAnimationFrame(frame);
+        }
+        return;
+      }
+
       const dt = (now - lastTime) / 1000;
       lastTime = now;
 
@@ -840,6 +1167,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
     return () => {
       disposedLoop = true;
+      audioSynth.stopAmbient();
       cancelAnimationFrame(rafId);
       if (resizeRafId) cancelAnimationFrame(resizeRafId);
       scheduledFrame?.cancel();
@@ -860,7 +1188,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, arenaId, sessionNonce, resolvedEngine]);
+  }, [mode, arenaId, dungeonId, dungeonDifficulty, endlessMode, sessionNonce, resolvedEngine, initialWorldPos?.x, initialWorldPos?.z]);
 
   const togglePause = () => {
     setPaused((prev) => !prev);
@@ -1080,14 +1408,17 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         />
       )}
 
-      {/* Engine Failover Notice */}
-      {engineToast && (
+      {/* Engine Failover Notice & Dungeon Gate Block Toast */}
+      {(engineToast || gateToast) && (
         <div className="pointer-events-none fixed top-14 inset-x-0 z-30 flex justify-center px-4">
           <div className="bg-[#0B101D]/95 border border-amber-400/50 text-amber-200 px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-lg flex items-center gap-2">
-            <span>{engineToast}</span>
+            <span>{gateToast || engineToast}</span>
             <button
               type="button"
-              onClick={() => setEngineToast('')}
+              onClick={() => {
+                setEngineToast('');
+                setGateToast('');
+              }}
               className="pointer-events-auto text-slate-300 hover:text-white"
             >
               ×
@@ -1101,11 +1432,15 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         <button
           type="button"
           onClick={() => onChangeHudConfig?.({ ...hudConfig, zenMode: false })}
-          title={`إظهار واجهة القتال (${formatKeyCodeLabel(keyBindings.toggleHud)})`}
-          className="absolute top-3 left-3 z-20 px-3 py-1.5 rounded-xl bg-[#0B101D]/92 border border-cyan-400/45 text-cyan-200 text-xs font-bold flex items-center gap-1.5 shadow-lg cursor-pointer"
+          title={
+            isEn
+              ? `Show Combat HUD (${formatKeyCodeLabel(keyBindings.toggleHud, language)})`
+              : `إظهار واجهة القتال (${formatKeyCodeLabel(keyBindings.toggleHud, language)})`
+          }
+          className="absolute top-3 end-3 z-20 px-3 py-1.5 rounded-xl bg-[#0B101D]/92 border border-cyan-400/45 text-cyan-200 text-xs font-bold flex items-center gap-1.5 shadow-lg cursor-pointer"
         >
           <Eye className="w-3.5 h-3.5" />
-          <span>إظهار الواجهة</span>
+          <span>{isEn ? 'Show HUD' : 'إظهار الواجهة'}</span>
         </button>
       )}
 
@@ -1120,15 +1455,15 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         }}
         className={`pointer-events-none absolute top-0 inset-x-0 z-10 grid items-start ${
           useNarrowPortraitStack
-            ? 'grid-cols-2 gap-1.5 pb-1.5'
-            : 'grid-cols-[1fr_auto_1fr] gap-2'
+            ? 'grid-cols-[minmax(0,1fr)_auto] gap-1.5 pb-1.5'
+            : 'grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2'
         } ${isCompactLandscape ? 'pb-1' : 'pb-2 sm:pb-3'}`}
       >
-        {/* Top-Right (in RTL Col 1): Slim Player Bar + Compact Mini-Radar */}
+        {/* Col 1 Start: Slim Player Bar + Compact Mini-Radar */}
         <div
           style={
             adaptive.hudAutoScale !== 1
-              ? { transform: `scale(${adaptive.hudAutoScale})`, transformOrigin: 'top right' }
+              ? { transform: `scale(${adaptive.hudAutoScale})`, transformOrigin: isEn ? 'top left' : 'top right' }
               : undefined
           }
           className={`col-start-1 row-start-1 justify-self-start flex items-start shrink-0 ${
@@ -1159,7 +1494,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             </div>
 
             <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-[#94A3B8] gap-1">
-              <span className="truncate">مانا · {slotPowers[0].name}</span>
+              <span className="truncate">
+                {isEn ? 'Mana' : 'مانا'} · {trEntity(language, slotPowers[0].id, slotPowers[0].name)}
+              </span>
               <span className="font-mono-num text-[#38BDF8] shrink-0">
                 {hud.mana}/{hud.maxMana}
               </span>
@@ -1170,7 +1507,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
             <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-[#94A3B8] gap-1">
               <span className={hud.staminaExhausted ? 'text-[#EF4444] font-bold' : ''}>
-                {hud.staminaExhausted ? 'إرهاق ستامينا!' : 'ستامينا'}
+                {hud.staminaExhausted ? (isEn ? 'Exhausted!' : 'إرهاق ستامينا!') : isEn ? 'Stamina' : 'ستامينا'}
               </span>
               <span
                 className={`font-mono-num shrink-0 ${
@@ -1193,16 +1530,16 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-1.5 text-[9px] sm:text-[10px] pt-0.5">
                 {hud.combo >= 2 ? (
                   <span className="text-[#E6B85C] font-display font-extrabold">
-                    كومبو {hud.combo}x
+                    {isEn ? 'Combo' : 'كومبو'} {hud.combo}x
                   </span>
                 ) : hud.sprintActive ? (
-                  <span className="text-[#38BDF8] font-bold">ركض سريع</span>
+                  <span className="text-[#38BDF8] font-bold">{isEn ? 'Sprint' : 'ركض سريع'}</span>
                 ) : (
                   <span />
                 )}
                 {hud.parryCount > 0 && (
                   <span className="text-[#FDE047] font-mono-num font-bold">
-                    صدّ مثالي ×{hud.parryCount}
+                    {isEn ? 'Perfect Parry' : 'صدّ مثالي'} ×{hud.parryCount}
                   </span>
                 )}
                 {hud.terrainNote && (
@@ -1210,6 +1547,94 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 )}
               </div>
             )}
+
+            {hud.companionUnlocked &&
+              mode !== 'pvp_ranked' &&
+              mode !== 'pvp_local' &&
+              mode !== 'pvp_online' && (() => {
+                const order = hud.companionOrder || 'aggressive';
+                const orderLabel =
+                  order === 'aggressive'
+                    ? isEn ? 'ATK' : 'هجومي'
+                    : order === 'guard'
+                    ? isEn ? 'GRD' : 'حراسة'
+                    : order === 'support'
+                    ? isEn ? 'SUP' : 'دعم'
+                    : isEn ? 'FOL' : 'ملازمة';
+                const deployed = Boolean(hud.companionDeployed && (hud.companionHp ?? 0) > 0);
+                const maxHp = Math.max(1, hud.companionMaxHp || 1);
+                const hpPct = deployed ? Math.max(0, Math.min(100, Math.round(((hud.companionHp || 0) / maxHp) * 100))) : 0;
+                return (
+                  <div className="pt-1 border-t border-white/10 space-y-1">
+                    <div className="flex items-center justify-between text-[9px] sm:text-[10px] gap-1">
+                      <span className="flex items-center gap-1 text-[#A7F3D0] font-bold truncate">
+                        <Users className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate">{hud.companionName || profile.companion.name}</span>
+                        <span className="text-[#E6B85C] font-mono-num shrink-0">
+                          T{hud.companionBondLevel || profile.companion.bondLevel || 1}
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0" onPointerDown={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            simRef.current?.cycleCompanionOrder();
+                            const snap = simRef.current?.getHudSnapshot();
+                            if (snap) setHud(snap);
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-[#102036] hover:bg-[#1B3456] border border-[#38BDF8]/35 text-[9px] font-bold text-[#7DD3FC] cursor-pointer"
+                          title={isEn ? 'Cycle Companion Order' : 'تبديل أمر المرافق'}
+                        >
+                          {orderLabel}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            simRef.current?.toggleCompanionDeploy();
+                            const snap = simRef.current?.getHudSnapshot();
+                            if (snap) setHud(snap);
+                          }}
+                          className={`px-1.5 py-0.5 rounded border text-[9px] font-bold cursor-pointer ${
+                            deployed
+                              ? 'bg-[#102820] hover:bg-[#16382D] border-[#10B981]/40 text-[#6EE7B7]'
+                              : 'bg-[#1C172B] hover:bg-[#2A2242] border-[#C084FC]/45 text-[#E9D5FF]'
+                          }`}
+                          title={isEn ? 'Deploy or Recall Companion' : 'استدعاء أو سحب المرافق'}
+                        >
+                          {deployed
+                            ? isEn ? 'Active' : 'نشط'
+                            : hud.companionKind === 'summon'
+                            ? isEn ? 'Summon (28M)' : 'استدعاء (28م)'
+                            : isEn ? 'Call' : 'استدعاء'}
+                        </button>
+                      </div>
+                    </div>
+                    {deployed ? (
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex-1 h-1 bg-[#122620] rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-[#059669] to-[#34D399] transition-all duration-150"
+                            style={{ width: `${hpPct}%` }}
+                          />
+                        </div>
+                        <span className="font-mono-num text-[9px] text-[#6EE7B7] shrink-0">
+                          {hud.companionHp}/{hud.companionMaxHp}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="text-[9px] text-[#94A3B8]">
+                        {hud.companionKind === 'summon'
+                          ? isEn
+                            ? 'Spirit dismissed (Tap Summon · 28 Mana)'
+                            : 'الروح محتجزة — اضغط استدعاء (28 مانا)'
+                          : isEn
+                          ? 'Mercenary in standby — Tap Call to deploy'
+                          : 'المرتزق في الانتظار — اضغط استدعاء للدعم'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
           </div>
 
           {/* Compact Tactical / Zoomed Continent Mini-Radar */}
@@ -1219,7 +1644,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               viewBox={radarViewBox}
               style={{ width: `${adaptive.radarSizePx}px`, height: `${adaptive.radarSizePx}px` }}
               className="rounded-lg"
-              aria-label="خريطة الرادار التكتيكية"
+              aria-label={isEn ? 'Tactical Radar Map' : 'خريطة الرادار التكتيكية'}
             >
               <circle
                 cx={0}
@@ -1388,14 +1813,39 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             </svg>
 
             {hud.isOverworld && !isCompactLandscape && (
-              <button
-                type="button"
-                onClick={() => setShowWorldMap(true)}
-                className="w-full py-0.5 px-1.5 text-[10px] font-bold text-[#38BDF8] bg-[#101E33] hover:bg-[#162945] border border-[#38BDF8]/30 rounded flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <MapIcon className="w-3 h-3" />
-                <span>خريطة [{formatKeyCodeLabel(keyBindings.map)}]</span>
-              </button>
+              <div className="flex flex-col gap-1 w-full">
+                <button
+                  type="button"
+                  onClick={() => setShowWorldMap(true)}
+                  className="w-full py-0.5 px-1.5 text-[10px] font-bold text-[#38BDF8] bg-[#101E33] hover:bg-[#162945] border border-[#38BDF8]/30 rounded flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <MapIcon className="w-3 h-3" />
+                  <span>
+                    {isEn ? 'Map' : 'خريطة'} [{formatKeyCodeLabel(keyBindings.map, language)}]
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => simRef.current?.setCartographyActive(!hud.cartographyActive)}
+                  title={
+                    isEn
+                      ? 'Toggle Fog-of-War Cartography Skill (-1.2 Mana/s while ON)'
+                      : 'تفعيل/إغلاق مهارة رسم الخريطة (-1.2 مانا/ث عند التشغيل)'
+                  }
+                  className={`w-full py-0.5 px-1.5 text-[9.5px] font-bold rounded border flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
+                    hud.cartographyActive
+                      ? 'bg-[#0C2634] text-[#38BDF8] border-[#38BDF8]/55'
+                      : 'bg-[#0F172A] text-[#94A3B8] border-white/10 hover:text-[#E2E8F0]'
+                  }`}
+                >
+                  {hud.cartographyActive ? <Eye className="w-2.5 h-2.5 shrink-0" /> : <EyeOff className="w-2.5 h-2.5 shrink-0" />}
+                  <span>
+                    {hud.cartographyActive
+                      ? isEn ? 'Chart: ON' : 'رسم: نشط'
+                      : isEn ? 'Chart: OFF' : 'رسم: مغلق'}
+                  </span>
+                </button>
+              </div>
             )}
           </div>
           )}
@@ -1416,14 +1866,29 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               isCompactLandscape ? 'px-2 py-1 text-[10px]' : 'px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs'
             }`}
           >
-            <span className="font-display font-bold text-[#E6B85C] truncate max-w-[100px] sm:max-w-none">
-              {hud.isOverworld ? hud.currentRegionName || displayMap.name : displayMap.name}
+            <span className="font-display font-bold text-[#E6B85C] truncate max-w-[115px] sm:max-w-none">
+              {hud.isOverworld
+                ? hud.currentRegionName || trEntity(language, displayMap.id, displayMap.name)
+                : trEntity(language, displayMap.id, displayMap.name)}
             </span>
             <span className="text-[#475569]">·</span>
             {hud.isOverworld ? (
-              <span className="font-mono-num text-[#38BDF8] truncate">
-                [{hud.currentChunkKey || '0,0'}] · {hud.discoveredRegionsCount}/{hud.totalRegionsCount}
-              </span>
+              <>
+                <span className="font-mono-num text-[#38BDF8] truncate">
+                  [{hud.currentChunkKey || '0,0'}] · {hud.discoveredRegionsCount}/{hud.totalRegionsCount}
+                </span>
+                <span className="hidden sm:inline text-[#475569]">·</span>
+                <span className="hidden sm:inline font-mono-num text-[#FDE68A]">
+                  {String(Math.floor(hud.worldTimeHour)).padStart(2, '0')}:00{' '}
+                  {hud.worldTimePhase === 'dawn'
+                    ? isEn ? 'Dawn' : 'فجر'
+                    : hud.worldTimePhase === 'day'
+                    ? isEn ? 'Day' : 'نهار'
+                    : hud.worldTimePhase === 'dusk'
+                    ? isEn ? 'Dusk' : 'غسق'
+                    : isEn ? 'Night' : 'ليل'}
+                </span>
+              </>
             ) : mode === 'pvp_local' ? (
               <span className="font-mono-num font-bold">
                 {hud.scoreP1} — {hud.scoreP2}
@@ -1431,12 +1896,38 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             ) : mode === 'pvp_ranked' ? (
               <span className="truncate max-w-[75px] sm:max-w-none">{hud.opponentName || rivalChampion?.name}</span>
             ) : mode === 'pvp_online' && onlineRoom ? (
+              <span className="inline-flex items-center gap-1.5 font-mono-num">
+                <span>
+                  {onlineRoom.code} · {hud.onlineCount}
+                  {isEn ? 'P' : 'م'}
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await copyTextSafe(onlineRoom.code);
+                    if (ok) {
+                      setRoomCodeCopied(true);
+                      window.setTimeout(() => setRoomCodeCopied(false), 1800);
+                    }
+                  }}
+                  title={isEn ? 'Copy Room Code' : 'نسخ كود الغرفة'}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#142038] hover:bg-[#1E3052] text-[#E6B85C] border border-[#E6B85C]/30 cursor-pointer text-[10px]"
+                >
+                  {roomCodeCopied ? <Check className="w-3 h-3 text-[#10B981]" /> : <Copy className="w-3 h-3" />}
+                  <span>{roomCodeCopied ? (isEn ? 'Copied' : 'نُسخ') : (isEn ? 'Copy' : 'نسخ')}</span>
+                </button>
+              </span>
+            ) : mode === 'dungeon_raid' ? (
               <span className="font-mono-num">
-                {onlineRoom.code} · {hud.onlineCount}م
+                {isEn ? 'Chamber' : 'غرفة'} {hud.wave}/{hud.totalWaves || 4} ·{' '}
+                <strong className="text-[#E6B85C]">{hud.kills}</strong>
               </span>
             ) : (
               <span className="font-mono-num">
-                موجة {hud.wave} · <strong className="text-[#E6B85C]">{hud.kills}</strong>
+                {endlessMode
+                  ? `${isEn ? 'Endless Wave' : 'بقاء موجة'} ${hud.wave}`
+                  : `${isEn ? 'Wave' : 'موجة'} ${hud.wave}/${hud.totalWaves || 5}`}{' '}
+                · <strong className="text-[#E6B85C]">{hud.kills}</strong>
               </span>
             )}
             {hudConfig.widgets.fps && (
@@ -1476,7 +1967,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     className="px-1.5 py-0.5 rounded bg-[#0B101D]/92 border text-[9px] font-bold whitespace-nowrap"
                     style={{ borderColor: mDef.color, color: mDef.color }}
                   >
-                    {mDef.name}
+                    {trEntity(language, mDef.id, mDef.name)}
                   </span>
                 );
               })}
@@ -1511,10 +2002,13 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             <div className="bg-[#0B1D2C]/94 border border-[#22D3EE]/60 rounded-lg px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] sm:text-[11px] max-w-full">
               <Brain className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
               <span className="font-bold text-[#CFFAFE] truncate">
-                تسريع التفكير الذهني: العالم 0.32x · سرعتك 1.25x
+                {isEn
+                  ? 'Mind Overclock: World 0.32x · Speed 1.25x'
+                  : 'تسريع التفكير الذهني: العالم 0.32x · سرعتك 1.25x'}
               </span>
               <span className="font-mono-num font-extrabold text-[#22D3EE] shrink-0">
-                {hud.mindOverclockSec}ث
+                {hud.mindOverclockSec}
+                {isEn ? 's' : 'ث'}
               </span>
             </div>
           )}
@@ -1522,7 +2016,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
           {hud.activeSecretBossName && !hud.bossName && (
             <div className="bg-[#181028]/92 border border-[#A855F7]/50 rounded-lg px-2.5 py-0.5 flex items-center gap-1.5 text-[10px] sm:text-[11px] max-w-full">
               <Flame className="w-3 h-3 text-[#E879F9] shrink-0" />
-              <span className="font-bold text-[#F3E8FF] truncate">مزار زعيم سري: {hud.activeSecretBossName}</span>
+              <span className="font-bold text-[#F3E8FF] truncate">
+                {isEn ? 'Secret Boss Shrine' : 'مزار زعيم سري'}: {hud.activeSecretBossName}
+              </span>
             </div>
           )}
 
@@ -1567,290 +2063,241 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             )}
         </div>
 
-        {/* Top-Left (in RTL Col 3 / Row 1 Col 2 on narrow portrait): Adaptive Utility & Customizer Strip */}
+        {/* Col 3 End (or Row 1 Col 2 on narrow portrait): Single-Row Adaptive Utility & Customizer Strip */}
         <div
           style={
             adaptive.hudAutoScale !== 1
-              ? { transform: `scale(${adaptive.hudAutoScale})`, transformOrigin: 'top left' }
+              ? { transform: `scale(${adaptive.hudAutoScale})`, transformOrigin: isEn ? 'top right' : 'top left' }
               : undefined
           }
-          className={`pointer-events-auto relative flex items-center justify-end gap-1 shrink-0 row-start-1 justify-self-end ${
+          className={`pointer-events-auto relative flex items-center justify-end gap-1 flex-nowrap shrink-0 row-start-1 justify-self-end ${
             useNarrowPortraitStack ? 'col-start-2' : 'col-start-3'
           }`}
         >
-          {adaptive.topBarDensity === 'minimal_drawer' ? (
-            <>
+          <button
+            type="button"
+            onClick={() => {
+              setShowUtilityDrawer(false);
+              setShowStorageModal(true);
+            }}
+            title={
+              isEn
+                ? 'Physical Bag (0 Mana) & Spatial Storage Skill'
+                : 'الحقيبة المادية (0 مانا) ومهارة المخزن الفراغي'
+            }
+            className="min-h-[32px] sm:min-h-[34px] px-2 py-1 text-[10px] sm:text-xs font-bold rounded-lg border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer bg-[#1B1726] hover:bg-[#2A2240] text-[#E6B85C] border-[#E6B85C]/40"
+          >
+            <Backpack className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
+            <span className={isCompactLandscape ? 'hidden md:inline' : 'hidden min-[520px]:inline'}>
+              {isEn ? 'Bag' : 'الحقيبة'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowUtilityDrawer(false);
+              setShowCustomizer(true);
+            }}
+            title={
+              isEn
+                ? 'Customize HUD, Keybindings, Engine & Quality'
+                : 'تخصيص الواجهة والأزرار والمحرك والجودة'
+            }
+            className="min-h-[32px] sm:min-h-[34px] px-2 py-1 text-[10px] sm:text-xs font-bold rounded-lg border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer bg-[#102036] hover:bg-[#183052] text-cyan-200 border-cyan-400/40"
+          >
+            <Sliders className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            <span className={isCompactLandscape ? 'hidden md:inline' : 'hidden min-[460px]:inline'}>
+              {isEn ? 'Customize' : 'تخصيص'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowUtilityDrawer((v) => !v)}
+            aria-expanded={showUtilityDrawer}
+            title={
+              isEn
+                ? 'Display, Camera, Quality, Device & Landscape Tools'
+                : 'أدوات العرض والكاميرا والجودة والوضع الأفقي'
+            }
+            className={`min-h-[32px] sm:min-h-[34px] px-2 py-1 text-[10px] sm:text-xs font-bold rounded-lg border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+              showUtilityDrawer
+                ? 'system-btn-primary'
+                : 'bg-[#0B101D]/92 text-[#F1F5F9] border-white/15 hover:bg-[#16223A]'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+            <span className={isCompactLandscape ? 'hidden md:inline' : 'hidden min-[460px]:inline'}>
+              {isEn ? 'Tools' : 'أدوات'}
+            </span>
+          </button>
+
+          {adaptive.topBarDensity === 'full' && (
+            <button
+              type="button"
+              onClick={onToggleSound}
+              title={isEn ? 'Toggle Sound' : 'تبديل الصوت'}
+              className="min-h-[34px] min-w-[34px] flex items-center justify-center p-1 text-[#F1F5F9] bg-[#0B101D]/92 hover:bg-[#16223A] border border-white/15 rounded-lg shrink-0 cursor-pointer"
+            >
+              {profile.soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            </button>
+          )}
+
+          {adaptive.topBarDensity !== 'minimal_drawer' && onSendChat && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowUtilityDrawer(false);
+                setShowChatDrawer((prev) => !prev);
+              }}
+              title={isEn ? 'Live World & Room Chat' : 'دردشة العالم والغرفة الحية'}
+              className={`min-h-[32px] sm:min-h-[34px] min-w-[34px] px-2 py-1 text-[11px] font-bold rounded-lg border flex items-center justify-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                showChatDrawer
+                  ? 'system-btn-primary'
+                  : 'bg-[#0B101D]/92 text-[#38BDF8] hover:bg-[#16223A] border-white/15'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              {adaptive.topBarDensity === 'full' && (
+                <span className="hidden xl:inline">{isEn ? 'Chat' : 'الدردشة'}</span>
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={togglePause}
+            title={isEn ? 'Pause (Esc)' : 'إيقاف مؤقت (Esc)'}
+            className="min-h-[32px] sm:min-h-[34px] min-w-[32px] sm:min-w-[34px] flex items-center justify-center p-1 text-[#F1F5F9] bg-[#0B101D]/92 hover:bg-[#16223A] border border-white/15 rounded-lg shrink-0 cursor-pointer"
+          >
+            {paused ? <Play className="w-3.5 h-3.5 text-[#E6B85C]" /> : <Pause className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (mode === 'pvp_online') {
+                simRef.current?.finishMatch(hud.scoreP1 > 0);
+              } else {
+                onExit();
+              }
+            }}
+            title={isEn ? 'Exit Arena' : 'خروج من الساحة'}
+            className="min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold text-[#FCA5A5] bg-[#24131A]/95 hover:bg-[#381A22] border border-[#EF4444]/40 rounded-lg flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            {adaptive.topBarDensity === 'full' && <span>{isEn ? 'Exit' : 'خروج'}</span>}
+          </button>
+
+          {showUtilityDrawer && (
+            <div className="absolute top-full end-0 mt-1.5 w-56 max-w-[82vw] bg-[#0B101D]/96 border border-[#38BDF8]/40 rounded-xl p-2 shadow-2xl grid grid-cols-2 gap-1.5 z-30">
               <button
                 type="button"
                 onClick={() => {
                   setShowUtilityDrawer(false);
-                  setShowCustomizer(true);
+                  onChangeHudConfig?.({ ...hudConfig, zenMode: true });
                 }}
-                title="تخصيص الواجهة والأزرار والمحرك والجودة"
-                className="min-h-[32px] px-2 py-1 text-[10px] font-bold rounded-lg border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer bg-[#102036] hover:bg-[#183052] text-cyan-200 border-cyan-400/40"
+                title={`${isEn ? 'Zen Mode' : 'إخفاء الواجهة'} (${formatKeyCodeLabel(keyBindings.toggleHud, language)})`}
+                className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
               >
-                <Sliders className="w-3.5 h-3.5 text-cyan-300" />
-                <span>تخصيص</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowUtilityDrawer((v) => !v)}
-                aria-expanded={showUtilityDrawer}
-                title="أدوات العرض والكاميرا والتحكم"
-                className={`min-h-[32px] px-2 py-1 text-[10px] font-bold rounded-lg border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
-                  showUtilityDrawer
-                    ? 'system-btn-primary'
-                    : 'bg-[#0B101D]/92 text-[#F1F5F9] border-white/15 hover:bg-[#16223A]'
-                }`}
-              >
-                <Cpu className="w-3.5 h-3.5 text-[#38BDF8]" />
-                <span>أدوات</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={togglePause}
-                title="إيقاف مؤقت (Esc)"
-                className="min-h-[32px] min-w-[32px] flex items-center justify-center p-1 text-[#F1F5F9] bg-[#0B101D]/92 hover:bg-[#16223A] border border-white/15 rounded-lg shrink-0 cursor-pointer"
-              >
-                {paused ? <Play className="w-3.5 h-3.5 text-[#E6B85C]" /> : <Pause className="w-3.5 h-3.5" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (mode === 'pvp_online') {
-                    simRef.current?.finishMatch(hud.scoreP1 > 0);
-                  } else {
-                    onExit();
-                  }
-                }}
-                title="خروج من الساحة"
-                className="min-h-[32px] px-2 py-1 text-[10px] font-bold text-[#FCA5A5] bg-[#24131A]/95 hover:bg-[#381A22] border border-[#EF4444]/40 rounded-lg flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-
-              {showUtilityDrawer && (
-                <div className="absolute top-full left-0 mt-1.5 w-52 max-w-[82vw] bg-[#0B101D]/96 border border-[#38BDF8]/40 rounded-xl p-2 shadow-2xl grid grid-cols-2 gap-1.5 z-30">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowUtilityDrawer(false);
-                      onChangeHudConfig?.({ ...hudConfig, zenMode: true });
-                    }}
-                    className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <EyeOff className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                    <span className="truncate">إخفاء HUD</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onChangeDeviceMode(isMobile ? 'desktop' : 'mobile')}
-                    className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
-                      isMobile
-                        ? 'bg-[#E6B85C] text-[#0A0F1A] border-[#FDE68A]/50'
-                        : 'bg-[#131D32] text-[#F1F5F9] border-white/10'
-                    }`}
-                  >
-                    {isMobile ? <Smartphone className="w-3.5 h-3.5 shrink-0" /> : <Monitor className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />}
-                    <span className="truncate">{isMobile ? 'هاتف' : 'حاسوب'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleToggleLandscape}
-                    className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
-                      landscapeMode
-                        ? 'bg-[#38BDF8] text-[#0A0F1A] border-[#BAE6FD]/60'
-                        : 'bg-[#131D32] text-[#F1F5F9] border-white/10'
-                    }`}
-                  >
-                    {landscapeMode ? <Minimize2 className="w-3.5 h-3.5 shrink-0" /> : <Maximize2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />}
-                    <span className="truncate">{landscapeMode ? 'إنهاء أفقي' : 'وضع أفقي'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleCycleCamera}
-                    className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
-                    <span className="truncate">{CAMERA_LABELS[profile.cameraView]}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleCycleQuality}
-                    className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Cpu className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                    <span className="truncate">{QUALITY_LABELS[profile.quality]}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => simRef.current?.rotateCamera(Math.PI / 4, 0)}
-                    className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <RotateCw className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">تدوير 45°</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onToggleSound}
-                    className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {profile.soundEnabled ? <Volume2 className="w-3.5 h-3.5 shrink-0" /> : <VolumeX className="w-3.5 h-3.5 shrink-0" />}
-                    <span className="truncate">{profile.soundEnabled ? 'كتم' : 'تفعيل'}</span>
-                  </button>
-
-                  {onSendChat && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowUtilityDrawer(false);
-                        setShowChatDrawer((prev) => !prev);
-                      }}
-                      className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#38BDF8] flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">الدردشة</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="flex flex-wrap items-center justify-end gap-1">
-              <button
-                type="button"
-                onClick={() => setShowCustomizer(true)}
-                title="تخصيص الواجهة والأزرار والمحرك والجودة"
-                className="min-h-[34px] px-2 py-1 text-[11px] sm:text-xs font-bold rounded-lg border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer bg-[#102036] hover:bg-[#183052] text-cyan-200 border-cyan-400/40"
-              >
-                <Sliders className="w-3.5 h-3.5 text-cyan-300" />
-                <span>تخصيص</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onChangeHudConfig?.({ ...hudConfig, zenMode: true })}
-                title={`إخفاء الواجهة (${formatKeyCodeLabel(keyBindings.toggleHud)})`}
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center p-1 text-[#F1F5F9] bg-[#0B101D]/92 hover:bg-[#16223A] border border-white/15 rounded-lg shrink-0 cursor-pointer"
-              >
-                <EyeOff className="w-3.5 h-3.5 text-slate-300" />
+                <EyeOff className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                <span className="truncate">{isEn ? 'Hide HUD' : 'إخفاء HUD'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onChangeDeviceMode(isMobile ? 'desktop' : 'mobile')}
-                title="تحويل وضع التحكم بين الهاتف والحاسوب"
-                className={`min-h-[34px] px-2 py-1 text-[11px] sm:text-xs font-bold rounded-lg border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
                   isMobile
                     ? 'bg-[#E6B85C] text-[#0A0F1A] border-[#FDE68A]/50'
-                    : 'bg-[#0B101D]/92 text-[#F1F5F9] border-white/15 hover:bg-[#16223A]'
+                    : 'bg-[#131D32] text-[#F1F5F9] border-white/10'
                 }`}
               >
-                {isMobile ? <Smartphone className="w-3.5 h-3.5" /> : <Monitor className="w-3.5 h-3.5 text-[#E6B85C]" />}
-                {adaptive.topBarDensity === 'full' && <span>{isMobile ? 'هاتف' : 'حاسوب'}</span>}
+                {isMobile ? (
+                  <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
+                )}
+                <span className="truncate">{isMobile ? (isEn ? 'Mobile' : 'هاتف') : isEn ? 'Desktop' : 'حاسوب'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleToggleLandscape}
-                title="فتح الشاشة بوضع أفقي وملء الشاشة"
-                className={`min-h-[34px] px-2 py-1 text-[11px] sm:text-xs font-bold rounded-lg border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
                   landscapeMode
                     ? 'bg-[#38BDF8] text-[#0A0F1A] border-[#BAE6FD]/60'
-                    : 'bg-[#0B101D]/92 text-[#F1F5F9] border-white/15 hover:bg-[#16223A]'
+                    : 'bg-[#131D32] text-[#F1F5F9] border-white/10'
                 }`}
               >
-                {landscapeMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5 text-[#38BDF8]" />}
-                {adaptive.topBarDensity === 'full' && <span>{landscapeMode ? 'إنهاء الأفقي' : 'أفقي'}</span>}
+                {landscapeMode ? (
+                  <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                )}
+                <span className="truncate">
+                  {landscapeMode ? (isEn ? 'Exit Wide' : 'إنهاء أفقي') : isEn ? 'Landscape' : 'وضع أفقي'}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={handleCycleCamera}
-                title={`الكاميرا: ${CAMERA_LABELS[profile.cameraView]}`}
-                className="min-h-[34px] px-2 py-1 text-[11px] sm:text-xs font-semibold text-[#F1F5F9] bg-[#0B101D]/92 hover:bg-[#16223A] border border-white/15 rounded-lg flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
               >
-                <Camera className="w-3.5 h-3.5 text-[#E6B85C]" />
-                {adaptive.topBarDensity === 'full' && <span className="hidden lg:inline">{CAMERA_LABELS[profile.cameraView]}</span>}
+                <Camera className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
+                <span className="truncate">{getCameraLabel(profile.cameraView, isEn)}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleCycleQuality}
-                title={`الجودة: ${QUALITY_LABELS[profile.quality]}`}
-                className="min-h-[34px] px-2 py-1 text-[11px] sm:text-xs font-semibold text-[#F1F5F9] bg-[#0B101D]/92 hover:bg-[#16223A] border border-white/15 rounded-lg flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
               >
-                <Cpu className="w-3.5 h-3.5 text-[#38BDF8]" />
-                {adaptive.topBarDensity === 'full' && <span className="hidden lg:inline">{QUALITY_LABELS[profile.quality]}</span>}
+                <Cpu className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                <span className="truncate">{getQualityLabel(profile.quality, isEn)}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => simRef.current?.rotateCamera(Math.PI / 4, 0)}
-                title="تدوير زاوية الكاميرا"
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center p-1 text-[#F1F5F9] bg-[#0B101D]/92 hover:bg-[#16223A] border border-white/15 rounded-lg shrink-0 cursor-pointer"
+                className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
               >
-                <RotateCw className="w-3.5 h-3.5" />
+                <RotateCw className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isEn ? 'Rotate 45°' : 'تدوير 45°'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={onToggleSound}
-                title="تبديل الصوت"
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center p-1 text-[#F1F5F9] bg-[#0B101D]/92 hover:bg-[#16223A] border border-white/15 rounded-lg shrink-0 cursor-pointer"
-              >
-                {profile.soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-              </button>
-
-              {onSendChat && (
+              {adaptive.topBarDensity !== 'full' && (
                 <button
                   type="button"
-                  onClick={() => setShowChatDrawer((prev) => !prev)}
-                  title="دردشة العالم والغرفة الحية"
-                  className={`min-h-[34px] min-w-[34px] px-2 py-1 text-[11px] font-bold rounded-lg border flex items-center justify-center gap-1 shrink-0 cursor-pointer transition-colors ${
-                    showChatDrawer
-                      ? 'system-btn-primary'
-                      : 'bg-[#0B101D]/92 text-[#38BDF8] hover:bg-[#16223A] border-white/15'
-                  }`}
+                  onClick={onToggleSound}
+                  className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#F1F5F9] flex items-center gap-1.5 cursor-pointer"
                 >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  {adaptive.topBarDensity === 'full' && <span className="hidden lg:inline">الدردشة</span>}
+                  {profile.soundEnabled ? (
+                    <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {profile.soundEnabled ? (isEn ? 'Mute' : 'كتم') : isEn ? 'Unmute' : 'تفعيل'}
+                  </span>
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={togglePause}
-                title="إيقاف مؤقت (Esc)"
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center p-1 text-[#F1F5F9] bg-[#0B101D]/92 hover:bg-[#16223A] border border-white/15 rounded-lg shrink-0 cursor-pointer"
-              >
-                {paused ? <Play className="w-3.5 h-3.5 text-[#E6B85C]" /> : <Pause className="w-3.5 h-3.5" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (mode === 'pvp_online') {
-                    simRef.current?.finishMatch(hud.scoreP1 > 0);
-                  } else {
-                    onExit();
-                  }
-                }}
-                title="خروج من الساحة"
-                className="min-h-[34px] px-2.5 py-1 text-[11px] sm:text-xs font-bold text-[#FCA5A5] bg-[#24131A]/95 hover:bg-[#381A22] border border-[#EF4444]/40 rounded-lg flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>خروج</span>
-              </button>
+              {adaptive.topBarDensity === 'minimal_drawer' && onSendChat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUtilityDrawer(false);
+                    setShowChatDrawer((prev) => !prev);
+                  }}
+                  className="px-2 py-1.5 rounded-lg bg-[#131D32] hover:bg-[#1B2B49] border border-white/10 text-[11px] font-semibold text-[#38BDF8] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{isEn ? 'Chat' : 'الدردشة'}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1901,7 +2348,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             className="pointer-events-auto min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#E6B85C] to-[#F5D076] text-[#0A0F1A] border-2 border-[#FEF3C7] shadow-xl flex items-center gap-2.5 active:scale-95 transition-transform cursor-pointer"
           >
             <Sparkles className="w-4 h-4 shrink-0" />
-            <div className="text-right">
+            <div className="text-start">
               <div className="font-display text-xs sm:text-sm font-extrabold">
                 {hud.nearbyInteractable.label}
               </div>
@@ -1937,7 +2384,13 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               hudConfig.mobilePreset === 'spread' ? 'gap-2' : 'gap-1'
             }`}
           >
-            <div className="flex items-center gap-1">
+            <div
+              className={
+                adaptive.touchDeckLayout === 'narrow_portrait' || adaptive.touchDeckLayout === 'portrait'
+                  ? 'grid grid-cols-3 gap-1'
+                  : 'flex items-center gap-1'
+              }
+            >
               <button
                 type="button"
                 disabled={hud.consumables.elixir_heal <= 0}
@@ -1945,7 +2398,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   e.stopPropagation();
                   simRef.current?.triggerConsumable('elixir_heal');
                 }}
-                aria-label="جرعة الشفاء"
+                aria-label={isEn ? 'Healing Elixir' : 'جرعة الشفاء'}
                 className="min-w-[34px] min-h-[34px] px-1 rounded-xl bg-[#0B101D]/92 border border-[#10B981]/50 disabled:opacity-35 text-[#10B981] flex flex-col items-center justify-center text-[9px] font-bold"
               >
                 <Heart className="w-3.5 h-3.5" />
@@ -1958,7 +2411,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   e.stopPropagation();
                   simRef.current?.triggerConsumable('scroll_energy');
                 }}
-                aria-label="لفيفة الستامينا والمانا"
+                aria-label={isEn ? 'Mana & Stamina Scroll' : 'لفيفة الستامينا والمانا'}
                 className="min-w-[34px] min-h-[34px] px-1 rounded-xl bg-[#0B101D]/92 border border-[#38BDF8]/50 disabled:opacity-35 text-[#38BDF8] flex flex-col items-center justify-center text-[9px] font-bold"
               >
                 <Sparkles className="w-3.5 h-3.5" />
@@ -1971,7 +2424,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   e.stopPropagation();
                   simRef.current?.triggerConsumable('tonic_fury');
                 }}
-                aria-label="إكسير الغضب"
+                aria-label={isEn ? 'Fury Elixir' : 'إكسير الغضب'}
                 className="min-w-[34px] min-h-[34px] px-1 rounded-xl bg-[#0B101D]/92 border border-[#E6B85C]/50 disabled:opacity-35 text-[#E6B85C] flex flex-col items-center justify-center text-[9px] font-bold"
               >
                 <Flame className="w-3.5 h-3.5" />
@@ -1984,7 +2437,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   e.stopPropagation();
                   triggerNextGadget();
                 }}
-                aria-label="أداة تكتيكية"
+                aria-label={isEn ? 'Tactical Gadget' : 'أداة تكتيكية'}
                 className="min-w-[34px] min-h-[34px] px-1 rounded-xl bg-[#0B101D]/92 border border-[#A78BFA]/50 disabled:opacity-35 text-[#C4B5FD] flex flex-col items-center justify-center text-[9px] font-bold"
               >
                 <Zap className="w-3.5 h-3.5" />
@@ -1996,7 +2449,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   e.stopPropagation();
                   simRef.current?.triggerPlayer1Action('lock_on');
                 }}
-                aria-label="تثبيت الهدف"
+                aria-label={isEn ? 'Lock-On Target' : 'تثبيت الهدف'}
                 className={`min-w-[34px] min-h-[34px] px-1.5 rounded-xl border flex flex-col items-center justify-center text-[9px] font-bold ${
                   hud.lockedTargetName
                     ? 'bg-[#F59E0B] text-[#0A0F1A] border-[#FDE68A]'
@@ -2004,7 +2457,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 }`}
               >
                 <Crosshair className="w-3.5 h-3.5" />
-                <span>تثبيت</span>
+                <span>{isEn ? 'Lock' : 'تثبيت'}</span>
               </button>
               <button
                 type="button"
@@ -2019,7 +2472,42 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 }`}
               >
                 <Wind className="w-3.5 h-3.5" />
-                <span>ركض</span>
+                <span>{isEn ? 'Sprint' : 'ركض'}</span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  simRef.current?.triggerPlayer1Action('mana_infusion');
+                  const snap = simRef.current?.getHudSnapshot();
+                  if (snap) setHud(snap);
+                }}
+                aria-label={isEn ? 'Mana Blade Infusion' : 'شحن النصل بالمانا'}
+                className={`min-w-[34px] min-h-[34px] px-1.5 rounded-xl border flex flex-col items-center justify-center text-[9px] font-bold ${
+                  hud.manaInfusionActive
+                    ? 'bg-[#38BDF8] text-[#06101E] border-[#E0F2FE]'
+                    : 'bg-[#0B101D]/92 text-[#7DD3FC] border-[#38BDF8]/40'
+                }`}
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Infuse' : 'شحن'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={hud.transmuteCd > 0}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  simRef.current?.triggerPlayer1Action('transmute');
+                  const snap = simRef.current?.getHudSnapshot();
+                  if (snap) setHud(snap);
+                }}
+                aria-label={isEn ? 'Aether Energy Transmute' : 'تحويل المانا والطاقة'}
+                className="min-w-[34px] min-h-[34px] px-1.5 rounded-xl border border-[#C084FC]/45 bg-[#150E24]/92 disabled:opacity-40 text-[#E9D5FF] flex flex-col items-center justify-center text-[9px] font-bold"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span className="font-mono-num">
+                  {hud.transmuteCd > 0 ? `${hud.transmuteCd}s` : isEn ? 'Trans' : 'تحويل'}
+                </span>
               </button>
               {hud.isOverworld && isCompactLandscape && (
                 <button
@@ -2032,7 +2520,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   className="min-w-[34px] min-h-[34px] px-1.5 rounded-xl border border-[#38BDF8]/45 bg-[#102036] text-[#38BDF8] flex flex-col items-center justify-center text-[9px] font-bold"
                 >
                   <MapIcon className="w-3.5 h-3.5" />
-                  <span>خريطة</span>
+                  <span>{isEn ? 'Map' : 'خريطة'}</span>
                 </button>
               )}
             </div>
@@ -2077,27 +2565,40 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             <div
               className={
                 adaptive.touchDeckLayout === 'narrow_portrait'
-                  ? 'grid grid-cols-2 gap-1'
+                  ? 'flex items-center gap-1'
                   : 'flex items-center gap-1'
               }
             >
               {mode !== 'pvp_local' && (
-                <>
+                <div
+                  className={
+                    adaptive.touchDeckLayout === 'narrow_portrait'
+                      ? 'flex flex-col gap-1 shrink-0'
+                      : 'flex items-center gap-1 shrink-0'
+                  }
+                >
                   <button
                     type="button"
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       simRef.current?.toggleCombatDeck();
                     }}
-                    style={{ minHeight: `${adaptive.skillTileHeightPx}px` }}
-                    className={`px-2 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-95 ${
+                    style={{
+                      minHeight:
+                        adaptive.touchDeckLayout === 'narrow_portrait'
+                          ? `${adaptive.skillTileHeightPx}px`
+                          : `${adaptive.skillTileHeightPx}px`,
+                    }}
+                    className={`px-1.5 sm:px-2 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-95 ${
                       hud.activeDeckIndex === 1
                         ? 'border-[#38BDF8] bg-[#102944]/95 text-[#38BDF8]'
                         : 'border-[#E6B85C]/55 bg-[#231B0E]/95 text-[#E6B85C]'
                     }`}
                   >
                     <Layers className="w-3.5 h-3.5" />
-                    <span className="text-[9px] font-bold">طقم {hud.activeDeckIndex + 1}</span>
+                    <span className="text-[9px] font-bold whitespace-nowrap">
+                      {isEn ? 'Deck' : 'طقم'} {hud.activeDeckIndex + 1}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -2107,13 +2608,22 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                       openQuickSwap();
                     }}
                     style={{ minHeight: `${adaptive.skillTileHeightPx}px` }}
-                    className="px-2 py-1 rounded-xl border border-[#E6B85C]/45 bg-[#121D34]/95 text-[#E6B85C] flex flex-col items-center justify-center gap-0.5 active:scale-95"
+                    className="px-1.5 sm:px-2 py-1 rounded-xl border border-[#E6B85C]/45 bg-[#121D34]/95 text-[#E6B85C] flex flex-col items-center justify-center gap-0.5 active:scale-95"
                   >
                     <ArrowLeftRight className="w-3.5 h-3.5" />
-                    <span className="text-[9px] font-bold">تبديل</span>
+                    <span className="text-[9px] font-bold whitespace-nowrap">
+                      {isEn ? 'Swap' : 'تبديل'}
+                    </span>
                   </button>
-                </>
+                </div>
               )}
+              <div
+                className={
+                  adaptive.touchDeckLayout === 'narrow_portrait'
+                    ? 'grid grid-cols-2 gap-1'
+                    : 'flex items-center gap-1'
+                }
+              >
               {slotPowers.map((sp, idx) => {
                 const locked = idx >= hud.unlockedSkillSlots;
                 const cd = hud.slotCooldowns[idx] || 0;
@@ -2148,15 +2658,16 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                         <Sparkles className="w-3 h-3 shrink-0" style={{ color: SKILL_ACCENTS[idx] }} />
                       )}
                       <span className={cd > 0 ? 'text-[#FBBF24] font-bold' : 'text-[#38BDF8]'}>
-                        {locked ? 'مقفلة' : cd > 0 ? `${cd}ث` : `${sp.energyCost}💧`}
+                        {locked ? (isEn ? 'Locked' : 'مقفلة') : cd > 0 ? `${cd}${isEn ? 's' : 'ث'}` : `${sp.energyCost}💧`}
                       </span>
                     </div>
                     <span className="text-[9.5px] font-bold leading-tight truncate w-full text-center">
-                      {locked ? `خانة ${idx + 1}` : sp.name}
+                      {locked ? `${isEn ? 'Slot' : 'خانة'} ${idx + 1}` : trEntity(language, sp.id, sp.name)}
                     </span>
                   </button>
                 );
               })}
+              </div>
             </div>
 
             {/* Row 2: Jump + Dodge + Guard + Heavy + Primary Attack */}
@@ -2171,7 +2682,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 className="rounded-xl bg-[#0F2438]/95 border border-cyan-400/55 text-cyan-200 flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0"
               >
                 <ArrowUp className="w-4 h-4 text-cyan-300" />
-                <span className="text-[9px] font-bold">قفز</span>
+                <span className="text-[9px] font-bold">{isEn ? 'Jump' : 'قفز'}</span>
               </button>
 
               <button
@@ -2186,7 +2697,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               >
                 <Wind className="w-3.5 h-3.5 text-[#10B981]" />
                 <span className="text-[9px] font-semibold">
-                  {hud.dodgeCd > 0 ? `${hud.dodgeCd}ث` : 'مراوغة'}
+                  {hud.dodgeCd > 0 ? `${hud.dodgeCd}${isEn ? 's' : 'ث'}` : isEn ? 'Dodge' : 'مراوغة'}
                 </span>
               </button>
 
@@ -2206,7 +2717,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 className="rounded-xl bg-[#121B2D]/95 border border-white/20 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:bg-[#22324F] shrink-0"
               >
                 <Shield className="w-3.5 h-3.5 text-[#94A3B8]" />
-                <span className="text-[9px] font-semibold">صدّ</span>
+                <span className="text-[9px] font-semibold">{isEn ? 'Guard' : 'صدّ'}</span>
               </button>
 
               <button
@@ -2217,11 +2728,13 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerPlayer1Action('heavy');
                 }}
                 style={{ minHeight: `${adaptive.actionBtnSizePx}px` }}
-                className="min-w-[46px] sm:min-w-[56px] max-w-[66px] sm:max-w-[74px] px-1.5 rounded-xl bg-[#16223A]/95 border-2 border-[#E6B85C]/65 disabled:opacity-45 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0"
+                className="min-w-[42px] sm:min-w-[56px] max-w-[58px] sm:max-w-[74px] px-1.5 rounded-xl bg-[#16223A]/95 border-2 border-[#E6B85C]/65 disabled:opacity-45 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0"
               >
                 <Zap className="w-4 h-4 text-[#E6B85C]" />
                 <span className="text-[9px] font-bold truncate w-full text-center">
-                  {hud.heavyCd > 0 ? `${hud.heavyCd}ث` : weapon.heavySkillName}
+                  {hud.heavyCd > 0
+                    ? `${hud.heavyCd}${isEn ? 's' : 'ث'}`
+                    : trHeavySkill(language, weapon.id, weapon.heavySkillName)}
                 </span>
               </button>
 
@@ -2238,7 +2751,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 className="rounded-full bg-[#E6B85C] active:bg-[#F5D076] text-[#0A0F1A] border-2 border-[#FEF3C7] font-bold flex flex-col items-center justify-center gap-0.5 shadow-lg active:scale-95 shrink-0"
               >
                 <Swords className="w-4 h-4 sm:w-5 sm:h-5" />
-                <span className="text-[9px] sm:text-[10px] font-extrabold">هجوم</span>
+                <span className="text-[9px] sm:text-[10px] font-extrabold">{isEn ? 'Attack' : 'هجوم'}</span>
               </button>
             </div>
           </div>
@@ -2254,11 +2767,11 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             transformOrigin: 'bottom center',
             bottom: useCssLandscapeRotation ? '0.5rem' : 'max(0.625rem, var(--safe-bottom))',
           }}
-          className="absolute inset-x-0 z-10 px-4 flex flex-col items-center gap-1.5 pointer-events-none"
+          className="absolute inset-x-0 z-10 px-3 sm:px-4 flex flex-col items-center gap-1.5 pointer-events-none"
         >
-          <div className="w-full max-w-6xl bg-[#090E1A]/90 border border-[#E6B85C]/30 rounded-2xl px-3 py-2 shadow-xl grid grid-cols-12 items-center gap-3">
-            {/* Right Zone (RTL Col 1-5): Active Deck + 4 Skill Status Readouts */}
-            <div className="col-span-5 flex items-center gap-1.5 min-w-0">
+          <div className="w-full max-w-6xl bg-[#090E1A]/90 border border-[#E6B85C]/30 rounded-2xl px-3 py-2 shadow-xl grid grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_auto] items-center gap-2.5">
+            {/* Start Zone: Active Deck + 4 Skill Status Readouts */}
+            <div className="flex items-center gap-1.5 min-w-0">
               {mode !== 'pvp_local' && (
                 <div className="flex flex-col gap-1 shrink-0">
                   <div
@@ -2270,9 +2783,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   >
                     <span className="flex items-center gap-1">
                       <Layers className="w-3 h-3" />
-                      طقم {hud.activeDeckIndex + 1}
+                      {isEn ? 'Deck' : 'طقم'} {hud.activeDeckIndex + 1}
                     </span>
-                    <span className="font-mono-num opacity-80">[{formatKeyCodeLabel(keyBindings.swapDeck)}]</span>
+                    <span className="font-mono-num opacity-80">[{formatKeyCodeLabel(keyBindings.swapDeck, language)}]</span>
                   </div>
                   <div
                     className={`px-2 py-0.5 rounded-md border text-[10px] font-bold flex items-center justify-between gap-1.5 whitespace-nowrap ${
@@ -2287,7 +2800,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                         {hud.swapCharges}/{hud.maxSwapCharges}
                       </span>
                     </span>
-                    <span className="font-mono-num opacity-80">[{formatKeyCodeLabel(keyBindings.quickSwap)}]</span>
+                    <span className="font-mono-num opacity-80">[{formatKeyCodeLabel(keyBindings.quickSwap, language)}]</span>
                   </div>
                 </div>
               )}
@@ -2297,7 +2810,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   const locked = idx >= hud.unlockedSkillSlots;
                   const cd = hud.slotCooldowns[idx] || 0;
                   const actionKey = (`skill${idx}`) as 'skill0' | 'skill1' | 'skill2' | 'skill3';
-                  const keyLabel = formatKeyCodeLabel(keyBindings[actionKey]);
+                  const keyLabel = formatKeyCodeLabel(keyBindings[actionKey], language);
                   const lowMana = hud.mana < sp.energyCost;
                   const overclockEmpty = sp.id === 'mind_overclock' && hud.mindOverclockUsesLeft <= 0;
                   const ready = !locked && cd <= 0 && !lowMana && !overclockEmpty;
@@ -2318,50 +2831,114 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                         {locked ? (
                           <Lock className="w-3 h-3 text-[#64748B]" />
                         ) : cd > 0 ? (
-                          <span className="text-[#FBBF24] font-bold">{cd}ث</span>
+                          <span className="text-[#FBBF24] font-bold">
+                            {cd}
+                            {isEn ? 's' : 'ث'}
+                          </span>
                         ) : sp.id === 'mind_overclock' ? (
                           <span className={overclockEmpty ? 'text-[#EF4444] font-bold' : 'text-[#22D3EE] font-bold'}>
                             {hud.mindOverclockUsesLeft}/2
                           </span>
                         ) : (
-                          <span className={lowMana ? 'text-[#FCA5A5]' : 'text-[#38BDF8]'}>{sp.energyCost}م</span>
+                          <span className={lowMana ? 'text-[#FCA5A5]' : 'text-[#38BDF8]'}>
+                            {sp.energyCost}
+                            {isEn ? ' MP' : 'م'}
+                          </span>
                         )}
                       </div>
                       <div className="text-[11px] font-bold text-[#F1F5F9] truncate mt-0.5">
-                        {locked ? 'مقفلة' : sp.name}
+                        {locked ? (isEn ? 'Locked' : 'مقفلة') : trEntity(language, sp.id, sp.name)}
                       </div>
                     </div>
                   );
                 })}
               </div>
+
+              {mode !== 'pvp_local' && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="pointer-events-auto flex flex-col gap-1 shrink-0"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      simRef.current?.triggerPlayer1Action('mana_infusion');
+                      const snap = simRef.current?.getHudSnapshot();
+                      if (snap) setHud(snap);
+                    }}
+                    title={
+                      isEn
+                        ? 'Toggle Mana Blade Infusion (+32% Elemental Hit, -6 Mana/hit)'
+                        : 'تفعيل/إيقاف شحن النصل بالمانا (+32% ضرر عنصري، -6 مانا/ضربة)'
+                    }
+                    className={`px-2 py-0.5 rounded-md border text-[10px] font-bold flex items-center justify-between gap-1.5 whitespace-nowrap cursor-pointer ${
+                      hud.manaInfusionActive
+                        ? 'bg-[#0F2A3E] text-[#38BDF8] border-[#38BDF8]/70'
+                        : 'bg-[#101829] text-[#94A3B8] border-white/15 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1">
+                      <Flame className="w-3 h-3" />
+                      {isEn ? 'Infuse' : 'شحن'}
+                    </span>
+                    <span className="font-mono-num opacity-80">
+                      [{formatKeyCodeLabel(keyBindings.manaInfusion, language)}]
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={hud.transmuteCd > 0}
+                    onClick={() => {
+                      simRef.current?.triggerPlayer1Action('transmute');
+                      const snap = simRef.current?.getHudSnapshot();
+                      if (snap) setHud(snap);
+                    }}
+                    title={
+                      isEn
+                        ? 'Transmute Mana ↔ Stamina dynamically'
+                        : 'تحويل متبادل بين المانا والستامينا فوراً'
+                    }
+                    className="px-2 py-0.5 rounded-md border border-[#C084FC]/45 bg-[#19112B] disabled:opacity-45 text-[#E9D5FF] text-[10px] font-bold flex items-center justify-between gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1">
+                      <Zap className="w-3 h-3 text-[#C084FC]" />
+                      {hud.transmuteCd > 0 ? `${hud.transmuteCd}s` : isEn ? 'Transmute' : 'تحويل'}
+                    </span>
+                    <span className="font-mono-num opacity-80">
+                      [{formatKeyCodeLabel(keyBindings.energyTransmute, language)}]
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Center Zone (RTL Col 6-9): Notifications Feed & Active Combat States */}
-            <div className="col-span-4 px-2.5 py-1.5 rounded-xl bg-[#070B14]/90 border border-white/10 flex flex-col justify-center gap-1 min-w-0">
+            {/* Center Zone: Notifications Feed & Active Combat States */}
+            <div className="px-2.5 py-1.5 rounded-xl bg-[#070B14]/90 border border-white/10 flex flex-col justify-center gap-1 min-w-0">
               <div className="flex items-center justify-between gap-2 text-[10px]">
                 <span className="flex items-center gap-1 font-bold text-[#E6B85C] shrink-0">
                   <Bell className="w-3 h-3" />
-                  <span>لوحة الإشعارات والحالات</span>
+                  <span>{isEn ? 'Status & Alerts' : 'لوحة الإشعارات والحالات'}</span>
                 </span>
                 <div className="flex items-center gap-1 overflow-hidden">
                   {hud.mindOverclockSec > 0 && (
                     <span className="px-1.5 py-0.2 rounded bg-[#0E2B38] text-[#22D3EE] border border-[#22D3EE]/50 font-mono-num font-bold whitespace-nowrap">
-                      تسريع {hud.mindOverclockSec}ث
+                      {isEn ? 'Overclock' : 'تسريع'} {hud.mindOverclockSec}
+                      {isEn ? 's' : 'ث'}
                     </span>
                   )}
                   {hud.staminaExhausted && (
                     <span className="px-1.5 py-0.2 rounded bg-[#2D1218] text-[#FCA5A5] border border-[#EF4444]/40 font-bold whitespace-nowrap">
-                      إرهاق!
+                      {isEn ? 'Exhausted!' : 'إرهاق!'}
                     </span>
                   )}
                   {hud.sprintActive && !hud.staminaExhausted && (
                     <span className="px-1.5 py-0.2 rounded bg-[#0F2438] text-[#38BDF8] font-bold whitespace-nowrap">
-                      ركض
+                      {isEn ? 'Sprint' : 'ركض'}
                     </span>
                   )}
                   {hud.lockedTargetName && (
                     <span className="px-1.5 py-0.2 rounded bg-[#291F0C] text-[#FBBF24] font-bold truncate max-w-[90px]">
-                      تثبيت: {hud.lockedTargetName}
+                      {isEn ? 'Lock' : 'تثبيت'}: {hud.lockedTargetName}
                     </span>
                   )}
                 </div>
@@ -2370,7 +2947,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               {hud.nearbyInteractable ? (
                 <div className="text-[11px] font-bold text-[#FDE68A] truncate flex items-center gap-1.5">
                   <span className="px-1.5 py-0.2 rounded bg-[#E6B85C] text-[#0A0F1A] font-mono-num text-[10px] font-extrabold shrink-0">
-                    [{formatKeyCodeLabel(keyBindings.interact)}]
+                    [{formatKeyCodeLabel(keyBindings.interact, language)}]
                   </span>
                   <span className="truncate">{hud.nearbyInteractable.label}</span>
                 </div>
@@ -2380,44 +2957,46 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     hud.bannerText ||
                     recentNotices[0] ||
                     (hud.activeMission
-                      ? `المهمة: ${hud.activeMission.title} (${hud.activeMission.progress}/${hud.activeMission.target})`
-                      : 'جاهز للمواجهة — اضغط B لتبديل المهارات أو N لتغيير الطقم')}
+                      ? `${isEn ? 'Mission' : 'المهمة'}: ${hud.activeMission.title} (${hud.activeMission.progress}/${hud.activeMission.target})`
+                      : isEn
+                        ? `Combat Ready — Press ${formatKeyCodeLabel(keyBindings.quickSwap, language)} to swap skills or ${formatKeyCodeLabel(keyBindings.swapDeck, language)} to switch deck`
+                        : 'جاهز للمواجهة — اضغط B لتبديل المهارات أو N لتغيير الطقم')}
                 </div>
               )}
             </div>
 
-            {/* Left Zone (RTL Col 10-12): Available Potions & Gadgets Readout */}
-            <div className="col-span-3 flex items-center justify-end gap-1.5 min-w-0">
+            {/* End Zone: Available Potions & Gadgets Readout */}
+            <div className="flex items-center justify-end gap-1.5 shrink-0">
               <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#0D1A16] border border-[#10B981]/30 text-[11px]">
                 <Heart className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                <span className="text-[#A7F3D0] font-semibold hidden xl:inline">شفاء</span>
+                <span className="text-[#A7F3D0] font-semibold hidden xl:inline">{isEn ? 'Heal' : 'شفاء'}</span>
                 <span className="font-mono-num font-bold text-[#10B981]">×{hud.consumables.elixir_heal}</span>
-                <span className="font-mono-num text-[9px] text-[#64748B]">[{formatKeyCodeLabel(keyBindings.potion1)}]</span>
+                <span className="font-mono-num text-[9px] text-[#64748B]">[{formatKeyCodeLabel(keyBindings.potion1, language)}]</span>
               </div>
 
               <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#0D1924] border border-[#38BDF8]/30 text-[11px]">
                 <Sparkles className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span className="text-[#BAE6FD] font-semibold hidden xl:inline">مانا</span>
+                <span className="text-[#BAE6FD] font-semibold hidden xl:inline">{isEn ? 'Mana' : 'مانا'}</span>
                 <span className="font-mono-num font-bold text-[#38BDF8]">×{hud.consumables.scroll_energy}</span>
-                <span className="font-mono-num text-[9px] text-[#64748B]">[{formatKeyCodeLabel(keyBindings.potion2)}]</span>
+                <span className="font-mono-num text-[9px] text-[#64748B]">[{formatKeyCodeLabel(keyBindings.potion2, language)}]</span>
               </div>
 
               <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#21180D] border border-[#E6B85C]/30 text-[11px]">
                 <Flame className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
-                <span className="text-[#FDE68A] font-semibold hidden xl:inline">غضب</span>
+                <span className="text-[#FDE68A] font-semibold hidden xl:inline">{isEn ? 'Fury' : 'غضب'}</span>
                 <span className="font-mono-num font-bold text-[#E6B85C]">×{hud.consumables.tonic_fury}</span>
-                <span className="font-mono-num text-[9px] text-[#64748B]">[{formatKeyCodeLabel(keyBindings.potion3)}]</span>
+                <span className="font-mono-num text-[9px] text-[#64748B]">[{formatKeyCodeLabel(keyBindings.potion3, language)}]</span>
               </div>
 
               <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#19132B] border border-[#A78BFA]/30 text-[11px]">
                 <Zap className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0" />
                 <span className="font-mono-num font-bold text-[#C4B5FD]">×{gadgetCount}</span>
-                <span className="font-mono-num text-[9px] text-[#64748B]">[{formatKeyCodeLabel(keyBindings.potion4)}]</span>
+                <span className="font-mono-num text-[9px] text-[#64748B]">[{formatKeyCodeLabel(keyBindings.potion4, language)}]</span>
               </div>
 
               {(hud.consumables.loot_elixir || 0) > 0 && (
                 <div
-                  title={CONSUMABLES.loot_elixir.name}
+                  title={trEntity(language, 'loot_elixir', CONSUMABLES.loot_elixir.name)}
                   className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#23200D] border border-[#FDE047]/35 text-[11px]"
                 >
                   <Coins className="w-3.5 h-3.5 text-[#FDE047] shrink-0" />
@@ -2429,254 +3008,197 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
           {hudConfig.widgets.controlsHint && adaptive.showDesktopShortcutLine && (
             <p className="text-[11px] text-[#94A3B8] bg-[#0B101D]/88 px-3 py-0.5 rounded border border-white/5">
-              {formatKeyCodeLabel(keyBindings.moveForward)}/{formatKeyCodeLabel(keyBindings.moveBackward)}/{formatKeyCodeLabel(keyBindings.moveLeft)}/{formatKeyCodeLabel(keyBindings.moveRight)} حركة · {formatKeyCodeLabel(keyBindings.jump)} قفز · {formatKeyCodeLabel(keyBindings.lockOn)} تثبيت · {formatKeyCodeLabel(keyBindings.swapDeck)} طقم 1↔2 · {formatKeyCodeLabel(keyBindings.quickSwap)} تبديل مهارات · 1-4 الجرعات
+              {formatKeyCodeLabel(keyBindings.moveForward, language)}/{formatKeyCodeLabel(keyBindings.moveBackward, language)}/{formatKeyCodeLabel(keyBindings.moveLeft, language)}/{formatKeyCodeLabel(keyBindings.moveRight, language)}{' '}
+              {isEn ? 'Move' : 'حركة'} · {formatKeyCodeLabel(keyBindings.jump, language)}{' '}
+              {isEn ? 'Jump' : 'قفز'} · {formatKeyCodeLabel(keyBindings.lockOn, language)}{' '}
+              {isEn ? 'Lock-On' : 'تثبيت'} · {formatKeyCodeLabel(keyBindings.swapDeck, language)}{' '}
+              {isEn ? 'Deck 1↔2' : 'طقم 1↔2'} · {formatKeyCodeLabel(keyBindings.quickSwap, language)}{' '}
+              {isEn ? 'Skill Swap' : 'تبديل مهارات'} · {formatKeyCodeLabel(keyBindings.manaInfusion, language)}{' '}
+              {isEn ? 'Mana Blade' : 'شحن النصل'} · {formatKeyCodeLabel(keyBindings.energyTransmute, language)}{' '}
+              {isEn ? 'Transmute' : 'تحويل طاقة'} · {isEn ? '1-4 Potions' : '1-4 الجرعات'}
             </p>
           )}
         </div>
       )}
 
-      {/* Overworld Fast-Travel Continent Map Modal [M] */}
+      {/* Overworld Fog-of-War Continent Map Modal [M] */}
       {showWorldMap && hud.isOverworld && !matchResult && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="absolute inset-0 z-30 bg-[#070B14]/92 flex flex-col p-2 sm:p-5 overflow-y-auto overscroll-contain"
-        >
-          <div className="m-auto w-full max-w-4xl max-h-full landscape-modal-card flex flex-col isekai-panel rounded-2xl overflow-hidden">
-            <div className="landscape-modal-header flex items-center justify-between gap-2 border-b border-white/10 p-3 sm:px-6 sm:pt-5 sm:pb-3 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <Compass className="w-5 h-5 text-[#E6B85C] shrink-0" />
-                <div className="min-w-0">
-                  <h2 className="font-display text-sm sm:text-xl font-extrabold text-[#F8FAFC] truncate">
-                    خريطة قارة إيثيريا العظمى (14,000م · بث القطاعات 100×)
-                  </h2>
-                  <p className="landscape-modal-subtitle text-[11px] sm:text-xs text-[#94A3B8] truncate">
-                    القطاع الحالي <span className="font-mono-num text-[#38BDF8]">[{hud.currentChunkKey || '0,0'}]</span> · المكتشف:{' '}
-                    <span className="font-mono-num text-[#E6B85C]">{profile.exploredChunks.length}</span> قطاعاً · انقر على حجر انتقال مفتوح للسفر الفوري.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowWorldMap(false)}
-                className="p-2 rounded-lg bg-[#16223A] hover:bg-[#223254] text-[#F1F5F9] cursor-pointer shrink-0"
-                aria-label="إغلاق الخريطة"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="landscape-modal-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-6">
-            <div className="grid grid-cols-1 lg:grid-cols-12 landscape-split-12 gap-3.5 sm:gap-5 items-start">
-              {/* Interactive Continent SVG Map (Toggle Kingdom 1400m vs Streamed Continent 14000m) */}
-              <div className="lg:col-span-6 landscape-span-5 bg-[#0A0F1A] border border-white/10 rounded-xl p-2.5 sm:p-3 flex flex-col items-center gap-2">
-                <div className="w-full flex items-center justify-between gap-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setWorldMapScope('kingdom')}
-                    className={`flex-1 py-1.5 px-2 rounded-lg font-bold border cursor-pointer ${
-                      worldMapScope === 'kingdom'
-                        ? 'system-btn-primary'
-                        : 'bg-[#0F172A] border-white/10 text-[#94A3B8]'
-                    }`}
-                  >
-                    القلب الملكي (9 أقاليم)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWorldMapScope('continent')}
-                    className={`flex-1 py-1.5 px-2 rounded-lg font-bold border cursor-pointer ${
-                      worldMapScope === 'continent'
-                        ? 'system-btn-primary'
-                        : 'bg-[#0F172A] border-white/10 text-[#94A3B8]'
-                    }`}
-                  >
-                    القارة الكاملة (14,000م)
-                  </button>
-                </div>
-
-                {worldMapScope === 'kingdom' ? (
-                  <svg viewBox="-720 -720 1440 1440" className="w-full max-w-[340px] aspect-square">
-                    <circle cx={0} cy={0} r={700} fill="#0F1829" stroke="#E6B85C" strokeOpacity={0.35} strokeWidth={8} />
-                    {OVERWORLD_MAP.regions?.map((reg) => {
-                      const discovered = profile.discoveredRegions.includes(reg.id);
-                      return (
-                        <g key={reg.id}>
-                          <circle
-                            cx={reg.x}
-                            cy={reg.z}
-                            r={reg.radius}
-                            fill={reg.color}
-                            fillOpacity={discovered ? 0.22 : 0.08}
-                            stroke={reg.color}
-                            strokeOpacity={discovered ? 0.75 : 0.28}
-                            strokeWidth={5}
-                          />
-                          <text
-                            x={reg.x}
-                            y={reg.z - reg.radius * 0.25}
-                            textAnchor="middle"
-                            fill="#F1F5F9"
-                            fontSize={36}
-                            fontWeight="700"
-                          >
-                            {reg.name}
-                          </text>
-                        </g>
-                      );
-                    })}
-                    {OVERWORLD_MAP.worldChests?.map((c) => {
-                      const opened = profile.openedWorldChests.includes(c.id);
-                      return (
-                        <rect
-                          key={c.id}
-                          x={c.x - 14}
-                          y={c.z - 14}
-                          width={28}
-                          height={28}
-                          rx={4}
-                          fill={opened ? '#475569' : '#E6B85C'}
-                          opacity={opened ? 0.45 : 0.95}
-                        />
-                      );
-                    })}
-                    {OVERWORLD_MAP.worldWaystones?.map((ws) => (
-                      <circle
-                        key={ws.id}
-                        cx={ws.x}
-                        cy={ws.z}
-                        r={20}
-                        fill={ws.color}
-                        stroke="#FFFFFF"
-                        strokeWidth={5}
-                      />
-                    ))}
-                    <circle cx={hud.playerX} cy={hud.playerZ} r={26} fill="#38BDF8" fillOpacity={0.28} />
-                    <circle cx={hud.playerX} cy={hud.playerZ} r={14} fill="#F8FAFC" stroke="#E6B85C" strokeWidth={6} />
-                  </svg>
-                ) : (
-                  <svg viewBox="-7150 -7150 14300 14300" className="w-full max-w-[340px] aspect-square">
-                    <circle cx={0} cy={0} r={7000} fill="#09101E" stroke="#38BDF8" strokeOpacity={0.45} strokeWidth={70} />
-                    <circle cx={0} cy={0} r={4200} fill="none" stroke="#94A3B8" strokeOpacity={0.2} strokeWidth={40} strokeDasharray="180 180" />
-                    <circle cx={0} cy={0} r={700} fill="#14233C" fillOpacity={0.65} stroke="#E6B85C" strokeOpacity={0.7} strokeWidth={45} />
-                    {profile.exploredChunks.map((key) => {
-                      const [cxStr, czStr] = key.split(',');
-                      const cx = Number(cxStr) * CHUNK_SIZE;
-                      const cz = Number(czStr) * CHUNK_SIZE;
-                      if (!Number.isFinite(cx) || !Number.isFinite(cz)) return null;
-                      return (
-                        <rect
-                          key={`chk_${key}`}
-                          x={cx - CHUNK_SIZE / 2}
-                          y={cz - CHUNK_SIZE / 2}
-                          width={CHUNK_SIZE}
-                          height={CHUNK_SIZE}
-                          fill="#38BDF8"
-                          fillOpacity={0.28}
-                          stroke="#38BDF8"
-                          strokeOpacity={0.55}
-                          strokeWidth={16}
-                        />
-                      );
-                    })}
-                    {WORLD_EVENT_ZONES.map((ez) => {
-                      const done = profile.completedWorldEventIds.includes(ez.id);
-                      return (
-                        <g key={`ez_${ez.id}`}>
-                          <circle
-                            cx={ez.x}
-                            cy={ez.z}
-                            r={Math.max(220, ez.radius)}
-                            fill={done ? '#475569' : ez.color}
-                            fillOpacity={done ? 0.08 : 0.2}
-                            stroke={done ? '#64748B' : '#38BDF8'}
-                            strokeWidth={45}
-                            strokeDasharray="110 70"
-                          />
-                        </g>
-                      );
-                    })}
-                    {SECRET_WORLD_BOSSES.map((sb) => {
-                      const defeated = profile.defeatedSecretBossIds.includes(sb.id);
-                      return (
-                        <rect
-                          key={`sb_${sb.id}`}
-                          x={sb.x - 165}
-                          y={sb.z - 165}
-                          width={330}
-                          height={330}
-                          transform={`rotate(45 ${sb.x} ${sb.z})`}
-                          fill={defeated ? '#475569' : '#A855F7'}
-                          stroke={defeated ? '#64748B' : '#FDE68A'}
-                          strokeWidth={48}
-                          opacity={defeated ? 0.55 : 1}
-                        />
-                      );
-                    })}
-                    <circle cx={hud.playerX} cy={hud.playerZ} r={320} fill="#E6B85C" fillOpacity={0.28} />
-                    <circle cx={hud.playerX} cy={hud.playerZ} r={140} fill="#F8FAFC" stroke="#E6B85C" strokeWidth={55} />
-                  </svg>
-                )}
-
-                <div className="flex flex-wrap justify-center gap-3 text-[11px] text-[#CBD5E1] pt-1">
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#F8FAFC] border border-[#E6B85C]" /> موقعك الحالي
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-[#38BDF8]" /> قطاع مُستكشَف
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-[#E6B85C]" /> صندوق كنز
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rotate-45 bg-[#A855F7] border border-[#FDE68A]" /> زعيم سري
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full border-2 border-[#38BDF8]" /> منطقة حدث
-                  </span>
-                </div>
-              </div>
-
-              {/* 9 Waystones Fast Travel Grid */}
-              <div className="lg:col-span-6 landscape-span-7 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {OVERWORLD_MAP.worldWaystones?.map((ws) => {
-                  const unlocked =
-                    ws.regionId === 'haven_village' || profile.discoveredRegions.includes(ws.regionId);
-                  return (
-                    <button
-                      key={ws.id}
-                      type="button"
-                      disabled={!unlocked}
-                      onClick={() => {
-                        simRef.current?.teleportPlayer(ws.x, ws.z, ws.name);
-                        setShowWorldMap(false);
-                      }}
-                      className={`p-3 rounded-xl border text-right transition-colors flex items-center justify-between gap-2 ${
-                        unlocked
-                          ? 'bg-[#101A2F] hover:bg-[#192847] border-[#E6B85C]/30 cursor-pointer'
-                          : 'bg-[#0C1220] border-white/5 opacity-55 cursor-not-allowed'
-                      }`}
-                    >
-                      <div className="space-y-0.5">
-                        <div className="font-display text-sm font-bold text-[#F1F5F9]">
-                          {ws.name}
-                        </div>
-                        <div className="text-[11px] text-[#94A3B8]">
-                          {unlocked ? 'متاح للانتقال الفوري' : 'استكشف الإقليم لفتح الحجر'}
-                        </div>
-                      </div>
-                      <Sparkles className="w-4 h-4 shrink-0" style={{ color: unlocked ? ws.color : '#64748B' }} />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            </div>
-          </div>
-        </div>
+        <WorldMapModal
+          open
+          onClose={() => setShowWorldMap(false)}
+          profile={profile}
+          language={language}
+          playerX={hud.playerX}
+          playerZ={hud.playerZ}
+          currentChunkKey={hud.currentChunkKey}
+          cartographyActive={hud.cartographyActive}
+          inCombat
+          onToggleCartography={(next) => {
+            const target = next ?? !hud.cartographyActive;
+            simRef.current?.setCartographyActive(target);
+          }}
+          onTeleportWaystone={(x, z, label) => {
+            simRef.current?.teleportPlayer(x, z, label);
+            setShowWorldMap(false);
+          }}
+          onAddMapPin={(pin) => onAddMapPin?.(pin)}
+          onUpdateMapPin={(id, patch) => onUpdateMapPin?.(id, patch)}
+          onDeleteMapPin={(id) => onDeleteMapPin?.(id)}
+        />
       )}
 
+      {/* Dual Storage Modal: Physical Bag (0 Mana) vs Spatial Storage Skill */}
+      {showStorageModal && !matchResult && onTransferStorageItem && (
+        <StorageAndBagModal
+          open
+          onClose={() => setShowStorageModal(false)}
+          profile={profile}
+          language={language}
+          inCombat
+          inSafeCity={Boolean(hud.inSafeCity)}
+          onTransferItem={onTransferStorageItem}
+          onUpgradeSpatial={hud.inSafeCity ? onUpgradeSpatialStorage : undefined}
+          onRequestSpatialOpenInCombat={() =>
+            simRef.current?.consumeSpatialMana(12, isEn ? 'Open Spatial Rift' : 'فتح المخزن الفراغي') ?? false
+          }
+          onRequestSpatialTransferInCombat={() =>
+            simRef.current?.consumeSpatialMana(4, isEn ? 'Spatial Item Transfer' : 'نقل غرض فراغي') ?? false
+          }
+        />
+      )}
+
+      {/* Enterable Safe City Building Interior Modal */}
+      {activeBuildingId && !matchResult && (
+        <BuildingInteriorModal
+          building={WORLD_BUILDINGS.find((b) => b.id === activeBuildingId) || null}
+          profile={profile}
+          language={language}
+          onClose={() => setActiveBuildingId(null)}
+          onRestAtInn={onRestAtInn}
+          onPlayerFullRestore={() => simRef.current?.restorePlayerFull()}
+          onBuyDungeonSeal={onBuyDungeonSeal}
+          onUnlockCompanion={onUnlockCompanion}
+          onSelectCompanionArchetype={onSelectCompanionArchetype}
+          onUpgradeCompanionBond={onUpgradeCompanionBond}
+          onSetCompanionOrder={onSetCompanionOrder}
+          onAcceptNpcJob={onAcceptNpcJob}
+          onCompleteNpcJob={onCompleteNpcJob}
+          onSellAllResources={onSellAllResources}
+          onUpgradeWeapon={onUpgradeWeapon}
+          onCraftRecipe={onCraftRecipe}
+          onBuyOrEquipPhysicalBag={onBuyOrEquipPhysicalBag}
+          onBuyConsumable={onBuyConsumable}
+          onOpenStorage={() => setShowStorageModal(true)}
+          onUpgradeSpatialStorage={onUpgradeSpatialStorage}
+        />
+      )}
+
+      {/* Physical 3D World Temple Blessing Altar Modal */}
+      {activeTempleId && !matchResult && (() => {
+        const temple = WORLD_TEMPLES.find((t) => t.id === activeTempleId);
+        if (!temple) return null;
+        const status = checkTempleQualification(
+          temple,
+          profile.level,
+          profile.avatar.stats,
+          profile.claimedTemples,
+          language
+        );
+        const bonusText = Object.entries(temple.rewardStatBonus)
+          .map(([k, v]) => `+${v} ${k.toUpperCase()}`)
+          .join(' · ');
+        return (
+          <div
+            dir={isEn ? 'ltr' : 'rtl'}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute inset-0 z-35 bg-[#060A14]/94 flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+          >
+            <div className="w-full max-w-lg isekai-panel rounded-2xl border border-[#E6B85C]/45 overflow-hidden shadow-2xl">
+              <div className="p-4 sm:px-6 border-b border-white/10 bg-[#0A1120] flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: temple.accentColor }}>
+                    <Sparkles className="w-4 h-4" />
+                    <span>{isEn ? 'Sacred Trial Temple' : 'معبد الاختبار والبركة'}</span>
+                  </div>
+                  <h2 className="font-display text-lg sm:text-xl font-extrabold text-[#F8FAFC] mt-0.5">
+                    {isEn ? temple.nameEn : temple.nameAr}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTempleId(null)}
+                  className="p-2 rounded-lg bg-[#16223A] hover:bg-[#223254] text-[#F1F5F9] cursor-pointer"
+                  aria-label={isEn ? 'Close' : 'إغلاق'}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 sm:p-6 space-y-4">
+                <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
+                  {isEn ? temple.loreEn : temple.loreAr}
+                </p>
+
+                <div className="p-3.5 rounded-xl bg-[#0B1222] border border-white/10 space-y-1.5 text-xs">
+                  <div className="font-bold text-[#E6B85C]">
+                    {isEn ? 'Blessing Reward:' : 'مكافأة البركة (مرة واحدة):'}
+                  </div>
+                  <div className="font-mono-num font-bold text-[#34D399]">
+                    {bonusText} · +{temple.rewardGold}G · +{temple.rewardMarks}M ·{' '}
+                    {isEn ? temple.rewardTitleEn : temple.rewardTitleAr}
+                  </div>
+                </div>
+
+                {!status.alreadyClaimed && status.missing.length > 0 && (
+                  <div className="p-3 rounded-xl bg-[#2A1419] border border-[#EF4444]/40 text-xs font-bold text-[#FCA5A5]">
+                    {isEn ? 'Missing Requirements:' : 'الشروط الناقصة لنيل البركة:'}{' '}
+                    {status.missing.join(' · ')}
+                  </div>
+                )}
+
+                {templeModalNotice && (
+                  <div className="p-3 rounded-xl bg-[#0F2438] border border-[#38BDF8]/40 text-xs font-bold text-[#7DD3FC]">
+                    {templeModalNotice}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!status.qualified || status.alreadyClaimed || !onClaimTempleBlessing}
+                  onClick={() => {
+                    if (!onClaimTempleBlessing) return;
+                    const res = onClaimTempleBlessing(temple.id);
+                    setTempleModalNotice(res.message);
+                    if (res.ok) {
+                      simRef.current?.restorePlayerFull();
+                    }
+                  }}
+                  className={`w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-black cursor-pointer ${
+                    status.alreadyClaimed
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 cursor-default'
+                      : status.qualified
+                      ? 'system-btn-primary'
+                      : 'bg-white/5 text-[#64748B] cursor-not-allowed'
+                  }`}
+                >
+                  {status.alreadyClaimed
+                    ? isEn ? 'Temple Blessing Already Claimed' : 'نلت بركة هذا المعبد بالفعل'
+                    : status.qualified
+                    ? isEn ? 'Claim Temple Blessing & Restore Full Vitality' : 'نيل بركة المعبد وتجديد الحيوية الكاملة'
+                    : isEn ? 'Prove Attributes Before Returning' : 'طوّر سماتك أولاً ثم عُد للمعبد'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Peaceful NPC Work & Economy Modal */}
-      {activeNpcDef && !matchResult && (
+      {activeNpcDef && !matchResult && (() => {
+        const npcDisplayName = trEntity(language, activeNpcDef.id, activeNpcDef.name);
+        const npcTitle = trTitleLabel(language, activeNpcDef.title);
+        const npcService = trNpcService(language, activeNpcDef.id, activeNpcDef.serviceLabel);
+        const npcLine = trNpcLine(language, activeNpcDef.id, activeNpcDef.lines[0]);
+        return (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute inset-0 z-30 bg-[#070B14]/92 flex flex-col p-2 sm:p-6 overflow-y-auto overscroll-contain"
@@ -2686,20 +3208,22 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               <div>
                 <div className="flex items-center gap-2 text-xs font-bold" style={{ color: activeNpcDef.accentColor }}>
                   <Briefcase className="w-4 h-4" />
-                  <span>{activeNpcDef.title}</span>
+                  <span>{npcTitle}</span>
                 </div>
                 <h2 className="font-display text-lg sm:text-xl font-extrabold text-[#F8FAFC] mt-0.5">
-                  {activeNpcDef.name}
+                  {npcDisplayName}
                 </h2>
                 <p className="landscape-modal-subtitle text-xs text-[#10B981] mt-1">
-                  تم شفاء 25% من صحتك واستعادة طاقتك الكاملة عبر {activeNpcDef.name} ({activeNpcDef.serviceLabel})
+                  {isEn
+                    ? `Restored 25% HP and full Mana via ${npcDisplayName} (${npcService})`
+                    : `تم شفاء 25% من صحتك واستعادة طاقتك الكاملة عبر ${npcDisplayName} (${npcService})`}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveNpcId(null)}
                 className="p-2 rounded-lg bg-[#16223A] hover:bg-[#223254] text-[#F1F5F9] cursor-pointer shrink-0"
-                aria-label="إغلاق النافذة"
+                aria-label={isEn ? 'Close Window' : 'إغلاق النافذة'}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2707,7 +3231,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
             <div className="landscape-modal-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 sm:p-6 space-y-4 sm:space-y-5">
             <div className="p-3.5 rounded-xl bg-[#0C1322] border border-white/10 text-xs sm:text-sm text-[#E2E8F0] leading-relaxed">
-              «{activeNpcDef.lines[0]}»
+              {isEn ? `"${npcLine}"` : `«${npcLine}»`}
             </div>
 
             {npcNotice && (
@@ -2719,7 +3243,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             {/* NPC Contracts */}
             <div className="space-y-2.5">
               <h3 className="font-display text-sm font-bold text-[#E6B85C]">
-                عقود العمل المتاحة لدى {activeNpcDef.name}
+                {isEn ? `Available Guild Contracts from ${npcDisplayName}` : `عقود العمل المتاحة لدى ${npcDisplayName}`}
               </h3>
               {activeNpcJobs.map((job) => {
                 const state = profile.activeNpcJobs[job.id];
@@ -2733,16 +3257,20 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     className="p-4 rounded-xl bg-[#101829] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="space-y-1">
-                      <div className="font-display text-sm font-bold text-[#F1F5F9]">{job.title}</div>
-                      <p className="text-xs text-[#94A3B8]">{job.description}</p>
+                      <div className="font-display text-sm font-bold text-[#F1F5F9]">
+                        {trEntity(language, job.id, job.title)}
+                      </div>
+                      <p className="text-xs text-[#94A3B8]">{trDesc(language, job.id, job.description)}</p>
                       <div className="text-xs font-mono-num text-[#CBD5E1]">
-                        التقدم: <strong className="text-[#38BDF8]">{progress}/{job.target}</strong> · المكافأة: +{job.rewardGold} ذهب · +{job.rewardGems} جوهرة · +{job.rewardGuildMarks} وسام نقابة
+                        {isEn ? 'Progress' : 'التقدم'}: <strong className="text-[#38BDF8]">{progress}/{job.target}</strong> ·{' '}
+                        {isEn ? 'Reward' : 'المكافأة'}: +{job.rewardGold} {isEn ? 'Gold' : 'ذهب'} · +{job.rewardGems}{' '}
+                        {isEn ? 'Gems' : 'جوهرة'} · +{job.rewardGuildMarks} {isEn ? 'Guild Marks' : 'وسام نقابة'}
                       </div>
                     </div>
                     <div className="shrink-0">
                       {isCompleted ? (
                         <span className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#10B981] bg-[#132924] rounded-lg">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> مكتمل
+                          <CheckCircle2 className="w-3.5 h-3.5" /> {isEn ? 'Completed' : 'مكتمل'}
                         </span>
                       ) : canComplete ? (
                         <button
@@ -2753,11 +3281,11 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                           }}
                           className="px-4 py-2 text-xs font-bold text-[#0A0F1A] bg-[#E6B85C] hover:bg-[#F5D076] rounded-lg cursor-pointer"
                         >
-                          تسليم العقد والمكافأة
+                          {isEn ? 'Claim Reward' : 'تسليم العقد والمكافأة'}
                         </button>
                       ) : isAccepted ? (
                         <span className="px-3 py-1.5 text-xs font-semibold text-[#38BDF8] bg-[#102036] rounded-lg inline-block">
-                          عقد نشط
+                          {isEn ? 'Active Contract' : 'عقد نشط'}
                         </span>
                       ) : (
                         <button
@@ -2768,7 +3296,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                           }}
                           className="px-4 py-2 text-xs font-bold text-[#F1F5F9] bg-[#182640] hover:bg-[#23375C] border border-[#E6B85C]/30 rounded-lg cursor-pointer"
                         >
-                          قبول العقد
+                          {isEn ? 'Accept Contract' : 'قبول العقد'}
                         </button>
                       )}
                     </div>
@@ -2781,9 +3309,11 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div className="p-3.5 rounded-xl bg-[#0D1422] border border-white/10 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#F1F5F9]">بيع مواردك للنقابة</span>
+                  <span className="font-bold text-[#F1F5F9]">
+                    {isEn ? 'Sell Gathered Resources' : 'بيع مواردك للنقابة'}
+                  </span>
                   <span className="font-mono-num text-[#10B981]">
-                    شاراتك: {profile.guildMarks}
+                    {isEn ? 'Marks' : 'شاراتك'}: {profile.guildMarks}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono-num text-center">
@@ -2796,7 +3326,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     }}
                     className="p-2 rounded bg-[#142034] disabled:opacity-40 text-[#CBD5E1] hover:text-white cursor-pointer"
                   >
-                    أعشاب ({profile.gatheredResources.herb})
+                    {isEn ? 'Herbs' : 'أعشاب'} ({profile.gatheredResources.herb})
                   </button>
                   <button
                     type="button"
@@ -2807,7 +3337,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     }}
                     className="p-2 rounded bg-[#142034] disabled:opacity-40 text-[#CBD5E1] hover:text-white cursor-pointer"
                   >
-                    خام ({profile.gatheredResources.ore})
+                    {isEn ? 'Ore' : 'خام'} ({profile.gatheredResources.ore})
                   </button>
                   <button
                     type="button"
@@ -2818,7 +3348,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     }}
                     className="p-2 rounded bg-[#142034] disabled:opacity-40 text-[#CBD5E1] hover:text-white cursor-pointer"
                   >
-                    بلور ({profile.gatheredResources.crystal})
+                    {isEn ? 'Crystal' : 'بلور'} ({profile.gatheredResources.crystal})
                   </button>
                 </div>
                 <button
@@ -2829,12 +3359,14 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   }}
                   className="w-full py-2 text-xs font-bold text-[#0A0F1A] bg-[#10B981] hover:bg-[#34D399] rounded-lg cursor-pointer"
                 >
-                  بيع كل الموارد مقابل شارات
+                  {isEn ? 'Sell All Resources for Marks' : 'بيع كل الموارد مقابل شارات'}
                 </button>
               </div>
 
               <div className="p-3.5 rounded-xl bg-[#0D1422] border border-white/10 space-y-2">
-                <div className="text-xs font-bold text-[#F1F5F9]">استبدال شارات النقابة</div>
+                <div className="text-xs font-bold text-[#F1F5F9]">
+                  {isEn ? 'Guild Marks Exchange' : 'استبدال شارات النقابة'}
+                </div>
                 <div className="grid grid-cols-1 gap-1.5 text-xs">
                   <button
                     type="button"
@@ -2845,9 +3377,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     className="py-1.5 px-3 rounded bg-[#16223A] hover:bg-[#203050] flex items-center justify-between cursor-pointer"
                   >
                     <span className="flex items-center gap-1.5 text-[#E6B85C]">
-                      <Coins className="w-3.5 h-3.5" /> +300 ذهب
+                      <Coins className="w-3.5 h-3.5" /> +300 {isEn ? 'Gold' : 'ذهب'}
                     </span>
-                    <span className="font-mono-num text-[#94A3B8]">20 وسام</span>
+                    <span className="font-mono-num text-[#94A3B8]">20 {isEn ? 'Marks' : 'وسام'}</span>
                   </button>
                   <button
                     type="button"
@@ -2858,9 +3390,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     className="py-1.5 px-3 rounded bg-[#16223A] hover:bg-[#203050] flex items-center justify-between cursor-pointer"
                   >
                     <span className="flex items-center gap-1.5 text-[#38BDF8]">
-                      <Gem className="w-3.5 h-3.5" /> +12 جوهرة
+                      <Gem className="w-3.5 h-3.5" /> +12 {isEn ? 'Gems' : 'جوهرة'}
                     </span>
-                    <span className="font-mono-num text-[#94A3B8]">30 وسام</span>
+                    <span className="font-mono-num text-[#94A3B8]">30 {isEn ? 'Marks' : 'وسام'}</span>
                   </button>
                   <button
                     type="button"
@@ -2871,9 +3403,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     className="py-1.5 px-3 rounded bg-[#16223A] hover:bg-[#203050] flex items-center justify-between cursor-pointer"
                   >
                     <span className="flex items-center gap-1.5 text-[#C084FC]">
-                      <Gift className="w-3.5 h-3.5" /> صندوق أسطوري
+                      <Gift className="w-3.5 h-3.5" /> {isEn ? 'Mythic Chest' : 'صندوق أسطوري'}
                     </span>
-                    <span className="font-mono-num text-[#94A3B8]">65 وسام</span>
+                    <span className="font-mono-num text-[#94A3B8]">65 {isEn ? 'Marks' : 'وسام'}</span>
                   </button>
                 </div>
               </div>
@@ -2881,7 +3413,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Live In-Game Chat Drawer */}
       {showChatDrawer && !matchResult && onSendChat && (
@@ -2890,6 +3423,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
           className="absolute inset-0 z-30 bg-[#070B14]/88 flex flex-col p-2.5 sm:p-5 overflow-y-auto overscroll-contain"
         >
           <SystemChatPanel
+            language={language}
             playerName={profile.avatar.name}
             playerRating={profile.rating}
             connected={chatConnected}
@@ -2898,6 +3432,12 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             worldMessages={worldMessages}
             roomMessages={roomMessages}
             onSendChat={onSendChat}
+            manaCostPerSend={WORLD_MANA_STAMINA_LAWS.whisperCrystalManaCost}
+            currentMana={hud.mana}
+            inSafeCity={Boolean(hud.inSafeCity)}
+            onBeforeSend={() =>
+              simRef.current?.consumeManaForWhisperCrystal(WORLD_MANA_STAMINA_LAWS.whisperCrystalManaCost) ?? true
+            }
             compact
             onClose={() => setShowChatDrawer(false)}
           />
@@ -2911,9 +3451,13 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
           className="absolute inset-0 z-30 bg-[#0A0F1A]/90 flex flex-col p-2.5 sm:p-4 overflow-y-auto overscroll-contain"
         >
           <div className="m-auto w-full max-w-sm max-h-full overflow-y-auto overscroll-contain system-window rounded-2xl p-4 sm:p-6 space-y-3 sm:space-y-4 text-center">
-            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F8FAFC]">اللعبة متوقفة مؤقتاً</h2>
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F8FAFC]">
+              {isEn ? 'Game Paused' : 'اللعبة متوقفة مؤقتاً'}
+            </h2>
             <p className="text-xs text-[#94A3B8]">
-              يمكنك التحويل بين وضع الهاتف والحاسوب، تفعيل الوضع الأفقي، تبديل مظهر النظام، أو تعديل جودة الأداء.
+              {isEn
+                ? 'Switch between mobile and desktop controls, toggle landscape mode, change system theme, or adjust quality.'
+                : 'يمكنك التحويل بين وضع الهاتف والحاسوب، تفعيل الوضع الأفقي، تبديل مظهر النظام، أو تعديل جودة الأداء.'}
             </p>
             <div className="flex flex-col gap-2">
               <button
@@ -2921,8 +3465,32 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 onClick={togglePause}
                 className="w-full py-2 sm:py-2.5 text-sm font-bold system-btn-primary rounded-xl cursor-pointer"
               >
-                استئناف المغامرة
+                {isEn ? 'Resume Adventure' : 'استئناف المغامرة'}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPaused(false);
+                  setShowStorageModal(true);
+                }}
+                className="w-full py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-[#E6B85C] bg-[#1B1726] hover:bg-[#2A2240] border border-[#E6B85C]/35 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Backpack className="w-4 h-4 shrink-0" />
+                <span>{isEn ? 'Physical Bag & Spatial Storage' : 'الحقيبة المادية والمخزن الفراغي'}</span>
+              </button>
+              {hud.isOverworld && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaused(false);
+                    setShowWorldMap(true);
+                  }}
+                  className="w-full py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-[#38BDF8] bg-[#102036] hover:bg-[#183052] border border-[#38BDF8]/35 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <MapIcon className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Continent Map & Cartography' : 'خريطة القارة ومهارة الرسم'}</span>
+                </button>
+              )}
               {onToggleSystemTheme && (
                 <button
                   type="button"
@@ -2931,7 +3499,14 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 >
                   <Palette className="w-4 h-4" style={{ color: 'var(--sys-primary)' }} />
                   <span>
-                    تبديل السمة: {systemTheme === 'royal_cyan' ? 'النظام الملكي' : 'الهاوية البنفسجية'}
+                    {isEn ? 'Theme' : 'تبديل السمة'}:{' '}
+                    {systemTheme === 'royal_cyan'
+                      ? isEn
+                        ? 'Royal System'
+                        : 'النظام الملكي'
+                      : isEn
+                        ? 'Void Violet'
+                        : 'الهاوية البنفسجية'}
                   </span>
                 </button>
               )}
@@ -2940,14 +3515,24 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 onClick={() => setSessionNonce((n) => n + 1)}
                 className="w-full py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-[#F1F5F9] bg-[#16223A] hover:bg-[#203050] border border-white/10 rounded-xl cursor-pointer"
               >
-                إعادة البدء
+                {isEn ? 'Restart Match' : 'إعادة البدء'}
               </button>
+              {launchedFromWorld && onReturnToWorld && (
+                <button
+                  type="button"
+                  onClick={onReturnToWorld}
+                  className="w-full py-2 sm:py-2.5 text-xs sm:text-sm font-bold text-[#6EE7B7] bg-[#102922] hover:bg-[#163A30] border border-[#10B981]/40 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Compass className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Return to Etheria World' : 'العودة إلى عالم إيثيريا'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onExit}
                 className="w-full py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-[#FCA5A5] bg-[#24131A] hover:bg-[#351B22] border border-[#EF4444]/30 rounded-xl cursor-pointer"
               >
-                العودة إلى القائمة الرئيسية
+                {isEn ? 'Return to Notifications Hub' : 'العودة إلى مركز الإشعارات'}
               </button>
             </div>
           </div>
@@ -2963,45 +3548,67 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
           <div className="m-auto w-full max-w-lg max-h-full overflow-y-auto overscroll-contain isekai-panel rounded-2xl p-4 sm:p-7 space-y-4 sm:space-y-5">
             <div className="text-center space-y-1.5">
               <p className="text-xs font-semibold text-[#E6B85C]">
-                {displayMap.name} · المدة{' '}
-                <span className="font-mono-num">{matchResult.durationSec}ث</span>
+                {trEntity(language, displayMap.id, displayMap.name)} · {isEn ? 'Duration' : 'المدة'}{' '}
+                <span className="font-mono-num">{matchResult.durationSec}{isEn ? 's' : 'ث'}</span>
               </p>
               <h2 className="font-display text-3xl font-extrabold text-[#F8FAFC]">
-                {matchResult.victory ? 'انتصار مستحق!' : 'انتهت المعركة'}
+                {matchResult.victory
+                  ? isEn
+                    ? 'Glorious Victory!'
+                    : 'انتصار مستحق!'
+                  : isEn
+                  ? 'Battle Concluded'
+                  : 'انتهت المعركة'}
               </h2>
+              {matchResult.victory && (matchResult.starsEarned || 0) > 0 && (
+                <div className="flex items-center justify-center gap-1.5 pt-1">
+                  {[1, 2, 3].map((st) => (
+                    <Star
+                      key={st}
+                      className={`w-6 h-6 ${
+                        st <= (matchResult.starsEarned || 0)
+                          ? 'text-[#FACC15] fill-[#FACC15]'
+                          : 'text-[#334155]'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
               {matchResult.mode === 'pvp_local' && (
                 <p className="text-sm text-[#9AA6B8]">
-                  النتيجة النهائية: اللاعب 1 ({matchResult.p1Score}) — ({matchResult.p2Score}) اللاعب 2
+                  {isEn
+                    ? `Final Score: Player 1 (${matchResult.p1Score}) — (${matchResult.p2Score}) Player 2`
+                    : `النتيجة النهائية: اللاعب 1 (${matchResult.p1Score}) — (${matchResult.p2Score}) اللاعب 2`}
                 </p>
               )}
               {(matchResult.missionsDone || 0) > 0 && (
                 <p className="text-xs text-[#38BDF8] font-semibold">
-                  مهام ميدانية منجزة داخل الخريطة: {matchResult.missionsDone}
+                  {isEn ? 'Field Missions Completed' : 'مهام ميدانية منجزة داخل الخريطة'}: {matchResult.missionsDone}
                 </p>
               )}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
               <div className="p-3 rounded-lg bg-[#10141C] border border-white/5">
-                <div className="text-[11px] text-[#8F9BAE]">المهزومون</div>
+                <div className="text-[11px] text-[#8F9BAE]">{isEn ? 'Kills' : 'المهزومون'}</div>
                 <div className="font-mono-num text-lg font-bold text-[#F2F4F8] mt-0.5">
                   {matchResult.kills}
                 </div>
               </div>
               <div className="p-3 rounded-lg bg-[#10141C] border border-white/5">
-                <div className="text-[11px] text-[#8F9BAE]">أعلى كومبو</div>
+                <div className="text-[11px] text-[#8F9BAE]">{isEn ? 'Best Combo' : 'أعلى كومبو'}</div>
                 <div className="font-mono-num text-lg font-bold text-[#F59E0B] mt-0.5">
                   {matchResult.maxCombo}x
                 </div>
               </div>
               <div className="p-3 rounded-lg bg-[#10141C] border border-white/5">
-                <div className="text-[11px] text-[#8F9BAE]">الضرر الكلي</div>
+                <div className="text-[11px] text-[#8F9BAE]">{isEn ? 'Total Damage' : 'الضرر الكلي'}</div>
                 <div className="font-mono-num text-lg font-bold text-[#F2F4F8] mt-0.5">
                   {matchResult.damageDealt}
                 </div>
               </div>
               <div className="p-3 rounded-lg bg-[#10141C] border border-white/5">
-                <div className="text-[11px] text-[#8F9BAE]">الموجة</div>
+                <div className="text-[11px] text-[#8F9BAE]">{isEn ? 'Wave' : 'الموجة'}</div>
                 <div className="font-mono-num text-lg font-bold text-[#38BDF8] mt-0.5">
                   {matchResult.waveReached}
                 </div>
@@ -3010,22 +3617,22 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
             <div className="p-4 rounded-lg bg-[#1A212C] border border-[#E59A24]/30 flex flex-wrap items-center justify-around gap-3 text-sm">
               <div>
-                <span className="text-[#8F9BAE]">الذهب: </span>
+                <span className="text-[#8F9BAE]">{isEn ? 'Gold' : 'الذهب'}: </span>
                 <strong className="font-mono-num text-[#F59E0B]">+{matchResult.goldEarned}</strong>
               </div>
               <div>
-                <span className="text-[#8F9BAE]">الخبرة: </span>
+                <span className="text-[#8F9BAE]">{isEn ? 'XP' : 'الخبرة'}: </span>
                 <strong className="font-mono-num text-[#10B981]">+{matchResult.xpEarned} XP</strong>
               </div>
               {matchResult.gemsEarned > 0 && (
                 <div>
-                  <span className="text-[#8F9BAE]">الجواهر: </span>
+                  <span className="text-[#8F9BAE]">{isEn ? 'Gems' : 'الجواهر'}: </span>
                   <strong className="font-mono-num text-[#38BDF8]">+{matchResult.gemsEarned}</strong>
                 </div>
               )}
               {matchResult.ratingDelta !== 0 && (
                 <div>
-                  <span className="text-[#8F9BAE]">التصنيف: </span>
+                  <span className="text-[#8F9BAE]">{isEn ? 'Rating' : 'التصنيف'}: </span>
                   <strong
                     className={`font-mono-num ${
                       matchResult.ratingDelta > 0 ? 'text-[#10B981]' : 'text-[#F87171]'
@@ -3037,20 +3644,30 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setSessionNonce((n) => n + 1)}
-                className="flex-1 py-3 text-sm font-bold text-[#0D1015] bg-[#E59A24] hover:bg-[#F59E0B] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                className="flex-1 min-w-[120px] py-3 text-sm font-bold text-[#0D1015] bg-[#E59A24] hover:bg-[#F59E0B] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
-                لعب مجدداً
+                {isEn ? 'Play Again' : 'لعب مجدداً'}
               </button>
+              {launchedFromWorld && onReturnToWorld && (
+                <button
+                  type="button"
+                  onClick={onReturnToWorld}
+                  className="flex-1 min-w-[150px] py-3 px-4 text-sm font-bold text-[#06101E] bg-[#34D399] hover:bg-[#6EE7B7] rounded-lg transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Compass className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Return to Etheria' : 'العودة لعالم إيثيريا'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onExit}
-                className="flex-1 py-3 text-sm font-semibold text-[#F2F4F8] bg-[#1D2533] hover:bg-[#283244] border border-white/10 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                className="flex-1 min-w-[120px] py-3 text-sm font-semibold text-[#F2F4F8] bg-[#1D2533] hover:bg-[#283244] border border-white/10 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
-                العودة إلى الساحة
+                {isEn ? 'Command Hub' : 'مركز الإشعارات'}
               </button>
             </div>
           </div>
@@ -3080,11 +3697,17 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-display text-sm sm:text-lg font-extrabold text-[#F8FAFC] truncate">
-                      التبديل التكتيكي للمهارات
+                      {isEn ? 'Tactical Skill Swap' : 'التبديل التكتيكي للمهارات'}
                     </h2>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold font-mono-num bg-[#0F2438] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0">
                       <Clock className="w-3 h-3" />
-                      {mode === 'pvp_online' ? 'زمن حقيقي 100%' : 'تباطؤ تكتيكي 4%'}
+                      {mode === 'pvp_online'
+                        ? isEn
+                          ? 'Real-Time 100%'
+                          : 'زمن حقيقي 100%'
+                        : isEn
+                          ? 'Tactical Slow-Mo 4%'
+                          : 'تباطؤ تكتيكي 4%'}
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold font-mono-num border shrink-0 ${
@@ -3093,12 +3716,16 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                           : 'bg-[#281318] text-[#FCA5A5] border-[#EF4444]/40'
                       }`}
                     >
-                      شحنات التبديل: {hud.swapCharges}/{hud.maxSwapCharges}
-                      {hud.swapCharges < hud.maxSwapCharges && hud.swapRechargeSec > 0 ? ` (${hud.swapRechargeSec}ث)` : ''}
+                      {isEn ? 'Swap Charges' : 'شحنات التبديل'}: {hud.swapCharges}/{hud.maxSwapCharges}
+                      {hud.swapCharges < hud.maxSwapCharges && hud.swapRechargeSec > 0
+                        ? ` (${hud.swapRechargeSec}${isEn ? 's' : 'ث'})`
+                        : ''}
                     </span>
                   </div>
                   <p className="landscape-modal-subtitle text-[11px] text-[#94A3B8] truncate">
-                    تباطؤ 96% دون إيقاف القتال — يحتفظ التبديل بفترة الانتظار (1.5ث+) وتُستهلك شحنة واحدة (تُشحن بالموجات).
+                    {isEn
+                      ? '96% bullet-time slow motion without pausing combat — swapped slots retain 1.5s+ cooldown and spend 1 charge (refilled per wave).'
+                      : 'تباطؤ 96% دون إيقاف القتال — يحتفظ التبديل بفترة الانتظار (1.5ث+) وتُستهلك شحنة واحدة (تُشحن بالموجات).'}
                   </p>
                 </div>
               </div>
@@ -3106,7 +3733,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 type="button"
                 onClick={closeQuickSwap}
                 className="p-2 rounded-lg bg-[#16223A] hover:bg-[#223254] text-[#F1F5F9] cursor-pointer shrink-0"
-                aria-label="إغلاق التبديل السريع"
+                aria-label={isEn ? 'Close Quick Swap' : 'إغلاق التبديل السريع'}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3114,7 +3741,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
             {hud.swapBlockedReason && (
               <div className="px-4 py-1.5 bg-[#2A1419] border-b border-[#EF4444]/40 text-xs font-bold text-[#FCA5A5] shrink-0">
-                تنبيه تكتيكي: {hud.swapBlockedReason}
+                {isEn ? 'Tactical Alert' : 'تنبيه تكتيكي'}: {hud.swapBlockedReason}
               </div>
             )}
 
@@ -3138,9 +3765,13 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                       }`}
                     >
                       <Layers className="w-3.5 h-3.5" />
-                      <span>طقم {dIdx + 1}</span>
+                      <span>
+                        {isEn ? 'Deck' : 'طقم'} {dIdx + 1}
+                      </span>
                       {liveActive && (
-                        <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-[#34D399] text-[9px]">نشط الآن</span>
+                        <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-[#34D399] text-[9px]">
+                          {isEn ? 'Active' : 'نشط الآن'}
+                        </span>
                       )}
                     </button>
                   );
@@ -3153,13 +3784,16 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   onClick={() => {
                     simRef.current?.setCombatDeck(quickSwapDeck);
                     setQuickSwapNotice({
-                      text: `تم تفعيل طقم المهارات ${quickSwapDeck + 1} للقتال مباشرة!`,
+                      text: isEn
+                        ? `Activated Skill Deck ${quickSwapDeck + 1} for live combat!`
+                        : `تم تفعيل طقم المهارات ${quickSwapDeck + 1} للقتال مباشرة!`,
                       kind: 'ok',
                     });
                   }}
                   className="px-3 py-1 rounded-lg bg-[#132924] hover:bg-[#193A32] border border-[#10B981]/50 text-[#34D399] text-[11px] font-bold cursor-pointer"
                 >
-                  تفعيل طقم {quickSwapDeck + 1} فوراً [{formatKeyCodeLabel(keyBindings.swapDeck)}]
+                  {isEn ? `Activate Deck ${quickSwapDeck + 1} Now` : `تفعيل طقم ${quickSwapDeck + 1} فوراً`} [
+                  {formatKeyCodeLabel(keyBindings.swapDeck, language)}]
                 </button>
               )}
             </div>
@@ -3176,7 +3810,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     type="button"
                     disabled={locked}
                     onClick={() => setQuickSwapSlot(slotIdx)}
-                    className={`px-2 py-1.5 rounded-xl border text-right transition-colors ${
+                    className={`px-2 py-1.5 rounded-xl border text-start transition-colors ${
                       locked
                         ? 'bg-[#080C15] border-white/5 opacity-45 cursor-not-allowed'
                         : active
@@ -3185,11 +3819,15 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between text-[10px] font-mono-num">
-                      <span className="text-[#E6B85C] font-bold">[{formatKeyCodeLabel(keyBindings[actionKey])}]</span>
-                      <span>{locked ? 'مقفلة' : `خانة ${slotIdx + 1}`}</span>
+                      <span className="text-[#E6B85C] font-bold">
+                        [{formatKeyCodeLabel(keyBindings[actionKey], language)}]
+                      </span>
+                      <span>
+                        {locked ? (isEn ? 'Locked' : 'مقفلة') : `${isEn ? 'Slot' : 'خانة'} ${slotIdx + 1}`}
+                      </span>
                     </div>
                     <div className="text-[11px] font-bold truncate mt-0.5">
-                      {locked ? 'غير مفتوحة' : sp.name}
+                      {locked ? (isEn ? 'Not unlocked' : 'غير مفتوحة') : trEntity(language, sp.id, sp.name)}
                     </div>
                   </button>
                 );
@@ -3211,9 +3849,10 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             <div className="landscape-modal-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {profile.unlockedPowers.map((pid) => {
                 const pw = resolvePowerDef(pid, profile.customSkills);
+                const pwName = trEntity(language, pw.id, pw.name);
                 const rank = getPowerRank(pid, profile.powerLevels[pid] || 1, profile.customSkills);
                 const rMeta = RANK_META[rank];
-                const req = checkPowerRequirements(pw, profile.avatar.stats, profile.level);
+                const req = checkPowerRequirements(pw, profile.avatar.stats, profile.level, language);
                 const equippedInIdx = editedDeckSlots.findIndex((s) => s === pid);
                 const isEquippedInSelected = equippedInIdx === quickSwapSlot;
                 return (
@@ -3224,7 +3863,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                       if (performance.now() - quickSwapOpenedAtRef.current < 260) return;
                       if (!req.met) {
                         setQuickSwapNotice({
-                          text: `متطلبات غير مكتملة لـ «${pw.name}»: ${req.missingLabels.join(' · ')}`,
+                          text: isEn
+                            ? `Requirements unmet for "${pwName}": ${req.missingLabels.join(' · ')}`
+                            : `متطلبات غير مكتملة لـ «${pwName}»: ${req.missingLabels.join(' · ')}`,
                           kind: 'warn',
                         });
                         return;
@@ -3232,7 +3873,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                       const swapRes = simRef.current?.swapSkillSlot(quickSwapSlot, pid, quickSwapDeck);
                       if (swapRes && !swapRes.ok) {
                         setQuickSwapNotice({
-                          text: swapRes.reason || 'تعذّر التبديل التكتيكي حالياً.',
+                          text:
+                            swapRes.reason ||
+                            (isEn ? 'Unable to perform tactical swap right now.' : 'تعذّر التبديل التكتيكي حالياً.'),
                           kind: 'warn',
                         });
                         return;
@@ -3245,13 +3888,17 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                         : '0.0';
                       setQuickSwapNotice({
                         text: isEditingActiveDeck
-                          ? `طقم ${quickSwapDeck + 1} · خانة ${quickSwapSlot + 1}: «${pw.name}» (انتظار ${inheritedSec}ث).`
-                          : `تم تحديث طقم ${quickSwapDeck + 1} · خانة ${quickSwapSlot + 1} إلى «${pw.name}»!`,
+                          ? isEn
+                            ? `Deck ${quickSwapDeck + 1} · Slot ${quickSwapSlot + 1}: "${pwName}" (CD ${inheritedSec}s).`
+                            : `طقم ${quickSwapDeck + 1} · خانة ${quickSwapSlot + 1}: «${pwName}» (انتظار ${inheritedSec}ث).`
+                          : isEn
+                            ? `Updated Deck ${quickSwapDeck + 1} · Slot ${quickSwapSlot + 1} to "${pwName}"!`
+                            : `تم تحديث طقم ${quickSwapDeck + 1} · خانة ${quickSwapSlot + 1} إلى «${pwName}»!`,
                         kind: 'ok',
                       });
                     }}
                     style={isEquippedInSelected ? { borderColor: '#E6B85C' } : undefined}
-                    className={`text-right p-3 rounded-xl border transition-colors flex flex-col justify-between gap-1.5 cursor-pointer ${
+                    className={`text-start p-3 rounded-xl border transition-colors flex flex-col justify-between gap-1.5 cursor-pointer ${
                       !req.met
                         ? 'bg-[#191015] border-[#EF4444]/30 text-[#94A3B8] opacity-80'
                         : isEquippedInSelected
@@ -3266,7 +3913,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                         ) : (
                           <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: pw.color }} />
                         )}
-                        <span className="truncate">{pw.name}</span>
+                        <span className="truncate">{pwName}</span>
                       </span>
                       <span
                         className="px-1.5 py-0.5 rounded text-[10px] font-bold font-mono-num border shrink-0"
@@ -3276,12 +3923,27 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                       </span>
                     </div>
                     <p className="text-[11px] text-[#94A3B8] line-clamp-1">
-                      {!req.met ? `ينقصك: ${req.missingLabels.join(' · ')}` : pw.tagline}
+                      {!req.met
+                        ? `${isEn ? 'Requires' : 'ينقصك'}: ${req.missingLabels.join(' · ')}`
+                        : trTagline(language, pw.id, pw.tagline)}
                     </p>
                     <div className="flex items-center justify-between text-[10px] font-mono-num pt-1 border-t border-white/5">
-                      <span className="text-[#38BDF8]">{pw.energyCost} مانا · مدى {pw.radius}م</span>
+                      <span className="text-[#38BDF8]">
+                        {pw.energyCost} {isEn ? 'Mana' : 'مانا'} · {isEn ? 'Range' : 'مدى'} {pw.radius}
+                        {isEn ? 'm' : 'م'}
+                      </span>
                       <span className={!req.met ? 'text-[#FCA5A5]' : equippedInIdx >= 0 ? 'text-[#10B981] font-bold' : 'text-[#E6B85C]'}>
-                        {!req.met ? 'مقفلة' : equippedInIdx >= 0 ? `مجهزة (خانة ${equippedInIdx + 1})` : 'اضغط للتجهيز هنا'}
+                        {!req.met
+                          ? isEn
+                            ? 'Locked'
+                            : 'مقفلة'
+                          : equippedInIdx >= 0
+                            ? isEn
+                              ? `Equipped (Slot ${equippedInIdx + 1})`
+                              : `مجهزة (خانة ${equippedInIdx + 1})`
+                            : isEn
+                              ? 'Click to equip'
+                              : 'اضغط للتجهيز هنا'}
                       </span>
                     </div>
                   </button>
@@ -3291,14 +3953,16 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
             <div className="landscape-modal-footer px-4 py-2.5 border-t border-white/10 bg-[#0A101D] flex items-center justify-between gap-2 shrink-0">
               <span className="text-[11px] text-[#94A3B8] truncate">
-                زر {formatKeyCodeLabel(keyBindings.swapDeck)} يبدّل الطقم فوراً بدون فتح القائمة
+                {isEn
+                  ? `Key ${formatKeyCodeLabel(keyBindings.swapDeck, language)} switches decks instantly without opening the menu`
+                  : `زر ${formatKeyCodeLabel(keyBindings.swapDeck, language)} يبدّل الطقم فوراً بدون فتح القائمة`}
               </span>
               <button
                 type="button"
                 onClick={closeQuickSwap}
-                className="px-5 py-1.5 rounded-xl bg-gradient-to-l from-[#E6B85C] to-[#F5D076] text-[#0A0F1A] text-xs font-extrabold cursor-pointer shrink-0"
+                className="px-5 py-1.5 rounded-xl bg-gradient-to-r from-[#E6B85C] to-[#F5D076] text-[#0A0F1A] text-xs font-extrabold cursor-pointer shrink-0"
               >
-                متابعة القتال
+                {isEn ? 'Resume Combat' : 'متابعة القتال'}
               </button>
             </div>
           </div>
@@ -3306,20 +3970,66 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         );
       })()}
 
-      {/* HUD, Keybindings, Quality & Dual-Engine Customizer Modal */}
+      {/* Physical Open-World Arena Portal & Dungeon Gate Modal */}
+      {pendingGate && !matchResult && (
+        <WorldGateModal
+          gate={pendingGate}
+          profile={profile}
+          language={language}
+          endlessMode={endlessMode}
+          activeModifiers={activeModifiers}
+          onToggleEndlessMode={(next) => onToggleEndlessMode?.(next)}
+          onToggleModifier={(id) => onToggleModifier?.(id)}
+          onChangeDungeonDifficulty={(diff) => onChangeDungeonDifficulty?.(diff)}
+          canEnterDungeon={canEnterDungeon}
+          onEnterArena={(targetArenaId, targetMode) => {
+            const worldPos = { x: hud.playerX, z: hud.playerZ };
+            setPendingGate(null);
+            onEnterArenaFromGate?.(targetArenaId, targetMode, worldPos);
+          }}
+          onEnterDungeon={(targetDungeonId) => {
+            const worldPos = { x: hud.playerX, z: hud.playerZ };
+            const res = onEnterDungeonFromGate?.(targetDungeonId, worldPos);
+            setPendingGate(null);
+            if (res && !res.ok && res.reason) {
+              const msg = res.reason;
+              setGateToast(msg);
+              window.setTimeout(() => setGateToast((prev) => (prev === msg ? '' : prev)), 4000);
+            }
+          }}
+          onClose={() => setPendingGate(null)}
+        />
+      )}
+
+      {/* HUD, Keybindings, Quality, Display & Dual-Engine Customizer Modal */}
       <HudCustomizerModal
         open={showCustomizer}
-        onClose={() => setShowCustomizer(false)}
+        onClose={closeCustomizerStable}
+        language={language}
+        onChangeLanguage={onChangeLanguage}
+        systemTheme={systemTheme}
+        onToggleSystemTheme={onToggleSystemTheme}
         renderEngine={profile.renderEngine || 'auto'}
-        onChangeRenderEngine={(m) => onChangeRenderEngine?.(m)}
+        onChangeRenderEngine={changeRenderEngineStable}
         quality={profile.quality}
         onChangeQuality={onChangeQuality}
+        displaySettings={displaySettings}
+        onChangeDisplaySettings={onChangeDisplaySettings}
+        onResetDisplaySettings={onResetDisplaySettings}
+        soundEnabled={profile.soundEnabled}
+        onToggleSound={onToggleSound}
+        deviceMode={profile.deviceMode}
+        onChangeDeviceMode={onChangeDeviceMode}
+        landscapeLocked={landscapeMode}
+        onToggleLandscape={handleToggleLandscape}
+        cameraView={profile.cameraView}
+        onChangeCamera={onChangeCamera}
         hudConfig={hudConfig}
-        onChangeHudConfig={(cfg) => onChangeHudConfig?.(cfg)}
-        onResetHudConfig={() => onResetHudConfig?.()}
+        onChangeHudConfig={changeHudConfigStable}
+        onResetHudConfig={resetHudConfigStable}
         keyBindings={keyBindings}
-        onChangeKeyBindings={(kb) => onChangeKeyBindings?.(kb)}
-        onResetKeyBindings={() => onResetKeyBindings?.()}
+        onChangeKeyBindings={changeKeyBindingsStable}
+        onResetKeyBindings={resetKeyBindingsStable}
       />
     </div>
   );

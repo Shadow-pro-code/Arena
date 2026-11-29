@@ -43,7 +43,7 @@ export const AvatarPreview3D: React.FC<AvatarPreview3DProps> = ({
 
   // Reset fallback flag whenever user explicitly switches render engine mode
   useEffect(() => {
-    setWebglLostFallback(false);
+    setWebglLostFallback((prev) => (prev ? false : prev));
   }, [renderEngine]);
 
   const resolved = resolveRenderEngine(renderEngine);
@@ -84,15 +84,17 @@ export const AvatarPreview3D: React.FC<AvatarPreview3DProps> = ({
       let showcase: WebGLAvatarShowcase;
       try {
         showcase = new WebGLAvatarShowcase(canvas, qualityRef.current, () => {
-          setWebglLostFallback(true);
+          if (!cancelled) {
+            setWebglLostFallback((prev) => (prev ? prev : true));
+          }
         });
       } catch {
-        setWebglLostFallback(true);
+        setWebglLostFallback((prev) => (prev ? prev : true));
         return;
       }
 
       glShowcaseRef.current = showcase;
-      setGlVersionLabel(showcase.webglVersion);
+      setGlVersionLabel((prev) => (prev === showcase.webglVersion ? prev : showcase.webglVersion));
 
       const resizeGl = () => {
         const rect = container.getBoundingClientRect();
@@ -282,7 +284,7 @@ export const AvatarPreview3D: React.FC<AvatarPreview3DProps> = ({
         onPointerCancel={handlePointerUp}
         className={`absolute inset-0 w-full h-full block ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
       />
-      <div className="pointer-events-none absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded bg-[#080E1A]/80 border border-white/10 text-[10px] font-medium text-[#CBD5E1]">
+      <div className="pointer-events-none absolute top-2.5 end-2.5 z-10 px-2 py-0.5 rounded bg-[#080E1A]/80 border border-white/10 text-[10px] font-medium text-[#CBD5E1]">
         {engineLabel} · {qualityLabel}
       </div>
       {caption && (
