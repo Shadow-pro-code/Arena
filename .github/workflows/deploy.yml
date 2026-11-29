@@ -9,10 +9,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: سحب الكود
+      - name: سحب الكود من GitHub
         uses: actions/checkout@v4
 
-      - name: تجهيز Node.js
+      - name: تجهيز بيئة Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -26,11 +26,12 @@ jobs:
           npx tsc --noEmit
           npm run build
 
-      - name: الرفع التلقائي إلى Itch.io
-        uses: KikimoraGames/itch-publish@v1.0.3
+      - name: تجهيز أداة Butler الرسمية
+        uses: RageAgainstThePixel/setup-butler@v1
         with:
-          butlerApiKey: ${{ secrets.BUTLER_API_KEY }}
-          gameData: ./dist
-          itchUsername: ضع_هنا_اسم_حسابك_في_ITCH
-          itchGameId: ضع_هنا_اسم_اللعبة_في_الرابط
-          buildChannel: html5
+          api-key: ${{ secrets.BUTLER_API_KEY }}
+
+      - name: الرفع الفوري إلى Itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: butler push ./dist shadow-pro-code/arena:html5
