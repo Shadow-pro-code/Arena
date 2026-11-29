@@ -12,10 +12,10 @@ jobs:
       - name: سحب الكود من GitHub
         uses: actions/checkout@v4
 
-      - name: تجهيز بيئة Node.js
+      - name: تجهيز بيئة Node.js 24 الحديثة
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: تثبيت الحزم وفحص الكود وبناء اللعبة
         env:
