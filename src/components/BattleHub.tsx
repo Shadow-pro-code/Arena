@@ -48,6 +48,7 @@ interface BattleHubProps {
   onDismissHubNotice?: () => void;
   onEnterOpenWorld: () => void;
   onNavigate: (dest: AppDestination) => void;
+  onOpenCompanionForge?: () => void;
   onOpenStory: () => void;
   onOpenCustomizer: () => void;
   onOpenGuide: () => void;
@@ -86,6 +87,7 @@ export const BattleHub: React.FC<BattleHubProps> = ({
   onDismissHubNotice,
   onEnterOpenWorld,
   onNavigate,
+  onOpenCompanionForge,
   onOpenStory,
   onOpenCustomizer,
   onOpenGuide,
@@ -176,7 +178,7 @@ export const BattleHub: React.FC<BattleHubProps> = ({
           ? `${profile.companionUnlockKind === 'summon' ? 'Ether Spirit (28 Mana summon)' : 'Guild Mercenary (0 Mana)'} · Bond Tier ${profile.companion.bondLevel || 1}/5 · Order: ${getOrderShortLabel(profile.companion.order, true)}`
           : `${profile.companionUnlockKind === 'summon' ? 'كائن مستدعى (28 مانا عند الاستدعاء)' : 'مرتزق نقابة (0 مانا)'} · رابط مستوى ${profile.companion.bondLevel || 1}/5 · أمر: ${getOrderShortLabel(profile.companion.order, false)}`,
         actionLabel: isEn ? 'Manage Squad' : 'إدارة المرافق',
-        onAction: () => onNavigate('forge'),
+        onAction: () => (onOpenCompanionForge ? onOpenCompanionForge() : onNavigate('forge')),
       });
     } else {
       list.push({
@@ -190,7 +192,7 @@ export const BattleHub: React.FC<BattleHubProps> = ({
           ? 'Hire an NPC Mercenary at the Guild Hall (Gold) or bind an Ether Spirit inside the Arcane Tower (INT/SPR ≥ 4).'
           : 'يمكنك تجنيد مرتزق من النقابة بالذهب أو إبرام ميثاق استدعاء روح أثيرية (يتطلب ذكاء/روح ≥ 4).',
         actionLabel: isEn ? 'Companion Contracts' : 'عقود المرافق',
-        onAction: () => onNavigate('forge'),
+        onAction: () => (onOpenCompanionForge ? onOpenCompanionForge() : onNavigate('forge')),
       });
     }
 
@@ -209,7 +211,7 @@ export const BattleHub: React.FC<BattleHubProps> = ({
     });
 
     return list;
-  }, [profile, isEn, companionArch, onNavigate]);
+  }, [profile, isEn, companionArch, onNavigate, onOpenCompanionForge]);
 
   return (
     <main className="ui-shell-container space-y-[var(--ui-section-gap)]">

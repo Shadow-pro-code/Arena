@@ -71,7 +71,7 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[90vh] landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#38BDF8]/35 bg-[#080E1B]/95 shadow-2xl overflow-hidden"
+        className="w-full max-w-4xl max-h-[90%] landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#38BDF8]/35 bg-[#080E1B]/95 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="landscape-modal-header flex items-center justify-between gap-4 px-5 py-4 border-b border-white/10 bg-[#0B1325]">

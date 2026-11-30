@@ -330,35 +330,38 @@ input[type="range"].forge-slider::-webkit-slider-thumb:hover {
     padding-bottom: 0.6rem !important;
   }
   .landscape-modal-card {
-    max-height: 100% !important;
+    max-height: 94% !important;
   }
   .landscape-modal-header {
-    padding-block: 0.45rem !important;
+    padding-block: 0.42rem !important;
+    padding-inline: 0.75rem !important;
   }
   .landscape-modal-subtitle {
     display: none !important;
   }
   .landscape-modal-tabs {
-    padding-block: 0.35rem !important;
+    padding-block: 0.32rem !important;
+    padding-inline: 0.75rem !important;
   }
   .landscape-modal-body {
-    padding: 0.65rem !important;
+    padding: 0.6rem !important;
   }
   .landscape-modal-footer {
-    padding-block: 0.45rem !important;
+    padding-block: 0.4rem !important;
+    padding-inline: 0.75rem !important;
   }
 }
 
 /* Identical compact rules when CSS-rotated landscape is active inside portrait browsers */
 [data-landscape-compact="true"] .ui-shell-container {
-  padding-block: 0.5rem !important;
+  padding-block: 0.45rem !important;
 }
 [data-landscape-compact="true"] .landscape-phone-story-banner {
-  height: 5.25rem !important;
+  height: 5rem !important;
 }
 [data-landscape-compact="true"] .landscape-split-12 {
   grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
-  gap: 0.75rem !important;
+  gap: 0.65rem !important;
 }
 [data-landscape-compact="true"] .landscape-span-7 {
   grid-column: span 7 / span 7 !important;
@@ -377,36 +380,39 @@ input[type="range"].forge-slider::-webkit-slider-thumb:hover {
 }
 [data-landscape-compact="true"] .landscape-grid-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  gap: 0.75rem !important;
+  gap: 0.65rem !important;
 }
 [data-landscape-compact="true"] .landscape-preview-box {
-  height: clamp(165px, 46dvh, 225px) !important;
-  min-height: 165px !important;
+  height: clamp(150px, 44%, 215px) !important;
+  min-height: 150px !important;
 }
 [data-landscape-compact="true"] .landscape-svg-compact {
-  width: 8.5rem !important;
-  height: 8.5rem !important;
+  width: 8rem !important;
+  height: 8rem !important;
 }
 [data-landscape-compact="true"] .landscape-compact-header {
-  padding-bottom: 0.5rem !important;
+  padding-bottom: 0.45rem !important;
 }
 [data-landscape-compact="true"] .landscape-modal-card {
-  max-height: 100% !important;
+  max-height: 94% !important;
 }
 [data-landscape-compact="true"] .landscape-modal-header {
-  padding-block: 0.4rem !important;
+  padding-block: 0.38rem !important;
+  padding-inline: 0.75rem !important;
 }
 [data-landscape-compact="true"] .landscape-modal-subtitle {
   display: none !important;
 }
 [data-landscape-compact="true"] .landscape-modal-tabs {
   padding-block: 0.3rem !important;
+  padding-inline: 0.75rem !important;
 }
 [data-landscape-compact="true"] .landscape-modal-body {
-  padding: 0.65rem !important;
+  padding: 0.6rem !important;
 }
 [data-landscape-compact="true"] .landscape-modal-footer {
-  padding-block: 0.4rem !important;
+  padding-block: 0.38rem !important;
+  padding-inline: 0.75rem !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

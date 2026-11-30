@@ -368,6 +368,7 @@ export interface CombatInitOptions {
   unlockedNetworkNodes?: string[];
   activeModifiers?: ArenaModifierId[];
   autoDrinkHeal?: boolean;
+  autoLockOnAttack?: boolean;
   initialExploredChunks?: string[];
   onExploreChunk?: (chunkKey: string) => void;
   consumables?: Record<ConsumableId, number>;
@@ -541,6 +542,7 @@ export class CombatSimulation {
   private equippedRunes: Record<string, SkillRuneId> = {};
   private activeModifiers: ArenaModifierId[] = [];
   private autoDrinkHeal = true;
+  private autoLockOnAttack = true;
   private autoHealCooldown = 0;
   private lockedTargetId: string | null = null;
   private activeWards: ActiveHealingWard[] = [];
@@ -627,6 +629,7 @@ export class CombatSimulation {
     this.unlockedNetworkNodes = opts.unlockedNetworkNodes || ['node_core_awakening'];
     this.activeModifiers = this.mode === 'world_explore' ? [] : (opts.activeModifiers || []);
     this.autoDrinkHeal = opts.autoDrinkHeal ?? true;
+    this.autoLockOnAttack = opts.autoLockOnAttack ?? true;
     this.activeDeckIndex = opts.playerAvatar.activeDeckIndex === 1 ? 1 : 0;
     if (opts.initialDiscoveredRegions) {
       opts.initialDiscoveredRegions.forEach((id) => this.discoveredRegions.add(id));
@@ -2205,7 +2208,13 @@ export class CombatSimulation {
       return true;
     }
     const weapon = WEAPONS[fighter.avatar.weaponId] || WEAPONS.vanguard_sword;
-    const nearest = this.findNearestHostile(fighter);
+    const lockedOnly = fighter.team === 'player1' && !fighter.isCompanion && !this.autoLockOnAttack;
+    const nearest = lockedOnly
+      ? (() => {
+          const lk = this.getLockedTarget();
+          return lk ? { x: lk.x, z: lk.z, dist: Math.hypot(lk.x - fighter.x, lk.z - fighter.z) } : null;
+        })()
+      : this.findNearestHostile(fighter);
     if (nearest && nearest.dist < (weapon.isRanged ? 16 : 6.0)) {
       fighter.yaw = Math.atan2(nearest.x - fighter.x, nearest.z - fighter.z);
     }
@@ -2393,7 +2402,13 @@ export class CombatSimulation {
     if (fighter.stamina <= 0) fighter.staminaExhaustTimer = 1.25;
 
     const weapon = WEAPONS[fighter.avatar.weaponId] || WEAPONS.vanguard_sword;
-    const nearest = this.findNearestHostile(fighter);
+    const lockedOnlyHeavy = fighter.team === 'player1' && !fighter.isCompanion && !this.autoLockOnAttack;
+    const nearest = lockedOnlyHeavy
+      ? (() => {
+          const lk = this.getLockedTarget();
+          return lk ? { x: lk.x, z: lk.z, dist: Math.hypot(lk.x - fighter.x, lk.z - fighter.z) } : null;
+        })()
+      : this.findNearestHostile(fighter);
     if (nearest && nearest.dist < 15) {
       fighter.yaw = Math.atan2(nearest.x - fighter.x, nearest.z - fighter.z);
     }
@@ -4950,13 +4965,17 @@ export class CombatSimulation {
       f.hp = Math.min(f.maxHp, f.hp + f.statsDerived.outOfCombatHpRegen * dt);
     }
 
-    // Smart Auto-Heal below 25% HP if enabled
+    const safeCity = this.mode === 'world_explore' ? isInSafeCity(f.x, f.z) : null;
+
+    // Smart Auto-Heal below 28% HP if enabled (never waste potions inside Safe Cities which already regen free)
     if (
       f.team === 'player1' &&
+      !f.isCompanion &&
+      !safeCity &&
       this.autoDrinkHeal &&
       this.autoHealCooldown <= 0 &&
       !this.activeModifiers.includes('no_potions') &&
-      f.hp < f.maxHp * 0.25 &&
+      f.hp < f.maxHp * 0.28 &&
       (this.localConsumables.elixir_heal || 0) > 0
     ) {
       this.autoHealCooldown = 4.0;
@@ -4979,7 +4998,6 @@ export class CombatSimulation {
     let zoneSpeedMult = this.compassTimer > 0 && f.team === 'player1' ? 1.25 : 1.0;
     f.terrainNote = f.onHighGround ? (en ? 'Tactical High Ground (+12% DMG)' : 'مرتفع تكتيكي (+12% ضرر)') : '';
 
-    const safeCity = this.mode === 'world_explore' ? isInSafeCity(f.x, f.z) : null;
     if (safeCity) {
       f.hp = Math.min(f.maxHp, f.hp + f.maxHp * 0.025 * dt);
       f.energy = Math.min(f.maxEnergy, f.energy + f.maxEnergy * 0.03 * dt);
@@ -5136,7 +5154,7 @@ export class CombatSimulation {
 
     f.x += f.vx * dt;
     f.z += f.vz * dt;
-    this.constrainToArena(f);
+    this.constrainToArena(f, 0.54, f.y);
 
     // Smooth vertical platform stepping + airborne jump gravity + landing squash / Aerial Slam impact
     const targetGround = this.getTerrainHeight(f.x, f.z);
@@ -5503,6 +5521,15 @@ export class CombatSimulation {
     const oz = owner.z - comp.z;
     const ownerDist = Math.hypot(ox, oz) || 1;
     const maxLeash = order === 'follow' ? 4.5 : order === 'guard' ? 8.5 : this.mode === 'world_explore' ? 15 : 18;
+    if (ownerDist > maxLeash + 12) {
+      // Unstick companion if separated far behind scenery obstacles
+      comp.x = owner.x - Math.sin(owner.yaw) * 2.2;
+      comp.z = owner.z - Math.cos(owner.yaw) * 2.2;
+      this.constrainToArena(comp, 0.52, comp.y);
+      comp.vx = 0;
+      comp.vz = 0;
+      return { mx: 0, mz: 0, blocking: false };
+    }
     if (ownerDist > maxLeash) {
       comp.yaw = Math.atan2(ox, oz);
       return { mx: ox / ownerDist, mz: oz / ownerDist, blocking: false };
@@ -5824,7 +5851,7 @@ export class CombatSimulation {
         }
       }
     }
-    this.constrainToArena(m);
+    this.constrainToArena(m, Math.max(0.5, (def.scale || 1) * 0.52), m.y);
     const groundY = this.getTerrainHeight(m.x, m.z);
     m.y += (groundY - m.y) * Math.min(1, dt * 12);
   }
@@ -5971,6 +5998,7 @@ export class CombatSimulation {
         const d = Math.hypot(dx, dz) || 1;
         npc.x += (dx / d) * Math.min(d, desiredSpeed * dt);
         npc.z += (dz / d) * Math.min(d, desiredSpeed * dt);
+        this.constrainToArena(npc, 0.45, 0);
         npc.isMoving = true;
         npc.walkPhase = (npc.walkPhase || 0) + dt * (desiredSpeed / 2.2);
       } else {
@@ -6267,24 +6295,265 @@ export class CombatSimulation {
     this.nearbyInteractable = best;
   }
 
-  private constrainToArena(ent: { x: number; z: number; vx?: number; vz?: number }) {
+  public setAutoLockOnAttack(enabled: boolean) {
+    this.autoLockOnAttack = enabled;
+  }
+
+  public setAutoDrinkHeal(enabled: boolean) {
+    this.autoDrinkHeal = enabled;
+  }
+
+  private pushOutCircle(
+    ent: { x: number; z: number; vx?: number; vz?: number },
+    cx: number,
+    cz: number,
+    minD: number
+  ) {
+    const dx = ent.x - cx;
+    const dz = ent.z - cz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq >= minD * minD) return;
+    const d = Math.sqrt(dSq);
+    if (d < 0.001) {
+      ent.x = cx + minD;
+      return;
+    }
+    const nx = dx / d;
+    const nz = dz / d;
+    ent.x = cx + nx * minD;
+    ent.z = cz + nz * minD;
+    // Slide smoothly along tangent instead of bouncing/sticking
+    if (typeof ent.vx === 'number' && typeof ent.vz === 'number') {
+      const vn = ent.vx * nx + ent.vz * nz;
+      if (vn < 0) {
+        ent.vx -= vn * nx;
+        ent.vz -= vn * nz;
+      }
+    }
+  }
+
+  private pushOutOrientedBox(
+    ent: { x: number; z: number; vx?: number; vz?: number },
+    bx: number,
+    bz: number,
+    rotY: number,
+    halfW: number,
+    halfD: number,
+    entRadius: number
+  ) {
+    const dx = ent.x - bx;
+    const dz = ent.z - bz;
+    const maxBound = Math.hypot(halfW, halfD) + entRadius;
+    if (Math.abs(dx) > maxBound || Math.abs(dz) > maxBound) return;
+
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    // World -> local box coordinates (rotation around Y)
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+
+    const clampedX = Math.max(-halfW, Math.min(halfW, lx));
+    const clampedZ = Math.max(-halfD, Math.min(halfD, lz));
+    const px = lx - clampedX;
+    const pz = lz - clampedZ;
+    const distSq = px * px + pz * pz;
+
+    if (distSq >= entRadius * entRadius) return;
+
+    let nLocalX = 0;
+    let nLocalZ = 0;
+    let pushLen = 0;
+
+    if (distSq > 0.00001) {
+      const dist = Math.sqrt(distSq);
+      nLocalX = px / dist;
+      nLocalZ = pz / dist;
+      pushLen = entRadius - dist;
+    } else {
+      // Center of entity is inside the box: push along shallowest face
+      const penX = halfW - Math.abs(lx);
+      const penZ = halfD - Math.abs(lz);
+      if (penX < penZ) {
+        nLocalX = lx >= 0 ? 1 : -1;
+        pushLen = penX + entRadius;
+      } else {
+        nLocalZ = lz >= 0 ? 1 : -1;
+        pushLen = penZ + entRadius;
+      }
+    }
+
+    // Local normal -> world normal
+    const wx = nLocalX * cos + nLocalZ * sin;
+    const wz = -nLocalX * sin + nLocalZ * cos;
+    ent.x += wx * pushLen;
+    ent.z += wz * pushLen;
+
+    if (typeof ent.vx === 'number' && typeof ent.vz === 'number') {
+      const vn = ent.vx * wx + ent.vz * wz;
+      if (vn < 0) {
+        ent.vx -= vn * wx;
+        ent.vz -= vn * wz;
+      }
+    }
+  }
+
+  private constrainToArena(
+    ent: { x: number; z: number; vx?: number; vz?: number },
+    entityRadius = 0.55,
+    entityY = 0
+  ) {
     const maxR = this.arena.radius - 0.85;
     const dist = Math.hypot(ent.x, ent.z);
-    if (dist > maxR) {
+    if (dist > maxR && dist > 0.001) {
       ent.x = (ent.x / dist) * maxR;
       ent.z = (ent.z / dist) * maxR;
     }
 
     for (const pillar of this.arena.pillars) {
-      const dx = ent.x - pillar.x;
-      const dz = ent.z - pillar.z;
-      const d = Math.hypot(dx, dz);
-      const minD = pillar.radius + 0.65;
-      if (d > 0.001 && d < minD) {
-        ent.x = pillar.x + (dx / d) * minD;
-        ent.z = pillar.z + (dz / d) * minD;
+      this.pushOutCircle(ent, pillar.x, pillar.z, pillar.radius + entityRadius);
+    }
+
+    // Raised platform walls: block horizontal entry when too tall to step up without jumping
+    for (const plat of this.arena.platforms) {
+      if (plat.height - entityY > 0.92) {
+        this.pushOutCircle(ent, plat.x, plat.z, plat.radius + entityRadius * 0.72);
       }
     }
+
+    // Arena arch stone columns (keep center span walkable!)
+    for (const arch of this.arena.arches) {
+      if (Math.abs(ent.x - arch.x) > arch.width + 2 || Math.abs(ent.z - arch.z) > arch.width + 2) continue;
+      const cos = Math.cos(arch.rotY);
+      const sin = Math.sin(arch.rotY);
+      const halfW = arch.width * 0.5;
+      this.pushOutCircle(ent, arch.x - cos * halfW, arch.z + sin * halfW, 0.58 + entityRadius);
+      this.pushOutCircle(ent, arch.x + cos * halfW, arch.z - sin * halfW, 0.58 + entityRadius);
+    }
+
+    // World Temple stone pedestals in Overworld
+    if (this.mode === 'world_explore') {
+      for (const temple of WORLD_TEMPLES) {
+        if (Math.abs(ent.x - temple.x) > 5 || Math.abs(ent.z - temple.z) > 5) continue;
+        this.pushOutCircle(ent, temple.x, temple.z, 2.25 + entityRadius);
+      }
+    }
+
+    // Streamed / Arena Scenery Props (buildings, trees, boulders, fountains, cliffs, dungeon gate pillars, bridge rails)
+    const props = this.mode === 'world_explore' ? this.streamedProps : this.arena.sceneryProps || [];
+    for (const sp of props) {
+      if (Math.abs(ent.x - sp.x) > 9.5 || Math.abs(ent.z - sp.z) > 9.5) continue;
+      const s = sp.scale || 1;
+      const rotY = sp.rotY || 0;
+
+      if (sp.kind === 'cottage') {
+        if (entityY < 3.4 * s) {
+          this.pushOutOrientedBox(ent, sp.x, sp.z, rotY, 1.9 * s, 1.9 * s, entityRadius);
+        }
+      } else if (sp.kind === 'fountain') {
+        if (entityY < 1.6 * s) {
+          this.pushOutCircle(ent, sp.x, sp.z, 1.78 * s + entityRadius);
+        }
+      } else if (sp.kind === 'cliff_spire') {
+        this.pushOutCircle(ent, sp.x, sp.z, 2.2 * s + entityRadius);
+        const cos = Math.cos(rotY);
+        const sin = Math.sin(rotY);
+        const sx = sp.x + (1.3 * s) * cos + (0.7 * s) * sin;
+        const sz = sp.z - (1.3 * s) * sin + (0.7 * s) * cos;
+        this.pushOutCircle(ent, sx, sz, 1.55 * s + entityRadius);
+      } else if (sp.kind === 'pine_tree' || sp.kind === 'frost_pine') {
+        this.pushOutCircle(ent, sp.x, sp.z, 0.42 * s + entityRadius);
+      } else if (sp.kind === 'oak_tree') {
+        this.pushOutCircle(ent, sp.x, sp.z, 0.52 * s + entityRadius);
+      } else if (sp.kind === 'ruin_pillar') {
+        if (entityY < 3.5 * s) {
+          this.pushOutCircle(ent, sp.x, sp.z, 0.58 * s + entityRadius);
+        }
+      } else if (sp.kind === 'boulder') {
+        if (entityY < 1.5 * s) {
+          this.pushOutCircle(ent, sp.x, sp.z, 0.95 * s + entityRadius);
+        }
+      } else if (sp.kind === 'crystal_cluster') {
+        this.pushOutCircle(ent, sp.x, sp.z, 0.8 * s + entityRadius);
+      } else if (sp.kind === 'torch_stand') {
+        this.pushOutCircle(ent, sp.x, sp.z, 0.28 * s + entityRadius);
+      } else if (sp.kind === 'campfire') {
+        if (entityY < 0.75 * s) {
+          this.pushOutCircle(ent, sp.x, sp.z, 0.52 * s + entityRadius);
+        }
+      } else if (sp.kind === 'dungeon_gate') {
+        const cos = Math.cos(rotY);
+        const sin = Math.sin(rotY);
+        const sideOff = 1.65 * s;
+        this.pushOutCircle(ent, sp.x - cos * sideOff, sp.z + sin * sideOff, 0.55 * s + entityRadius);
+        this.pushOutCircle(ent, sp.x + cos * sideOff, sp.z - sin * sideOff, 0.55 * s + entityRadius);
+      } else if (sp.kind === 'stone_bridge') {
+        // Keep central bridge deck walkable while blocking walking off/through its side stone railings
+        if (entityY < 1.15 * s) {
+          const cos = Math.cos(rotY);
+          const sin = Math.sin(rotY);
+          const railX = 2.24 * s;
+          this.pushOutOrientedBox(
+            ent,
+            sp.x - cos * railX,
+            sp.z + sin * railX,
+            rotY,
+            0.22 * s,
+            5.05 * s,
+            entityRadius * 0.75
+          );
+          this.pushOutOrientedBox(
+            ent,
+            sp.x + cos * railX,
+            sp.z - sin * railX,
+            rotY,
+            0.22 * s,
+            5.05 * s,
+            entityRadius * 0.75
+          );
+        }
+      }
+    }
+  }
+
+  private doesProjectileHitScenery(px: number, py: number, pz: number, pr: number): boolean {
+    for (const pillar of this.arena.pillars) {
+      if (py <= pillar.height && Math.hypot(px - pillar.x, pz - pillar.z) < pillar.radius + pr) {
+        return true;
+      }
+    }
+    if (this.mode === 'world_explore') {
+      for (const temple of WORLD_TEMPLES) {
+        if (Math.abs(px - temple.x) > 4 || Math.abs(pz - temple.z) > 4) continue;
+        if (py < 3.4 && Math.hypot(px - temple.x, pz - temple.z) < 2.2 + pr) return true;
+      }
+    }
+    const props = this.mode === 'world_explore' ? this.streamedProps : this.arena.sceneryProps || [];
+    for (const sp of props) {
+      if (Math.abs(px - sp.x) > 6 || Math.abs(pz - sp.z) > 6) continue;
+      const s = sp.scale || 1;
+      if (sp.kind === 'cottage') {
+        if (py <= 3.6 * s) {
+          const rotY = sp.rotY || 0;
+          const cos = Math.cos(rotY);
+          const sin = Math.sin(rotY);
+          const dx = px - sp.x;
+          const dz = pz - sp.z;
+          const lx = dx * cos - dz * sin;
+          const lz = dx * sin + dz * cos;
+          if (Math.abs(lx) < 1.9 * s + pr && Math.abs(lz) < 1.9 * s + pr) return true;
+        }
+      } else if (sp.kind === 'cliff_spire') {
+        if (Math.hypot(px - sp.x, pz - sp.z) < 2.15 * s + pr) return true;
+      } else if (sp.kind === 'boulder' || sp.kind === 'ruin_pillar' || sp.kind === 'crystal_cluster') {
+        const rad = sp.kind === 'boulder' ? 0.9 * s : sp.kind === 'crystal_cluster' ? 0.75 * s : 0.55 * s;
+        if (py < 3.2 * s && Math.hypot(px - sp.x, pz - sp.z) < rad + pr) return true;
+      } else if (sp.kind === 'fountain') {
+        if (py < 1.2 * s && Math.hypot(px - sp.x, pz - sp.z) < 1.75 * s + pr) return true;
+      } else if (sp.kind === 'pine_tree' || sp.kind === 'frost_pine' || sp.kind === 'oak_tree') {
+        if (py < 3.0 * s && Math.hypot(px - sp.x, pz - sp.z) < 0.45 * s + pr) return true;
+      }
+    }
+    return false;
   }
 
   private updateProjectiles(dt: number) {
@@ -6309,12 +6578,9 @@ export class CombatSimulation {
       p.z += p.vz * dt;
 
       let hitSolid = false;
-      for (const pillar of this.arena.pillars) {
-        if (Math.hypot(p.x - pillar.x, p.z - pillar.z) < pillar.radius + p.radius) {
-          hitSolid = true;
-          this.spawnBurst(p.x, p.y, p.z, p.color, 5);
-          break;
-        }
+      if (this.doesProjectileHitScenery(p.x, p.y, p.z, p.radius)) {
+        hitSolid = true;
+        this.spawnBurst(p.x, p.y, p.z, p.color, 5);
       }
       if (hitSolid) continue;
 

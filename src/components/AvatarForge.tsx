@@ -10,6 +10,7 @@ import {
   Sparkles,
   Swords,
   User,
+  Users,
 } from 'lucide-react';
 import type {
   AppLanguage,
@@ -18,6 +19,10 @@ import type {
   AvatarConfig,
   BackGearStyle,
   BodyBuild,
+  CompanionConfig,
+  CompanionOrder,
+  CompanionRole,
+  CompanionUnlockKind,
   CustomSkillDef,
   HeadStyle,
   IdleStance,
@@ -35,15 +40,26 @@ import {
   SLASH_COLOR_OPTIONS,
   STAT_BREAKPOINTS_INFO,
   STAT_DEFINITIONS,
+  WEAPONS,
   computeFighterDerivedStats,
   computePowerRating,
   getRankLabel,
   getStatRespecCost,
 } from '../data/gameCatalog';
+import {
+  COMPANION_BOND_MAX_LEVEL,
+  COMPANION_CONTRACTS,
+  MERCENARY_ARCHETYPES,
+  SPIRIT_FORMS,
+  getCompanionArchetype,
+  getCompanionBondUpgradeCost,
+  getCompanionCombatScaling,
+} from '../data/worldLaws';
 import { AvatarPreview3D } from './AvatarPreview3D';
 import { SkillNetworkAndFusionPanel } from './SkillNetworkAndFusionPanel';
 import {
   t,
+  trEntity,
   trFinish,
   trSlashColor,
   trStatBreakpoint,
@@ -51,9 +67,12 @@ import {
   trTitleLabel,
 } from '../i18n/translations';
 
+export type ForgeTab = 'body' | 'head' | 'armor' | 'companion' | 'stats' | 'skills';
+
 interface AvatarForgeProps {
   profile: PlayerProfile;
   language: AppLanguage;
+  initialTab?: ForgeTab;
   onSaveAvatar: (avatar: AvatarConfig) => void;
   onEquipTitle: (title: string) => boolean;
   onAllocateStat: (stat: StatKey) => void;
@@ -72,11 +91,14 @@ interface AvatarForgeProps {
   onRenameCustomSkill: (powerId: PowerId, newName: string) => { ok: boolean; message: string };
   onSaveLoadoutSlot: (slotIdx: 0 | 1 | 2, label?: string) => { ok: boolean; message: string };
   onApplyLoadoutSlot: (slotIdx: 0 | 1 | 2) => { ok: boolean; message: string };
+  onUpdateCompanion?: (next: CompanionConfig) => void;
+  onUnlockCompanion?: (kind: CompanionUnlockKind, archetypeId?: string) => { ok: boolean; message: string };
+  onSelectCompanionArchetype?: (archetypeId: string) => { ok: boolean; message: string };
+  onUpgradeCompanionBond?: () => { ok: boolean; message: string };
+  onSetCompanionOrder?: (order: CompanionOrder) => void;
   onNavigateStore?: () => void;
   onStartCombat: () => void;
 }
-
-type ForgeTab = 'body' | 'head' | 'armor' | 'stats' | 'skills';
 
 const HEAD_STYLES: { id: HeadStyle; label: string; labelEn: string }[] = [
   { id: 'spiky_hair', label: 'شعر قتالي حاد', labelEn: 'Spiky Fighter Hair' },
@@ -129,6 +151,7 @@ const IDLE_STANCES: { id: IdleStance; label: string; labelEn: string }[] = [
 export const AvatarForge: React.FC<AvatarForgeProps> = ({
   profile,
   language,
+  initialTab,
   onSaveAvatar,
   onEquipTitle,
   onAllocateStat,
@@ -143,14 +166,31 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
   onRenameCustomSkill,
   onSaveLoadoutSlot,
   onApplyLoadoutSlot,
+  onUpdateCompanion,
+  onUnlockCompanion,
+  onSelectCompanionArchetype,
+  onUpgradeCompanionBond,
+  onSetCompanionOrder,
   onNavigateStore,
   onStartCombat,
 }) => {
   const isEn = language === 'en';
-  const [tab, setTab] = useState<ForgeTab>('body');
+  const [tab, setTab] = useState<ForgeTab>(initialTab || 'body');
+  const [previewTarget, setPreviewTarget] = useState<'hero' | 'companion'>(
+    initialTab === 'companion' ? 'companion' : 'hero'
+  );
   const [draft, setDraft] = useState<AvatarConfig>(profile.avatar);
   const [previewAction, setPreviewAction] = useState<'idle' | 'attack' | 'power'>('idle');
   const [toast, setToast] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+      if (initialTab === 'companion') {
+        setPreviewTarget('companion');
+      }
+    }
+  }, [initialTab]);
 
   const mergedAvatar = useMemo<AvatarConfig>(
     () => ({
@@ -178,6 +218,45 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
     [mergedAvatar, weaponLevel, profile.equippedGear, profile.gearLevels, profile.unlockedNetworkNodes]
   );
 
+  const companionArchetype = useMemo(
+    () => getCompanionArchetype(profile.companion.archetypeId, profile.companionUnlockKind),
+    [profile.companion.archetypeId, profile.companionUnlockKind]
+  );
+  const companionScaling = useMemo(
+    () =>
+      getCompanionCombatScaling(
+        profile.avatar.stats,
+        profile.companionUnlockKind,
+        profile.companion.bondLevel || 1,
+        companionArchetype
+      ),
+    [profile.avatar.stats, profile.companionUnlockKind, profile.companion.bondLevel, companionArchetype]
+  );
+  const companionPreviewAvatar = useMemo<AvatarConfig>(
+    () => ({
+      ...mergedAvatar,
+      name: profile.companion.name || (isEn ? companionArchetype.nameEn : companionArchetype.nameAr),
+      title: isEn ? companionArchetype.titleEn : companionArchetype.titleAr,
+      build: profile.companion.scale >= 1.04 ? 'heavy' : profile.companion.scale <= 0.9 ? 'agile' : 'balanced',
+      heightScale: Math.max(0.84, Math.min(1.2, profile.companion.scale || 0.94)),
+      shoulderScale: profile.companion.role === 'guardian' ? 1.12 : 0.98,
+      headStyle: profile.companion.headStyle,
+      helmetColor: profile.companion.primaryColor,
+      eyeGlow: profile.companion.accentColor,
+      armorStyle: profile.companion.armorStyle,
+      primaryColor: profile.companion.primaryColor,
+      secondaryColor: profile.companion.secondaryColor,
+      accentColor: profile.companion.accentColor,
+      capeColor: profile.companion.secondaryColor,
+      backGear: profile.companion.backGear,
+      auraStyle: profile.companion.auraStyle,
+      weaponId: profile.companion.weaponId,
+    }),
+    [mergedAvatar, profile.companion, companionArchetype, isEn]
+  );
+
+  const showCompanionPreview = previewTarget === 'companion' || tab === 'companion';
+
   const powerRating = useMemo(() => computePowerRating(profile), [profile]);
   const statRespecCost = getStatRespecCost(profile.level, profile.avatar.stats);
 
@@ -187,10 +266,15 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
     onSaveAvatar(next);
   };
 
+  const commitCompanion = (patch: Partial<CompanionConfig>) => {
+    onUpdateCompanion?.({ ...profile.companion, ...patch });
+  };
+
   const tabs: { id: ForgeTab; label: string; icon: React.ReactNode }[] = [
     { id: 'body', label: t(language, 'forgeBody'), icon: <User className="w-4 h-4" /> },
     { id: 'head', label: t(language, 'forgeHead'), icon: <Sparkles className="w-4 h-4" /> },
     { id: 'armor', label: t(language, 'forgeArmor'), icon: <Shield className="w-4 h-4" /> },
+    { id: 'companion', label: isEn ? 'Companion & Pact' : 'المرافق والميثاق', icon: <Users className="w-4 h-4" /> },
     { id: 'stats', label: t(language, 'forgeStats'), icon: <Swords className="w-4 h-4" /> },
     { id: 'skills', label: t(language, 'forgeSkills'), icon: <Flame className="w-4 h-4" /> },
   ];
@@ -201,7 +285,7 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
       <div className="isekai-panel p-5 rounded-2xl border border-[#38BDF8]/25 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="text-xs font-bold text-[#38BDF8]">
-            {isEn ? 'HERO & CONSTELLATION FORGE' : 'مصنع البطل وشبكة المهارات'}
+            {isEn ? 'HERO, COMPANION & CONSTELLATION FORGE' : 'مصنع البطل والمرافق وشبكة المهارات'}
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-white">
             {t(language, 'forgeTitle')}
@@ -241,18 +325,69 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
         {/* Left: Live 3D Showcase & Loadouts */}
         <div className="lg:col-span-4 landscape-span-5 min-w-0 space-y-4 lg:sticky lg:top-20">
           <div className="isekai-panel rounded-2xl border border-white/10 overflow-hidden">
+            <div className="px-3 py-2 border-b border-white/10 bg-[#0A1120] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewTarget('hero')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors cursor-pointer ${
+                    !showCompanionPreview
+                      ? 'bg-[#38BDF8] text-[#06101E]'
+                      : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+                  }`}
+                >
+                  {isEn ? 'Hero 3D' : 'معاينة البطل'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewTarget('companion');
+                    if (tab !== 'companion') setTab('companion');
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors cursor-pointer ${
+                    showCompanionPreview
+                      ? 'bg-[#34D399] text-[#052e16]'
+                      : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+                  }`}
+                >
+                  {isEn ? 'Companion 3D' : 'معاينة المرافق'}
+                </button>
+              </div>
+              <span className="text-[10px] font-mono text-[#94A3B8]">
+                {showCompanionPreview
+                  ? profile.companionUnlocked
+                    ? `Bond T${companionScaling.bondLevel}`
+                    : isEn
+                    ? 'Preview'
+                    : 'معاينة'
+                  : `Lv.${profile.level}`}
+              </span>
+            </div>
+
             <div className="relative h-72 sm:h-80 landscape-preview-box">
               <AvatarPreview3D
-                avatar={mergedAvatar}
+                avatar={showCompanionPreview ? companionPreviewAvatar : mergedAvatar}
                 quality={profile.quality}
                 renderEngine={profile.renderEngine}
-                weaponLevel={weaponLevel}
+                weaponLevel={showCompanionPreview ? companionScaling.bondLevel : weaponLevel}
                 previewAction={previewAction}
                 className="w-full h-full"
-                caption={`${mergedAvatar.name} · ${trTitleLabel(language, mergedAvatar.title)} · ${getRankLabel(
-                  profile.rating,
-                  language
-                )}`}
+                caption={
+                  showCompanionPreview
+                    ? `${companionPreviewAvatar.name} · ${
+                        profile.companionUnlocked
+                          ? isEn
+                            ? `Bond T${companionScaling.bondLevel}/5`
+                            : `رابط مستوى ${companionScaling.bondLevel}/5`
+                          : isEn
+                          ? 'Uncontracted Preview'
+                          : 'معاينة قبل التعاقد'
+                      }`
+                    : `${mergedAvatar.name} · ${trTitleLabel(language, mergedAvatar.title)} · ${getRankLabel(
+                        profile.rating,
+                        language
+                      )}`
+                }
               />
             </div>
 
@@ -375,10 +510,19 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
-                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition-colors ${
+                onClick={() => {
+                  setTab(item.id);
+                  if (item.id === 'companion') {
+                    setPreviewTarget('companion');
+                  } else if (item.id === 'body' || item.id === 'head' || item.id === 'armor') {
+                    setPreviewTarget('hero');
+                  }
+                }}
+                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   tab === item.id
-                    ? 'bg-[#38BDF8] text-[#06101E]'
+                    ? item.id === 'companion'
+                      ? 'bg-[#34D399] text-[#052e16]'
+                      : 'bg-[#38BDF8] text-[#06101E]'
                     : 'bg-[#0C1426] text-[#CBD5E1] border border-white/10 hover:bg-white/10'
                 }`}
               >
@@ -877,7 +1021,366 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
             </div>
           )}
 
-          {/* Stats Tab */}
+          {/* COMPANION & PACT TAB */}
+          {tab === 'companion' && (
+            <div className="isekai-card p-5 rounded-2xl border border-[#34D399]/25 space-y-5">
+              {!profile.companionUnlocked ? (
+                <div className="space-y-4">
+                  <div className="space-y-1">
+                    <div className="text-sm font-black text-white">
+                      {isEn ? 'Choose Your Companion Pact' : 'اختر ميثاق المرافق القتالي'}
+                    </div>
+                    <p className="text-xs text-[#94A3B8]">
+                      {isEn
+                        ? 'Recruit a Guild Mercenary (Gold only, 0 Mana upkeep) or bind an Arcane Ether Spirit (INT/SPR ≥ 4, scales with magic stats).'
+                        : 'جنّد مرتزقاً من النقابة بالذهب (0 مانا في المعارك) أو ابرم ميثاق استدعاء روح أثيرية (يتطلب ذكاء/روح ≥ 4 وتنمو قوتها مع سحرك).'}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {(['mercenary', 'summon'] as CompanionUnlockKind[]).map((kind) => {
+                      const contract = COMPANION_CONTRACTS[kind];
+                      const intOrSprOk =
+                        !contract.requiresIntOrSpr ||
+                        profile.avatar.stats.int >= contract.requiresIntOrSpr ||
+                        profile.avatar.stats.spr >= contract.requiresIntOrSpr;
+                      const affordable =
+                        profile.gold >= contract.costGold &&
+                        profile.gems >= contract.costGems &&
+                        intOrSprOk;
+                      return (
+                        <div
+                          key={kind}
+                          className="p-4 rounded-xl bg-[#0A1120] border flex flex-col justify-between gap-3"
+                          style={{ borderColor: `${contract.accentColor}55` }}
+                        >
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className="text-sm font-black"
+                                style={{ color: contract.accentColor }}
+                              >
+                                {isEn ? contract.titleEn : contract.titleAr}
+                              </span>
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/5 text-[#CBD5E1] tabular-nums">
+                                {contract.combatManaCost > 0
+                                  ? `${contract.combatManaCost} ${isEn ? 'Mana' : 'مانا'}`
+                                  : isEn
+                                  ? '0 Mana'
+                                  : '0 مانا'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#94A3B8] leading-relaxed">
+                              {isEn ? contract.descEn : contract.descAr}
+                            </p>
+                            {contract.requiresIntOrSpr && (
+                              <div
+                                className={`text-[11px] font-bold ${
+                                  intOrSprOk ? 'text-emerald-300' : 'text-rose-300'
+                                }`}
+                              >
+                                {isEn
+                                  ? `Requirement: INT ≥ ${contract.requiresIntOrSpr} or SPR ≥ ${contract.requiresIntOrSpr} (Yours: INT ${profile.avatar.stats.int}, SPR ${profile.avatar.stats.spr})`
+                                  : `الشرط: ذكاء ≥ ${contract.requiresIntOrSpr} أو روح ≥ ${contract.requiresIntOrSpr} (الحالي: ذكاء ${profile.avatar.stats.int} · روح ${profile.avatar.stats.spr})`}
+                              </div>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={!onUnlockCompanion || !affordable}
+                            onClick={() => {
+                              if (!onUnlockCompanion) return;
+                              const res = onUnlockCompanion(kind);
+                              setToast(res.message);
+                            }}
+                            className={`w-full py-2.5 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                              affordable
+                                ? 'bg-[#34D399] hover:bg-[#6EE7B7] text-[#052e16]'
+                                : 'bg-white/5 text-[#64748B] border border-white/10 cursor-not-allowed'
+                            }`}
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>
+                              {isEn ? 'Sign Pact' : 'إبرام الميثاق'} ({contract.costGold}G
+                              {contract.costGems > 0 ? ` + ${contract.costGems}💎` : ''})
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {/* Status + Deploy Toggle + Bond Upgrade */}
+                  <div className="p-4 rounded-xl bg-[#0A1120] border border-[#34D399]/35 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-black text-white">
+                          {profile.companion.name}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-[#34D399]/15 border border-[#34D399]/40 text-[#34D399] text-[10px] font-mono font-bold tabular-nums">
+                          {isEn ? 'Bond Tier' : 'مستوى الرابط'} {companionScaling.bondLevel}/{COMPANION_BOND_MAX_LEVEL}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#94A3B8] tabular-nums">
+                        {isEn
+                          ? `HP Scale ×${companionScaling.hpScale} · DMG Scale ×${companionScaling.dmgScale} · Heal ${Math.round(companionScaling.healPowerPct * 100)}%`
+                          : `معامل الصحة ×${companionScaling.hpScale} · الضرر ×${companionScaling.dmgScale} · الشفاء ${Math.round(companionScaling.healPowerPct * 100)}%`}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => commitCompanion({ enabled: !profile.companion.enabled })}
+                        className={`px-3 py-2 rounded-xl text-xs font-black cursor-pointer ${
+                          profile.companion.enabled
+                            ? 'bg-[#34D399] text-[#052e16]'
+                            : 'bg-white/10 text-[#CBD5E1]'
+                        }`}
+                      >
+                        {profile.companion.enabled
+                          ? isEn
+                            ? 'Deployed in Combat'
+                            : 'مفعّل في القتال'
+                          : isEn
+                          ? 'Standby (Off)'
+                          : 'في الاستراحة (معطل)'}
+                      </button>
+
+                      {companionScaling.bondLevel < COMPANION_BOND_MAX_LEVEL && onUpgradeCompanionBond && (() => {
+                        const cost = getCompanionBondUpgradeCost(companionScaling.bondLevel);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setToast(onUpgradeCompanionBond().message)}
+                            className="px-3 py-2 rounded-xl bg-[#E6B85C]/20 hover:bg-[#E6B85C]/30 border border-[#E6B85C]/45 text-[#FDE68A] text-xs font-black cursor-pointer tabular-nums"
+                          >
+                            {isEn ? 'Upgrade Bond' : 'ترقية الرابط'} ({cost.gold}G · {cost.marks}M)
+                          </button>
+                        );
+                      })()}
+                    </div>
+                  </div>
+
+                  {/* Name, Role, Order */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-bold text-[#CBD5E1]">
+                        {isEn ? 'Companion Name' : 'اسم المرافق'}
+                      </span>
+                      <input
+                        type="text"
+                        value={profile.companion.name}
+                        maxLength={28}
+                        onChange={(e) => commitCompanion({ name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-[#0A1120] border border-white/15 text-xs text-white font-bold"
+                      />
+                    </label>
+
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-bold text-[#CBD5E1]">
+                        {isEn ? 'Combat Role' : 'الدور القتالي'}
+                      </span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['striker', 'guardian', 'healer'] as CompanionRole[]).map((role) => (
+                          <button
+                            key={role}
+                            type="button"
+                            onClick={() => commitCompanion({ role })}
+                            className={`py-2 rounded-lg text-[11px] font-black cursor-pointer ${
+                              profile.companion.role === role
+                                ? 'bg-[#38BDF8] text-[#06101E]'
+                                : 'bg-white/5 text-[#CBD5E1] border border-white/10'
+                            }`}
+                          >
+                            {role === 'striker'
+                              ? isEn
+                                ? 'Striker'
+                                : 'مهاجم'
+                              : role === 'guardian'
+                              ? isEn
+                                ? 'Guard'
+                                : 'حارس'
+                              : isEn
+                              ? 'Healer'
+                              : 'معالج'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-bold text-[#CBD5E1]">
+                        {isEn ? 'Tactical Order' : 'الأمر التكتيكي'}
+                      </span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: 'aggressive', ar: 'هجومي', en: 'Attack' },
+                            { id: 'guard', ar: 'حراسة', en: 'Guard' },
+                            { id: 'support', ar: 'دعم', en: 'Support' },
+                            { id: 'follow', ar: 'ملازمة', en: 'Follow' },
+                          ] as { id: CompanionOrder; ar: string; en: string }[]
+                        ).map((ord) => (
+                          <button
+                            key={ord.id}
+                            type="button"
+                            onClick={() => {
+                              if (onSetCompanionOrder) onSetCompanionOrder(ord.id);
+                              else commitCompanion({ order: ord.id });
+                            }}
+                            className={`py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              (profile.companion.order || 'aggressive') === ord.id
+                                ? 'bg-[#34D399] text-[#052e16]'
+                                : 'bg-white/5 text-[#CBD5E1] border border-white/10'
+                            }`}
+                          >
+                            {isEn ? ord.en : ord.ar}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Switch Archetype within Contract */}
+                  <div className="space-y-2 pt-2 border-t border-white/10">
+                    <span className="text-xs font-black text-white">
+                      {profile.companionUnlockKind === 'summon'
+                        ? isEn
+                          ? 'Summoned Spirit Forms'
+                          : 'أشكال الأرواح المستدعاة'
+                        : isEn
+                        ? 'Guild Mercenary Roster'
+                        : 'مقاتلو النقابة المتاحون'}
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {(profile.companionUnlockKind === 'summon'
+                        ? SPIRIT_FORMS
+                        : MERCENARY_ARCHETYPES
+                      ).map((arch) => {
+                        const selected = companionArchetype.id === arch.id;
+                        const wDef = WEAPONS[arch.weaponId];
+                        return (
+                          <button
+                            key={arch.id}
+                            type="button"
+                            onClick={() => {
+                              if (onSelectCompanionArchetype) {
+                                setToast(onSelectCompanionArchetype(arch.id).message);
+                              }
+                            }}
+                            className={`p-3 rounded-xl border text-start space-y-1 cursor-pointer transition-colors ${
+                              selected
+                                ? 'border-[#34D399] bg-[#34D399]/12 text-white'
+                                : 'border-white/10 bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+                            }`}
+                          >
+                            <div className="text-xs font-black">
+                              {isEn ? arch.nameEn : arch.nameAr}
+                            </div>
+                            <div className="text-[10px] text-[#94A3B8]">
+                              {trEntity(language, wDef.id, wDef.name)} ·{' '}
+                              {isEn ? arch.skillNameEn : arch.skillNameAr}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Companion Appearance Customization */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-white/10">
+                    <div className="space-y-2">
+                      <span className="text-xs font-bold text-[#CBD5E1]">
+                        {isEn ? 'Companion Primary Color' : 'اللون الأساسي للمرافق'}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ARMOR_SWATCHES.map((c) => (
+                          <button
+                            key={`cmp_p_${c.color}`}
+                            type="button"
+                            onClick={() => commitCompanion({ primaryColor: c.color })}
+                            style={{ backgroundColor: c.color }}
+                            className={`w-7 h-7 rounded-lg border-2 ${
+                              profile.companion.primaryColor === c.color
+                                ? 'border-white scale-110'
+                                : 'border-white/20'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <span className="text-xs font-bold text-[#CBD5E1]">
+                        {isEn ? 'Companion Accent Glow' : 'لون وهج المرافق'}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {GLOW_SWATCHES.map((c) => (
+                          <button
+                            key={`cmp_a_${c.color}`}
+                            type="button"
+                            onClick={() => commitCompanion({ accentColor: c.color })}
+                            style={{ backgroundColor: c.color }}
+                            className={`w-7 h-7 rounded-full border-2 ${
+                              profile.companion.accentColor === c.color
+                                ? 'border-white scale-110'
+                                : 'border-white/20'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <span className="text-xs font-bold text-[#CBD5E1]">
+                        {isEn ? 'Companion Back Gear' : 'زينة ظهر المرافق'}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {BACK_GEARS.slice(0, 6).map((bg) => (
+                          <button
+                            key={`cmp_bg_${bg.id}`}
+                            type="button"
+                            onClick={() => commitCompanion({ backGear: bg.id })}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                              profile.companion.backGear === bg.id
+                                ? 'border-[#34D399] bg-[#34D399]/15 text-white'
+                                : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                            }`}
+                          >
+                            {isEn ? bg.labelEn : bg.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <label className="block space-y-1.5">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-[#CBD5E1]">
+                          {isEn ? 'Companion Size Scale' : 'حجم جسم المرافق'}
+                        </span>
+                        <span className="font-mono text-[#34D399] tabular-nums">
+                          {(profile.companion.scale || 0.94).toFixed(2)}×
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.8}
+                        max={1.18}
+                        step={0.02}
+                        value={profile.companion.scale || 0.94}
+                        onChange={(e) => commitCompanion({ scale: Number(e.target.value) })}
+                        className="w-full accent-[#34D399]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* STATS & PAID RESPEC */}
           {tab === 'stats' && (

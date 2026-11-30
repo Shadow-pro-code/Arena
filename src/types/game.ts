@@ -73,7 +73,7 @@ export type KeyActionId =
 
 export type KeyBindingsConfig = Record<KeyActionId, string>;
 
-export type MobileLayoutPreset = 'standard' | 'compact' | 'spread';
+export type MobileLayoutPreset = 'standard' | 'compact' | 'spread' | 'moba_arc' | 'ergonomic';
 
 export interface HudWidgetVisibility {
   radar: boolean;
@@ -93,6 +93,15 @@ export interface HudCustomizationConfig {
   autoDrinkHeal?: boolean;
   mobilePreset: MobileLayoutPreset;
   mobileButtonsScale: number;
+  joystickScale?: number;
+  skillsScale?: number;
+  touchOpacity?: number;
+  swapTouchSides?: boolean;
+  joystickMode?: 'fixed' | 'floating';
+  joystickDeadzone?: number;
+  actionPadLayout?: 'rows' | 'arc';
+  autoLockOnAttack?: boolean;
+  sprintToggleMode?: boolean;
   joystickOffset: { x: number; y: number };
   actionsOffset: { x: number; y: number };
   widgets: HudWidgetVisibility;

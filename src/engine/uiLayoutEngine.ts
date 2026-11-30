@@ -37,6 +37,7 @@ export interface AdaptiveUiMetrics {
   showDesktopShortcutLine: boolean;
   hudAutoScale: number;
   touchDeckAutoScale: number;
+  joystickAutoScale: number;
   playerCardWidthPx: number;
   radarSizePx: number;
   centerStripMaxPx: number;
@@ -99,7 +100,7 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
 
   // Preserve crisp 1:1 native pixel rendering by default; apply only user-configured HUD scale
   const userHudScale = input.hudConfig?.hudScale ?? 1;
-  const hudAutoScale = Number(clamp(userHudScale, 0.75, 1.25).toFixed(2));
+  const hudAutoScale = Number(clamp(userHudScale, 0.72, 1.25).toFixed(2));
 
   const radarEnabled = input.hudConfig?.widgets.radar !== false;
   const isCompactLandscapeTop = isShortLandscape || useCssLandscapeRotation;
@@ -110,9 +111,9 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
       : tier === 'sm_portrait'
         ? 54
         : tier === 'phone_landscape'
-          ? effectiveHeight <= 380
-            ? 44
-            : 50
+          ? effectiveHeight <= 375
+            ? 42
+            : 48
           : tier === 'tablet'
             ? 68
             : 80;
@@ -120,9 +121,9 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
   // Matches actual rendered Col 3 width across breakpoints (with responsive label hiding)
   const estimatedCol3Px =
     tier === 'phone_landscape'
-      ? effectiveWidth >= 740
-        ? 230
-        : 152
+      ? effectiveWidth >= 760
+        ? 216
+        : 148
       : topBarDensity === 'minimal_drawer'
         ? 148
         : topBarDensity === 'compact'
@@ -139,7 +140,7 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
       : tier === 'sm_portrait'
         ? clamp(effectiveWidth * 0.4, 156, 200)
         : tier === 'phone_landscape'
-          ? clamp(effectiveWidth * 0.23, 132, 192)
+          ? clamp(effectiveWidth * 0.22, 128, 186)
           : tier === 'tablet'
             ? 216
             : 258
@@ -152,42 +153,51 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
 
   let centerStripMaxPx: number;
   if (!isCompactLandscapeTop && effectiveWidth < 560) {
-    // On narrow portrait phones (<560px), center biome/mission strip sits centered on Row 2 below top corners
     centerStripMaxPx = clamp(effectiveWidth - 20, 220, 440);
   } else {
-    // Symmetric 1fr_auto_1fr grid requires both outer tracks >= max(col1WidthPx, estimatedCol3Px)
     let maxSideTrackPx = Math.max(col1WidthPx, estimatedCol3Px);
-    centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 36);
-    if (centerStripMaxPx < 142 && isCompactLandscapeTop) {
-      const deficit = 142 - centerStripMaxPx;
-      const shrink = Math.min(deficit, Math.max(0, playerCardWidthPx - 120));
+    centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 32);
+    if (centerStripMaxPx < 146 && isCompactLandscapeTop) {
+      const deficit = 146 - centerStripMaxPx;
+      const shrink = Math.min(deficit, Math.max(0, playerCardWidthPx - 118));
       playerCardWidthPx -= shrink;
       col1WidthPx -= shrink;
       maxSideTrackPx = Math.max(col1WidthPx, estimatedCol3Px);
-      centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 36);
+      centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 32);
     }
-    centerStripMaxPx = clamp(centerStripMaxPx, 116, 440);
+    centerStripMaxPx = clamp(centerStripMaxPx, 118, 440);
   }
 
-  // Bottom touch controls sizing: keep 1:1 native pixel crispness by default (no fractional CSS scale blur)
-  const userTouchScale = input.hudConfig?.mobileButtonsScale ?? 1;
+  // Bottom touch controls sizing: support independent joystick & action scaling
+  const baseTouchScale = input.hudConfig?.mobileButtonsScale ?? 1;
+  const userSkillsScale = input.hudConfig?.skillsScale ?? baseTouchScale;
+  const userJoyScale = input.hudConfig?.joystickScale ?? baseTouchScale;
+  const preset = input.hudConfig?.mobilePreset ?? 'standard';
   const presetDelta =
-    input.hudConfig?.mobilePreset === 'compact'
-      ? -2
-      : input.hudConfig?.mobilePreset === 'spread'
+    preset === 'compact'
+      ? -3
+      : preset === 'spread' || preset === 'ergonomic'
         ? 2
-        : 0;
-  const touchDeckAutoScale = Number(clamp(userTouchScale, 0.75, 1.3).toFixed(2));
+        : preset === 'moba_arc'
+          ? 1
+          : 0;
+
+  // Slightly auto-temper oversized touch clusters on ultra-short landscape screens (<385px height)
+  const landscapeTightFactor =
+    isCompactLandscapeTop && effectiveHeight < 385 ? 0.9 : 1;
+
+  const touchDeckAutoScale = Number(clamp(userSkillsScale * landscapeTightFactor, 0.68, 1.35).toFixed(2));
+  const joystickAutoScale = Number(clamp(userJoyScale * landscapeTightFactor, 0.68, 1.4).toFixed(2));
 
   const joystickSizePx = Math.round(
     (tier === 'xs_portrait'
       ? effectiveWidth < 360
-        ? 74
-        : 82
+        ? 76
+        : 84
       : tier === 'sm_portrait'
-        ? 92
+        ? 94
         : tier === 'phone_landscape'
-          ? clamp(effectiveHeight * 0.23, 74, 96)
+          ? clamp(effectiveHeight * 0.22, 72, 92)
           : 112) +
       presetDelta * 2
   );
@@ -196,7 +206,7 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
     (touchDeckLayout === 'narrow_portrait'
       ? Math.round(clamp(effectiveWidth * 0.155, 54, 62))
       : touchDeckLayout === 'landscape'
-        ? Math.round(clamp(effectiveWidth * 0.092, 58, 70))
+        ? Math.round(clamp(effectiveWidth * 0.088, 54, 66))
         : touchDeckLayout === 'portrait'
           ? 62
           : 72) + presetDelta;
@@ -205,20 +215,20 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
     (touchDeckLayout === 'narrow_portrait'
       ? 42
       : touchDeckLayout === 'landscape'
-        ? effectiveHeight <= 380
-          ? 38
-          : 44
+        ? effectiveHeight <= 385
+          ? 36
+          : 42
         : 48) + presetDelta;
 
   const actionBtnSizePx =
     (tier === 'xs_portrait'
       ? effectiveWidth < 360
-        ? 33
-        : 35
+        ? 34
+        : 36
       : tier === 'phone_landscape'
-        ? effectiveHeight <= 380
-          ? 35
-          : 40
+        ? effectiveHeight <= 385
+          ? 34
+          : 38
         : tier === 'sm_portrait'
           ? 42
           : 48) + presetDelta;
@@ -240,6 +250,7 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
     showDesktopShortcutLine,
     hudAutoScale,
     touchDeckAutoScale,
+    joystickAutoScale,
     playerCardWidthPx,
     radarSizePx,
     centerStripMaxPx,

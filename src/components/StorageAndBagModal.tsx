@@ -118,9 +118,9 @@ export const StorageAndBagModal: React.FC<StorageAndBagModalProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
       className="fixed inset-0 z-50 bg-[#060A14]/92 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto"
     >
-      <div className="my-auto w-full max-w-4xl isekai-panel rounded-2xl border border-[#38BDF8]/35 overflow-hidden shadow-2xl">
+      <div className="my-auto w-full max-w-4xl max-h-[92%] landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#38BDF8]/35 overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#0A1120] flex items-center justify-between gap-2">
+        <div className="landscape-modal-header px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#0A1120] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <ArrowLeftRight className="w-5 h-5 text-[#E6B85C] shrink-0" />
             <div className="min-w-0">
@@ -159,7 +159,7 @@ export const StorageAndBagModal: React.FC<StorageAndBagModalProps> = ({
         )}
 
         {/* Dual Containers */}
-        <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-2 gap-4 max-h-[75dvh] overflow-y-auto">
+        <div className="landscape-modal-body p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-2 gap-4 flex-1 min-h-0 overflow-y-auto overscroll-contain">
           {/* Left: Physical Bag (0 Mana) */}
           <div className="bg-[#0B1222] border border-[#E6B85C]/30 rounded-xl p-3.5 flex flex-col gap-3">
             <div className="flex items-start justify-between gap-2">

@@ -28,7 +28,7 @@ import {
 } from './lib/supabaseClient';
 import { TopNav } from './components/TopNav';
 import { BattleHub } from './components/BattleHub';
-import { AvatarForge } from './components/AvatarForge';
+import { AvatarForge, type ForgeTab } from './components/AvatarForge';
 import { ArmoryView } from './components/ArmoryView';
 import { RewardsView } from './components/RewardsView';
 import { PvpCompetitionView } from './components/PvpCompetitionView';
@@ -40,6 +40,7 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { HudCustomizerModal } from './components/HudCustomizerModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { DEFAULT_DISPLAY_SETTINGS, DEFAULT_HUD_CONFIG, DEFAULT_KEY_BINDINGS, formatKeyCodeLabel } from './data/controlDefaults';
+import { APP_VERSION } from './data/appMeta';
 
 export function App() {
   const {
@@ -101,6 +102,7 @@ export function App() {
     setRenderEngine,
     setDisplaySettings,
     resetDisplaySettings,
+    updateCompanion,
     unlockCompanion,
     selectCompanionArchetype,
     upgradeCompanionBond,
@@ -133,6 +135,7 @@ export function App() {
   const mp = useMultiplayerSocket();
 
   const [destination, setDestination] = useState<AppDestination>('hub');
+  const [forgeInitialTab, setForgeInitialTab] = useState<ForgeTab | undefined>(undefined);
   const [selectedArena, setSelectedArena] = useState<ArenaId>(profile.favoriteArena);
   const [selectedMode, setSelectedMode] = useState<GameMode>('world_explore');
   const [endlessMode, setEndlessMode] = useState(false);
@@ -615,7 +618,10 @@ export function App() {
       {destination !== 'combat' && (
         <TopNav
           active={destination}
-          onNavigate={setDestination}
+          onNavigate={(dest) => {
+            setForgeInitialTab(undefined);
+            setDestination(dest);
+          }}
           gold={profile.gold}
           gems={profile.gems}
           level={profile.level}
@@ -638,7 +644,14 @@ export function App() {
           hubNotice={hubNotice}
           onDismissHubNotice={() => setHubNotice(null)}
           onEnterOpenWorld={handleEnterOpenWorld}
-          onNavigate={setDestination}
+          onNavigate={(dest) => {
+            setForgeInitialTab(undefined);
+            setDestination(dest);
+          }}
+          onOpenCompanionForge={() => {
+            setForgeInitialTab('companion');
+            setDestination('forge');
+          }}
           onOpenStory={() => setShowStoryModal(true)}
           onOpenCustomizer={() => setShowHubCustomizer(true)}
           onOpenGuide={() => setShowQuickGuide(true)}
@@ -651,6 +664,7 @@ export function App() {
         <AvatarForge
           profile={profile}
           language={language}
+          initialTab={forgeInitialTab}
           onSaveAvatar={(next) => updateAvatar(next, true)}
           onEquipTitle={equipTitle}
           onAllocateStat={(stat) => allocateStat(stat, 1)}
@@ -677,6 +691,11 @@ export function App() {
           }}
           onSaveLoadoutSlot={saveLoadoutSlot}
           onApplyLoadoutSlot={applyLoadoutSlot}
+          onUpdateCompanion={updateCompanion}
+          onUnlockCompanion={unlockCompanion}
+          onSelectCompanionArchetype={selectCompanionArchetype}
+          onUpgradeCompanionBond={upgradeCompanionBond}
+          onSetCompanionOrder={setCompanionOrder}
           onNavigateStore={() => setDestination('armory')}
           onStartCombat={handleEnterOpenWorld}
         />
@@ -955,10 +974,14 @@ export function App() {
         return (
           <footer className="mt-auto border-t border-[#E6B85C]/15 bg-[#0B101D]/65 py-5 px-[var(--ui-pad-x)] text-xs text-[#94A3B8]">
             <div className="max-w-[var(--ui-shell-max)] mx-auto flex flex-wrap items-center justify-between gap-3">
-              <span>
-                {isEn
-                  ? 'Arena of Heroes — Streamed 14,000m Etheria Continent, 3D Dungeons & Combat Arenas'
-                  : 'ميدان الأبطال — عالم إيثيريا المفتوح ببث القطاعات (14,000م · 100×)، المغارات، وساحات 3D'}
+              <span className="flex items-center gap-2">
+                <strong dir="ltr" className="font-mono text-[#E6B85C] tabular-nums">{APP_VERSION}</strong>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {isEn
+                    ? 'Arena of Heroes — Streamed 14,000m Etheria Continent, 3D Dungeons & Combat Arenas'
+                    : 'ميدان الأبطال — عالم إيثيريا المفتوح ببث القطاعات (14,000م · 100×)، المغارات، وساحات 3D'}
+                </span>
               </span>
               <span>
                 {profile.deviceMode === 'mobile'

@@ -29,9 +29,11 @@ import {
   MessageSquare,
   Minimize2,
   Monitor,
+  Move,
   Palette,
   Pause,
   Play,
+  RotateCcw,
   RotateCw,
   Shield,
   Sliders,
@@ -429,6 +431,15 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const joyKnobElRef = useRef<HTMLDivElement | null>(null);
   const joyPointerIdRef = useRef<number | null>(null);
   const camPointerIdRef = useRef<number | null>(null);
+  const floatingJoyAnchorClientRef = useRef<{ x: number; y: number } | null>(null);
+  const [floatingStickShift, setFloatingStickShift] = useState<{ x: number; y: number } | null>(null);
+  const layoutDragRef = useRef<{
+    target: 'joystick' | 'actions';
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
 
   const setJoyKnobVisual = (x: number, y: number, active: boolean) => {
     const knob = joyKnobElRef.current;
@@ -437,6 +448,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   };
 
   const [paused, setPaused] = useState(false);
+  const [isEditingTouchLayout, setIsEditingTouchLayout] = useState(false);
   const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
   const [sessionNonce, setSessionNonce] = useState(0);
   const [showWorldMap, setShowWorldMap] = useState(false);
@@ -630,6 +642,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const showTouchControls = adaptive.showTouchControls;
   const hardPaused =
     paused ||
+    isEditingTouchLayout ||
     showWorldMap ||
     showStorageModal ||
     showChatDrawer ||
@@ -660,6 +673,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       dragCamRef.current.active = false;
       camPointerIdRef.current = null;
       joyPointerIdRef.current = null;
+      floatingJoyAnchorClientRef.current = null;
+      setFloatingStickShift(null);
+      setJoyKnobVisual(0, 0, false);
       simRef.current?.setVirtualMove(0, 0);
     }
   }, [anyOverlayOpen, hardPaused, showQuickSwap, mode]);
@@ -735,19 +751,30 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     }
   };
 
-  // Sync live quality, camera, display settings, language, keybindings, and floating damage setting into active simulation
+  // Sync live quality, camera, display settings, language, keybindings, combat assists, and floating damage setting into active simulation
   useEffect(() => {
     if (simRef.current) {
       simRef.current.quality = profile.quality;
       simRef.current.cameraView = profile.cameraView;
       simRef.current.setKeyBindings(keyBindings);
       simRef.current.setShowFloatingDamage(hudConfig.widgets.floatingDamage);
+      simRef.current.setAutoDrinkHeal(hudConfig.autoDrinkHeal ?? true);
+      simRef.current.setAutoLockOnAttack(hudConfig.autoLockOnAttack ?? true);
       simRef.current.setDisplaySettings(displaySettings);
       simRef.current.setLanguage(language);
     }
     webglRendererRef.current?.setDisplaySettings?.(displaySettings);
     resizeCanvasFnRef.current?.();
-  }, [profile.quality, profile.cameraView, keyBindings, hudConfig.widgets.floatingDamage, displaySettings, language]);
+  }, [
+    profile.quality,
+    profile.cameraView,
+    keyBindings,
+    hudConfig.widgets.floatingDamage,
+    hudConfig.autoDrinkHeal,
+    hudConfig.autoLockOnAttack,
+    displaySettings,
+    language,
+  ]);
 
   // Reset virtual joystick when switching to desktop touch-off mode
   useEffect(() => {
@@ -846,6 +873,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       unlockedNetworkNodes: profile.unlockedNetworkNodes,
       activeModifiers,
       autoDrinkHeal: hudConfig.autoDrinkHeal ?? true,
+      autoLockOnAttack: hudConfig.autoLockOnAttack ?? true,
       initialExploredChunks: profile.exploredChunks,
       initialCartographyActive: Boolean(profile.cartographySkillActive),
       onToggleCartography: (active) => {
@@ -1285,8 +1313,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     const el = joystickRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
+    const anchor = floatingJoyAnchorClientRef.current;
+    const cx = anchor ? anchor.x : rect.left + rect.width / 2;
+    const cy = anchor ? anchor.y : rect.top + rect.height / 2;
     const maxR = Math.max(22, (useCssLandscapeRef.current ? rect.height : rect.width) * 0.36);
 
     const rawDx = clientX - cx;
@@ -1301,14 +1330,15 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       dy = (dy / dist) * maxR;
     }
 
+    const dz = Math.max(0.03, Math.min(0.28, hudConfigRef.current.joystickDeadzone ?? 0.08));
     const norm = Math.min(1, dist / maxR);
-    if (norm < 0.06) {
-      setJoyKnobVisual(dx * 0.4, dy * 0.4, true);
+    if (norm < dz) {
+      setJoyKnobVisual(dx * 0.38, dy * 0.38, true);
       simRef.current?.setVirtualMove(0, 0);
       return;
     }
 
-    const rescaled = Math.pow((norm - 0.06) / 0.94, 1.05);
+    const rescaled = Math.pow((norm - dz) / Math.max(0.1, 1 - dz), 1.05);
     const inv = dist > 0 ? rescaled / norm : 0;
     setJoyKnobVisual(dx, dy, true);
     simRef.current?.setVirtualMove((dx / maxR) * inv, (dy / maxR) * inv);
@@ -1322,6 +1352,29 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     } catch {
       // Ignore synthetic capture failures
     }
+
+    if ((hudConfigRef.current.joystickMode ?? 'fixed') === 'floating' && joystickRef.current) {
+      const rect = joystickRef.current.getBoundingClientRect();
+      const baseCx = rect.left + rect.width / 2;
+      const baseCy = rect.top + rect.height / 2;
+      const rawBx = e.clientX - baseCx;
+      const rawBy = e.clientY - baseCy;
+      const rawDist = Math.hypot(rawBx, rawBy);
+      const maxShift = 56;
+      const shiftRatio = rawDist > maxShift ? maxShift / rawDist : 1;
+      const clampedRawX = rawBx * shiftRatio;
+      const clampedRawY = rawBy * shiftRatio;
+      const effSx = useCssLandscapeRef.current ? clampedRawY : clampedRawX;
+      const effSy = useCssLandscapeRef.current ? -clampedRawX : clampedRawY;
+      floatingJoyAnchorClientRef.current = {
+        x: baseCx + clampedRawX,
+        y: baseCy + clampedRawY,
+      };
+      setFloatingStickShift({ x: effSx, y: effSy });
+    } else {
+      floatingJoyAnchorClientRef.current = null;
+    }
+
     updateJoystickFromPointer(e.clientX, e.clientY);
   };
 
@@ -1342,6 +1395,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       // Ignore synthetic release failures
     }
     joyPointerIdRef.current = null;
+    floatingJoyAnchorClientRef.current = null;
+    setFloatingStickShift(null);
     setJoyKnobVisual(0, 0, false);
     simRef.current?.setVirtualMove(0, 0);
   };
@@ -2307,6 +2362,20 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 </button>
               )}
 
+              {(isMobile || showTouchControls) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUtilityDrawer(false);
+                    setIsEditingTouchLayout(true);
+                  }}
+                  className="px-2 py-1.5 rounded-lg bg-[#102922] hover:bg-[#173A30] border border-[#10B981]/45 text-[11px] font-bold text-[#6EE7B7] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Move className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{isEn ? 'Arrange HUD' : 'ترتيب اللمس'}</span>
+                </button>
+              )}
+
               {adaptive.topBarDensity === 'minimal_drawer' && onSendChat && (
                 <button
                   type="button"
@@ -2358,7 +2427,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       {hud.nearbyInteractable && !anyOverlayOpen && showTouchControls && (
         <div
           className={`pointer-events-none absolute inset-x-0 z-20 flex justify-center px-4 ${
-            isCompactLandscape ? 'bottom-2.5' : 'bottom-44'
+            isCompactLandscape ? 'bottom-20' : 'bottom-44'
           }`}
         >
           <button
@@ -2384,25 +2453,51 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         </div>
       )}
 
-      {/* TOUCH / MOBILE MODE: Adaptive Anti-Collision 360° Joystick + 4-Skill Deck + Jump */}
-      {showTouchControls && !anyOverlayOpen && !hudConfig.zenMode && (
+      {/* TOUCH / MOBILE MODE: Adaptive Pro Touch Controls (Handedness Swap, Floating/Fixed Stick, Arc/Rows Deck, Hold/Tap Sprint) */}
+      {showTouchControls && !anyOverlayOpen && !hudConfig.zenMode && (() => {
+        const touchOpacity = hudConfig.touchOpacity ?? hudConfig.hudOpacity ?? 0.92;
+        const swapSides = Boolean(hudConfig.swapTouchSides);
+        const joyScale = adaptive.joystickAutoScale;
+        const actScale = adaptive.touchDeckAutoScale;
+        const isArcLayout = (hudConfig.actionPadLayout ?? 'rows') === 'arc';
+        const isHoldSprint = hudConfig.sprintToggleMode === false;
+        const isFloatingJoy = (hudConfig.joystickMode ?? 'fixed') === 'floating';
+        const joyEdgeInset = useCssLandscapeRotation
+          ? swapSides
+            ? 'max(0.65rem, var(--safe-bottom))'
+            : 'max(0.65rem, var(--safe-top))'
+          : swapSides
+            ? 'max(0.5rem, var(--safe-left))'
+            : 'max(0.5rem, var(--safe-right))';
+        const actEdgeInset = useCssLandscapeRotation
+          ? swapSides
+            ? 'max(0.65rem, var(--safe-top))'
+            : 'max(0.65rem, var(--safe-bottom))'
+          : swapSides
+            ? 'max(0.5rem, var(--safe-right))'
+            : 'max(0.5rem, var(--safe-left))';
+        const utilChipCls = isCompactLandscape
+          ? 'min-w-[30px] min-h-[30px] px-1 rounded-lg'
+          : 'min-w-[34px] min-h-[34px] px-1 rounded-xl';
+
+        return (
         <>
-          {/* Right Thumb: Consumables + Sprint/Map + 360° Analog Joystick */}
+          {/* Joystick + Quick Consumables / Utility Strip */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onPointerMove={(e) => e.stopPropagation()}
             onPointerUp={(e) => e.stopPropagation()}
             style={{
-              opacity: hudConfig.hudOpacity,
+              opacity: touchOpacity,
               transform:
-                adaptive.touchDeckAutoScale !== 1 || hudConfig.joystickOffset.x !== 0 || hudConfig.joystickOffset.y !== 0
-                  ? `translate(${hudConfig.joystickOffset.x}px, ${hudConfig.joystickOffset.y}px) scale(${adaptive.touchDeckAutoScale})`
+                joyScale !== 1 || hudConfig.joystickOffset.x !== 0 || hudConfig.joystickOffset.y !== 0
+                  ? `translate(${hudConfig.joystickOffset.x}px, ${hudConfig.joystickOffset.y}px) scale(${joyScale})`
                   : undefined,
-              transformOrigin: 'bottom right',
+              transformOrigin: swapSides ? 'bottom left' : 'bottom right',
               bottom: useCssLandscapeRotation ? '0.5rem' : 'max(0.5rem, var(--safe-bottom))',
-              right: useCssLandscapeRotation ? 'max(0.65rem, var(--safe-top))' : 'max(0.5rem, var(--safe-right))',
+              ...(swapSides ? { left: joyEdgeInset } : { right: joyEdgeInset }),
             }}
-            className={`absolute z-20 flex flex-col items-end touch-none ${
+            className={`absolute z-20 flex flex-col ${swapSides ? 'items-start' : 'items-end'} touch-none ${
               hudConfig.mobilePreset === 'spread' ? 'gap-2' : 'gap-1'
             }`}
           >
@@ -2410,7 +2505,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               className={
                 adaptive.touchDeckLayout === 'narrow_portrait' || adaptive.touchDeckLayout === 'portrait'
                   ? 'grid grid-cols-3 gap-1'
-                  : 'flex items-center gap-1'
+                  : isCompactLandscape
+                    ? `flex flex-wrap ${swapSides ? 'justify-start' : 'justify-end'} max-w-[172px] gap-1`
+                    : 'flex items-center gap-1'
               }
             >
               <button
@@ -2421,7 +2518,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerConsumable('elixir_heal');
                 }}
                 aria-label={isEn ? 'Healing Elixir' : 'جرعة الشفاء'}
-                className="min-w-[34px] min-h-[34px] px-1 rounded-xl bg-[#0B101D]/92 border border-[#10B981]/50 disabled:opacity-35 text-[#10B981] flex flex-col items-center justify-center text-[9px] font-bold"
+                className={`${utilChipCls} bg-[#0B101D]/92 border border-[#10B981]/50 disabled:opacity-35 text-[#10B981] flex flex-col items-center justify-center text-[9px] font-bold`}
               >
                 <Heart className="w-3.5 h-3.5" />
                 <span className="font-mono-num">{hud.consumables.elixir_heal}</span>
@@ -2434,7 +2531,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerConsumable('scroll_energy');
                 }}
                 aria-label={isEn ? 'Mana & Stamina Scroll' : 'لفيفة الستامينا والمانا'}
-                className="min-w-[34px] min-h-[34px] px-1 rounded-xl bg-[#0B101D]/92 border border-[#38BDF8]/50 disabled:opacity-35 text-[#38BDF8] flex flex-col items-center justify-center text-[9px] font-bold"
+                className={`${utilChipCls} bg-[#0B101D]/92 border border-[#38BDF8]/50 disabled:opacity-35 text-[#38BDF8] flex flex-col items-center justify-center text-[9px] font-bold`}
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span className="font-mono-num">{hud.consumables.scroll_energy}</span>
@@ -2447,7 +2544,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerConsumable('tonic_fury');
                 }}
                 aria-label={isEn ? 'Fury Elixir' : 'إكسير الغضب'}
-                className="min-w-[34px] min-h-[34px] px-1 rounded-xl bg-[#0B101D]/92 border border-[#E6B85C]/50 disabled:opacity-35 text-[#E6B85C] flex flex-col items-center justify-center text-[9px] font-bold"
+                className={`${utilChipCls} bg-[#0B101D]/92 border border-[#E6B85C]/50 disabled:opacity-35 text-[#E6B85C] flex flex-col items-center justify-center text-[9px] font-bold`}
               >
                 <Flame className="w-3.5 h-3.5" />
                 <span className="font-mono-num">{hud.consumables.tonic_fury}</span>
@@ -2460,7 +2557,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   triggerNextGadget();
                 }}
                 aria-label={isEn ? 'Tactical Gadget' : 'أداة تكتيكية'}
-                className="min-w-[34px] min-h-[34px] px-1 rounded-xl bg-[#0B101D]/92 border border-[#A78BFA]/50 disabled:opacity-35 text-[#C4B5FD] flex flex-col items-center justify-center text-[9px] font-bold"
+                className={`${utilChipCls} bg-[#0B101D]/92 border border-[#A78BFA]/50 disabled:opacity-35 text-[#C4B5FD] flex flex-col items-center justify-center text-[9px] font-bold`}
               >
                 <Zap className="w-3.5 h-3.5" />
                 <span className="font-mono-num">{gadgetCount}</span>
@@ -2472,7 +2569,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerPlayer1Action('lock_on');
                 }}
                 aria-label={isEn ? 'Lock-On Target' : 'تثبيت الهدف'}
-                className={`min-w-[34px] min-h-[34px] px-1.5 rounded-xl border flex flex-col items-center justify-center text-[9px] font-bold ${
+                className={`${utilChipCls} border flex flex-col items-center justify-center text-[9px] font-bold ${
                   hud.lockedTargetName
                     ? 'bg-[#F59E0B] text-[#0A0F1A] border-[#FDE68A]'
                     : 'bg-[#0B101D]/92 text-[#F59E0B] border-[#F59E0B]/40'
@@ -2485,9 +2582,23 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 type="button"
                 onPointerDown={(e) => {
                   e.stopPropagation();
-                  simRef.current?.triggerPlayer1Action('sprint');
+                  if (isHoldSprint) {
+                    if (!hud.sprintActive) simRef.current?.triggerPlayer1Action('sprint');
+                  } else {
+                    simRef.current?.triggerPlayer1Action('sprint');
+                  }
                 }}
-                className={`min-w-[34px] min-h-[34px] px-1.5 rounded-xl border flex flex-col items-center justify-center text-[9px] font-bold ${
+                onPointerUp={(e) => {
+                  if (!isHoldSprint) return;
+                  e.stopPropagation();
+                  if (hud.sprintActive) simRef.current?.triggerPlayer1Action('sprint');
+                }}
+                onPointerCancel={(e) => {
+                  if (!isHoldSprint) return;
+                  e.stopPropagation();
+                  if (hud.sprintActive) simRef.current?.triggerPlayer1Action('sprint');
+                }}
+                className={`${utilChipCls} border flex flex-col items-center justify-center text-[9px] font-bold ${
                   hud.sprintActive
                     ? 'bg-[#38BDF8] text-[#0A0F1A] border-[#BAE6FD]'
                     : 'bg-[#0B101D]/92 text-[#38BDF8] border-[#38BDF8]/40'
@@ -2505,7 +2616,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   if (snap) setHud(snap);
                 }}
                 aria-label={isEn ? 'Mana Blade Infusion' : 'شحن النصل بالمانا'}
-                className={`min-w-[34px] min-h-[34px] px-1.5 rounded-xl border flex flex-col items-center justify-center text-[9px] font-bold ${
+                className={`${utilChipCls} border flex flex-col items-center justify-center text-[9px] font-bold ${
                   hud.manaInfusionActive
                     ? 'bg-[#38BDF8] text-[#06101E] border-[#E0F2FE]'
                     : 'bg-[#0B101D]/92 text-[#7DD3FC] border-[#38BDF8]/40'
@@ -2524,7 +2635,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   if (snap) setHud(snap);
                 }}
                 aria-label={isEn ? 'Aether Energy Transmute' : 'تحويل المانا والطاقة'}
-                className="min-w-[34px] min-h-[34px] px-1.5 rounded-xl border border-[#C084FC]/45 bg-[#150E24]/92 disabled:opacity-40 text-[#E9D5FF] flex flex-col items-center justify-center text-[9px] font-bold"
+                className={`${utilChipCls} border border-[#C084FC]/45 bg-[#150E24]/92 disabled:opacity-40 text-[#E9D5FF] flex flex-col items-center justify-center text-[9px] font-bold`}
               >
                 <Zap className="w-3.5 h-3.5" />
                 <span className="font-mono-num">
@@ -2539,7 +2650,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     e.stopPropagation();
                     setShowWorldMap(true);
                   }}
-                  className="min-w-[34px] min-h-[34px] px-1.5 rounded-xl border border-[#38BDF8]/45 bg-[#102036] text-[#38BDF8] flex flex-col items-center justify-center text-[9px] font-bold"
+                  className={`${utilChipCls} border border-[#38BDF8]/45 bg-[#102036] text-[#38BDF8] flex flex-col items-center justify-center text-[9px] font-bold`}
                 >
                   <MapIcon className="w-3.5 h-3.5" />
                   <span>{isEn ? 'Map' : 'خريطة'}</span>
@@ -2547,50 +2658,63 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               )}
             </div>
 
+            {/* Joystick Pad (Fixed OR Floating Dynamic Zone) */}
             <div
-              ref={joystickRef}
               onPointerDown={handleJoyDown}
               onPointerMove={handleJoyMove}
               onPointerUp={handleJoyEnd}
               onPointerCancel={handleJoyEnd}
-              style={{ width: `${adaptive.joystickSizePx}px`, height: `${adaptive.joystickSizePx}px` }}
-              className="relative rounded-full bg-[#0B101D]/82 border-2 border-[#E6B85C]/40 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+              className={`relative touch-none flex items-center justify-center cursor-grab active:cursor-grabbing ${
+                isFloatingJoy
+                  ? 'p-3 -m-1 rounded-2xl border border-dashed border-[#38BDF8]/25 bg-[#080E1B]/35'
+                  : ''
+              }`}
             >
-              <div className="absolute inset-3 rounded-full border border-white/10 pointer-events-none" />
               <div
-                ref={joyKnobElRef}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#E6B85C]/95 border-2 border-[#FEF3C7] shadow-lg pointer-events-none will-change-transform"
-              />
+                ref={joystickRef}
+                style={{
+                  width: `${adaptive.joystickSizePx}px`,
+                  height: `${adaptive.joystickSizePx}px`,
+                  transform: floatingStickShift
+                    ? `translate3d(${floatingStickShift.x.toFixed(1)}px, ${floatingStickShift.y.toFixed(1)}px, 0)`
+                    : undefined,
+                }}
+                className={`relative rounded-full bg-[#0B101D]/82 border-2 flex items-center justify-center pointer-events-none transition-transform duration-75 ${
+                  floatingStickShift
+                    ? 'border-[#38BDF8]/80 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+                    : 'border-[#E6B85C]/40'
+                }`}
+              >
+                <div className="absolute inset-3 rounded-full border border-white/10 pointer-events-none" />
+                <div
+                  ref={joyKnobElRef}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#E6B85C]/95 border-2 border-[#FEF3C7] shadow-lg pointer-events-none will-change-transform"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Left Thumb: Responsive 4-Skill Deck (2x2 on narrow portrait, 1x4 otherwise) + Jump + Dodge + Guard + Attack */}
+          {/* Action Deck: 4-Skill Deck + Jump + Dodge + Guard + Heavy + Attack (Rows OR Ergonomic MOBA Arc) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onPointerMove={(e) => e.stopPropagation()}
             onPointerUp={(e) => e.stopPropagation()}
             style={{
-              opacity: hudConfig.hudOpacity,
+              opacity: touchOpacity,
               transform:
-                adaptive.touchDeckAutoScale !== 1 || hudConfig.actionsOffset.x !== 0 || hudConfig.actionsOffset.y !== 0
-                  ? `translate(${hudConfig.actionsOffset.x}px, ${hudConfig.actionsOffset.y}px) scale(${adaptive.touchDeckAutoScale})`
+                actScale !== 1 || hudConfig.actionsOffset.x !== 0 || hudConfig.actionsOffset.y !== 0
+                  ? `translate(${hudConfig.actionsOffset.x}px, ${hudConfig.actionsOffset.y}px) scale(${actScale})`
                   : undefined,
-              transformOrigin: 'bottom left',
+              transformOrigin: swapSides ? 'bottom right' : 'bottom left',
               bottom: useCssLandscapeRotation ? '0.5rem' : 'max(0.5rem, var(--safe-bottom))',
-              left: useCssLandscapeRotation ? 'max(0.65rem, var(--safe-bottom))' : 'max(0.5rem, var(--safe-left))',
+              ...(swapSides ? { right: actEdgeInset } : { left: actEdgeInset }),
             }}
-            className={`absolute z-20 flex flex-col items-start touch-none ${
-              hudConfig.mobilePreset === 'spread' ? 'gap-2' : 'gap-1.5'
+            className={`absolute z-20 flex flex-col ${swapSides ? 'items-end' : 'items-start'} touch-none ${
+              hudConfig.mobilePreset === 'spread' || isArcLayout ? 'gap-2' : 'gap-1.5'
             }`}
           >
             {/* Row 1: Quick Swap + 4 Labeled Skill Tiles */}
-            <div
-              className={
-                adaptive.touchDeckLayout === 'narrow_portrait'
-                  ? 'flex items-center gap-1'
-                  : 'flex items-center gap-1'
-              }
-            >
+            <div className="flex items-center gap-1">
               {mode !== 'pvp_local' && (
                 <div
                   className={
@@ -2605,12 +2729,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                       e.stopPropagation();
                       simRef.current?.toggleCombatDeck();
                     }}
-                    style={{
-                      minHeight:
-                        adaptive.touchDeckLayout === 'narrow_portrait'
-                          ? `${adaptive.skillTileHeightPx}px`
-                          : `${adaptive.skillTileHeightPx}px`,
-                    }}
+                    style={{ minHeight: `${adaptive.skillTileHeightPx}px` }}
                     className={`px-1.5 sm:px-2 py-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-95 ${
                       hud.activeDeckIndex === 1
                         ? 'border-[#38BDF8] bg-[#102944]/95 text-[#38BDF8]'
@@ -2646,87 +2765,93 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     : 'flex items-center gap-1'
                 }
               >
-              {slotPowers.map((sp, idx) => {
-                const locked = idx >= hud.unlockedSkillSlots;
-                const cd = hud.slotCooldowns[idx] || 0;
-                const maxCd = Math.max(0.4, hud.slotMaxCooldowns[idx] || sp.cooldown || 1);
-                const cdPct = cd > 0 ? Math.min(100, Math.round((cd / maxCd) * 100)) : 0;
-                const lowMana = hud.mana < sp.energyCost;
-                const actionKey = (`skill${idx}`) as 'skill0' | 'skill1' | 'skill2' | 'skill3';
-                const cdLabel = cd >= 10 ? Math.ceil(cd) : Number(cd.toFixed(1));
-                return (
-                  <button
-                    key={`${sp.id}_${idx}`}
-                    type="button"
-                    disabled={locked || cd > 0 || lowMana}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      if (!locked) {
-                        simRef.current?.triggerPlayer1Action(actionKey);
-                      }
-                    }}
-                    style={{
-                      width: `${adaptive.skillTileWidthPx}px`,
-                      minHeight: `${adaptive.skillTileHeightPx}px`,
-                      borderColor: locked
-                        ? 'rgba(100,116,139,0.4)'
-                        : cd > 0
-                          ? 'rgba(251,191,36,0.55)'
-                          : `${SKILL_ACCENTS[idx]}88`,
-                    }}
-                    className={`relative overflow-hidden px-1.5 py-1 rounded-xl border text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 transition-transform ${
-                      locked
-                        ? 'bg-[#080C15]/92 opacity-55 cursor-not-allowed'
-                        : cd > 0
-                          ? 'bg-[#0A1120]/95 cursor-not-allowed'
-                          : 'bg-[#101A2F]/95 disabled:opacity-45 active:scale-95'
-                    }`}
-                  >
-                    <div
-                      className={`flex items-center justify-between w-full gap-0.5 text-[9px] font-mono-num ${
-                        cd > 0 ? 'opacity-25' : ''
+                {slotPowers.map((sp, idx) => {
+                  const locked = idx >= hud.unlockedSkillSlots;
+                  const cd = hud.slotCooldowns[idx] || 0;
+                  const maxCd = Math.max(0.4, hud.slotMaxCooldowns[idx] || sp.cooldown || 1);
+                  const cdPct = cd > 0 ? Math.min(100, Math.round((cd / maxCd) * 100)) : 0;
+                  const lowMana = hud.mana < sp.energyCost;
+                  const actionKey = (`skill${idx}`) as 'skill0' | 'skill1' | 'skill2' | 'skill3';
+                  const cdLabel = cd >= 10 ? Math.ceil(cd) : Number(cd.toFixed(1));
+                  const arcLiftCls =
+                    isArcLayout && adaptive.touchDeckLayout !== 'narrow_portrait'
+                      ? idx === 1 || idx === 2
+                        ? '-translate-y-1.5'
+                        : 'translate-y-0.5'
+                      : '';
+                  return (
+                    <button
+                      key={`${sp.id}_${idx}`}
+                      type="button"
+                      disabled={locked || cd > 0 || lowMana}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        if (!locked) {
+                          simRef.current?.triggerPlayer1Action(actionKey);
+                        }
+                      }}
+                      style={{
+                        width: `${adaptive.skillTileWidthPx}px`,
+                        minHeight: `${adaptive.skillTileHeightPx}px`,
+                        borderColor: locked
+                          ? 'rgba(100,116,139,0.4)'
+                          : cd > 0
+                            ? 'rgba(251,191,36,0.55)'
+                            : `${SKILL_ACCENTS[idx]}88`,
+                      }}
+                      className={`relative overflow-hidden px-1.5 py-1 rounded-xl border text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 transition-transform ${arcLiftCls} ${
+                        locked
+                          ? 'bg-[#080C15]/92 opacity-55 cursor-not-allowed'
+                          : cd > 0
+                            ? 'bg-[#0A1120]/95 cursor-not-allowed'
+                            : 'bg-[#101A2F]/95 disabled:opacity-45 active:scale-95'
                       }`}
                     >
-                      {locked ? (
-                        <Lock className="w-3 h-3 text-[#94A3B8] shrink-0" />
-                      ) : (
-                        <Sparkles className="w-3 h-3 shrink-0" style={{ color: SKILL_ACCENTS[idx] }} />
-                      )}
-                      <span dir="ltr" className="inline-block whitespace-nowrap shrink-0 text-[#38BDF8]">
-                        {locked ? (isEn ? 'Lock' : 'مقفل') : `${sp.energyCost}💧`}
-                      </span>
-                    </div>
-                    <span
-                      className={`text-[9.5px] font-bold leading-tight truncate w-full text-center ${
-                        cd > 0 ? 'opacity-25' : ''
-                      }`}
-                    >
-                      {locked ? `${isEn ? 'Slot' : 'خانة'} ${idx + 1}` : trEntity(language, sp.id, sp.name)}
-                    </span>
-
-                    {!locked && cd > 0 && (
-                      <div className="absolute inset-0 bg-[#050914]/72 flex flex-col items-center justify-center px-1 pointer-events-none">
-                        <span
-                          dir="ltr"
-                          className="inline-block font-mono-num text-[12px] font-black text-[#FBBF24] leading-none whitespace-nowrap drop-shadow"
-                        >
-                          {cdLabel}
-                          {isEn ? 's' : 'ث'}
+                      <div
+                        className={`flex items-center justify-between w-full gap-0.5 text-[9px] font-mono-num ${
+                          cd > 0 ? 'opacity-25' : ''
+                        }`}
+                      >
+                        {locked ? (
+                          <Lock className="w-3 h-3 text-[#94A3B8] shrink-0" />
+                        ) : (
+                          <Sparkles className="w-3 h-3 shrink-0" style={{ color: SKILL_ACCENTS[idx] }} />
+                        )}
+                        <span dir="ltr" className="inline-block whitespace-nowrap shrink-0 text-[#38BDF8]">
+                          {locked ? (isEn ? 'Lock' : 'مقفل') : `${sp.energyCost}💧`}
                         </span>
-                        <div
-                          className="absolute bottom-0 inset-x-0 h-[3px] bg-[#FBBF24]/90 transition-all duration-75"
-                          style={{ width: `${cdPct}%` }}
-                        />
                       </div>
-                    )}
-                  </button>
-                );
-              })}
+                      <span
+                        className={`text-[9.5px] font-bold leading-tight truncate w-full text-center ${
+                          cd > 0 ? 'opacity-25' : ''
+                        }`}
+                      >
+                        {locked ? `${isEn ? 'Slot' : 'خانة'} ${idx + 1}` : trEntity(language, sp.id, sp.name)}
+                      </span>
+
+                      {!locked && cd > 0 && (
+                        <div className="absolute inset-0 bg-[#050914]/72 flex flex-col items-center justify-center px-1 pointer-events-none">
+                          <span
+                            dir="ltr"
+                            className="inline-block font-mono-num text-[12px] font-black text-[#FBBF24] leading-none whitespace-nowrap drop-shadow"
+                          >
+                            {cdLabel}
+                            {isEn ? 's' : 'ث'}
+                          </span>
+                          <div
+                            className="absolute bottom-0 inset-x-0 h-[3px] bg-[#FBBF24]/90 transition-all duration-75"
+                            style={{ width: `${cdPct}%` }}
+                          />
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             {/* Row 2: Jump + Dodge + Guard + Heavy + Primary Attack */}
-            <div className="flex items-end gap-1">
+            <div className={`flex items-end ${isArcLayout ? 'gap-1.5' : 'gap-1'}`}>
               <button
                 type="button"
                 onPointerDown={(e) => {
@@ -2734,7 +2859,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerPlayer1Action('jump');
                 }}
                 style={{ width: `${adaptive.actionBtnSizePx}px`, height: `${adaptive.actionBtnSizePx}px` }}
-                className="rounded-xl bg-[#0F2438]/95 border border-cyan-400/55 text-cyan-200 flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0"
+                className={`${isArcLayout ? 'rounded-full -translate-y-1' : 'rounded-xl'} bg-[#0F2438]/95 border border-cyan-400/55 text-cyan-200 flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0`}
               >
                 <ArrowUp className="w-4 h-4 text-cyan-300" />
                 <span className="text-[9px] font-bold">{isEn ? 'Jump' : 'قفز'}</span>
@@ -2748,7 +2873,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerPlayer1Action('dodge');
                 }}
                 style={{ width: `${adaptive.actionBtnSizePx}px`, height: `${adaptive.actionBtnSizePx}px` }}
-                className={`relative overflow-hidden rounded-xl border text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0 ${
+                className={`relative overflow-hidden ${isArcLayout ? 'rounded-full -translate-y-2' : 'rounded-xl'} border text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0 ${
                   hud.dodgeCd > 0
                     ? 'bg-[#0A1120]/95 border-[#FBBF24]/45'
                     : 'bg-[#121B2D]/95 border-white/20'
@@ -2781,7 +2906,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 onPointerLeave={() => simRef.current?.triggerPlayer1Action('block_end')}
                 onPointerCancel={() => simRef.current?.triggerPlayer1Action('block_end')}
                 style={{ width: `${adaptive.actionBtnSizePx}px`, height: `${adaptive.actionBtnSizePx}px` }}
-                className="rounded-xl bg-[#121B2D]/95 border border-white/20 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:bg-[#22324F] shrink-0"
+                className={`${isArcLayout ? 'rounded-full -translate-y-1' : 'rounded-xl'} bg-[#121B2D]/95 border border-white/20 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:bg-[#22324F] shrink-0`}
               >
                 <Shield className="w-3.5 h-3.5 text-[#94A3B8]" />
                 <span className="text-[9px] font-semibold">{isEn ? 'Guard' : 'صدّ'}</span>
@@ -2795,7 +2920,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerPlayer1Action('heavy');
                 }}
                 style={{ minHeight: `${adaptive.actionBtnSizePx}px` }}
-                className={`relative overflow-hidden min-w-[46px] sm:min-w-[58px] max-w-[62px] sm:max-w-[76px] px-1.5 rounded-xl border-2 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0 ${
+                className={`relative overflow-hidden min-w-[46px] sm:min-w-[58px] max-w-[62px] sm:max-w-[76px] px-1.5 ${isArcLayout ? 'rounded-2xl -translate-y-0.5' : 'rounded-xl'} border-2 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0 ${
                   hud.heavyCd > 0
                     ? 'bg-[#0A1120]/95 border-[#FBBF24]/55'
                     : 'bg-[#16223A]/95 border-[#E6B85C]/65'
@@ -2822,8 +2947,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerPlayer1Action('attack');
                 }}
                 style={{
-                  width: `${adaptive.actionBtnSizePx + (adaptive.tier === 'xs_portrait' ? 6 : 10)}px`,
-                  height: `${adaptive.actionBtnSizePx + (adaptive.tier === 'xs_portrait' ? 6 : 10)}px`,
+                  width: `${adaptive.actionBtnSizePx + (adaptive.tier === 'xs_portrait' ? 6 : isArcLayout ? 14 : 10)}px`,
+                  height: `${adaptive.actionBtnSizePx + (adaptive.tier === 'xs_portrait' ? 6 : isArcLayout ? 14 : 10)}px`,
                 }}
                 className="rounded-full bg-[#E6B85C] active:bg-[#F5D076] text-[#0A0F1A] border-2 border-[#FEF3C7] font-bold flex flex-col items-center justify-center gap-0.5 shadow-lg active:scale-95 shrink-0"
               >
@@ -2833,7 +2958,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             </div>
           </div>
         </>
-      )}
+        );
+      })()}
 
       {/* DESKTOP MODE: Pure Tactical Status, Active Skills, Potions & Notifications Strip (Zero Mobile/Touch Controls) */}
       {!showTouchControls && !anyOverlayOpen && !hudConfig.zenMode && (
@@ -3541,6 +3667,248 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         </div>
       )}
 
+      {/* Live In-Combat Touch Layout Drag-to-Arrange Editor */}
+      {isEditingTouchLayout && !matchResult && (() => {
+        const swapSides = Boolean(hudConfig.swapTouchSides);
+        const joyScale = adaptive.joystickAutoScale;
+        const actScale = adaptive.touchDeckAutoScale;
+        const joyEdgeInset = useCssLandscapeRotation
+          ? swapSides
+            ? 'max(0.65rem, var(--safe-bottom))'
+            : 'max(0.65rem, var(--safe-top))'
+          : swapSides
+            ? 'max(0.5rem, var(--safe-left))'
+            : 'max(0.5rem, var(--safe-right))';
+        const actEdgeInset = useCssLandscapeRotation
+          ? swapSides
+            ? 'max(0.65rem, var(--safe-top))'
+            : 'max(0.65rem, var(--safe-bottom))'
+          : swapSides
+            ? 'max(0.5rem, var(--safe-right))'
+            : 'max(0.5rem, var(--safe-left))';
+
+        const beginDragZone = (target: 'joystick' | 'actions', e: React.PointerEvent<HTMLDivElement>) => {
+          e.stopPropagation();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore capture errors
+          }
+          const orig = target === 'joystick' ? hudConfig.joystickOffset : hudConfig.actionsOffset;
+          layoutDragRef.current = {
+            target,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origX: orig.x,
+            origY: orig.y,
+          };
+        };
+
+        const moveDragZone = (e: React.PointerEvent<HTMLDivElement>) => {
+          const drag = layoutDragRef.current;
+          if (!drag) return;
+          e.stopPropagation();
+          const rawDx = e.clientX - drag.startClientX;
+          const rawDy = e.clientY - drag.startClientY;
+          const effDx = useCssLandscapeRef.current ? rawDy : rawDx;
+          const effDy = useCssLandscapeRef.current ? -rawDx : rawDy;
+          const clampedX = Math.max(-140, Math.min(140, Math.round(drag.origX + effDx)));
+          const clampedY = Math.max(-140, Math.min(140, Math.round(drag.origY + effDy)));
+          if (drag.target === 'joystick') {
+            onChangeHudConfig?.({ ...hudConfig, joystickOffset: { x: clampedX, y: clampedY } });
+          } else {
+            onChangeHudConfig?.({ ...hudConfig, actionsOffset: { x: clampedX, y: clampedY } });
+          }
+        };
+
+        const endDragZone = (e: React.PointerEvent<HTMLDivElement>) => {
+          if (!layoutDragRef.current) return;
+          e.stopPropagation();
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore release errors
+          }
+          layoutDragRef.current = null;
+        };
+
+        const stepJoyScale = (delta: number) => {
+          const cur = hudConfig.joystickScale ?? hudConfig.mobileButtonsScale;
+          const next = Number(Math.max(0.75, Math.min(1.4, cur + delta)).toFixed(2));
+          onChangeHudConfig?.({ ...hudConfig, joystickScale: next });
+        };
+
+        const stepActScale = (delta: number) => {
+          const cur = hudConfig.skillsScale ?? hudConfig.mobileButtonsScale;
+          const next = Number(Math.max(0.75, Math.min(1.35, cur + delta)).toFixed(2));
+          onChangeHudConfig?.({ ...hudConfig, skillsScale: next });
+        };
+
+        return (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute inset-0 z-35 bg-[#050912]/72 select-none touch-none overflow-hidden"
+          >
+            {/* Subtle alignment grid */}
+            <div
+              className="pointer-events-none absolute inset-0 opacity-20"
+              style={{
+                backgroundImage:
+                  'linear-gradient(to right, rgba(56,189,248,0.25) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.25) 1px, transparent 1px)',
+                backgroundSize: '36px 36px',
+              }}
+            />
+
+            {/* Floating Compact Top Toolbar */}
+            <div className="absolute top-3 inset-x-3 flex justify-center pointer-events-none">
+              <div className="pointer-events-auto max-w-full bg-[#091120]/95 border border-[#38BDF8]/50 rounded-2xl px-3 py-2 shadow-2xl flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#F8FAFC] me-1">
+                  <Move className="w-4 h-4 text-[#38BDF8]" />
+                  <span>{isEn ? 'Drag Pads to Arrange' : 'اسحب المجموعات لتخصيص التخطيط'}</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onChangeHudConfig?.({ ...hudConfig, swapTouchSides: !swapSides })}
+                  className="px-2.5 py-1 rounded-lg bg-[#132038] hover:bg-[#1B2D4E] border border-white/15 text-[11px] font-bold text-[#F1F5F9] flex items-center gap-1 cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-[#E6B85C]" />
+                  <span>{isEn ? 'Swap Sides' : 'تبديل الجهتين'}</span>
+                </button>
+
+                <div className="flex items-center gap-1 bg-[#0E1728] border border-white/10 rounded-lg px-2 py-1 text-[10px] font-bold text-[#E6B85C]">
+                  <span>{isEn ? 'Stick' : 'العصا'}</span>
+                  <button
+                    type="button"
+                    onClick={() => stepJoyScale(-0.08)}
+                    className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer"
+                  >
+                    -
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepJoyScale(0.08)}
+                    className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1 bg-[#0E1728] border border-white/10 rounded-lg px-2 py-1 text-[10px] font-bold text-[#38BDF8]">
+                  <span>{isEn ? 'Btns' : 'الأزرار'}</span>
+                  <button
+                    type="button"
+                    onClick={() => stepActScale(-0.08)}
+                    className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer"
+                  >
+                    -
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepActScale(0.08)}
+                    className="w-5 h-5 rounded bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeHudConfig?.({
+                      ...hudConfig,
+                      joystickOffset: { x: 0, y: 0 },
+                      actionsOffset: { x: 0, y: 0 },
+                      joystickScale: 1,
+                      skillsScale: 1,
+                      swapTouchSides: false,
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-[#1A1320] hover:bg-[#2A1C33] border border-[#E6B85C]/35 text-[11px] font-bold text-[#E6B85C] flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Reset' : 'إعادة'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsEditingTouchLayout(false)}
+                  className="px-3 py-1 rounded-lg bg-[#10B981] hover:bg-[#34D399] text-[#052E16] text-xs font-black flex items-center gap-1 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Done' : 'حفظ واستئناف'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Draggable Joystick Cluster Frame */}
+            <div
+              onPointerDown={(e) => beginDragZone('joystick', e)}
+              onPointerMove={moveDragZone}
+              onPointerUp={endDragZone}
+              onPointerCancel={endDragZone}
+              style={{
+                transform: `translate(${hudConfig.joystickOffset.x}px, ${hudConfig.joystickOffset.y}px) scale(${joyScale})`,
+                transformOrigin: swapSides ? 'bottom left' : 'bottom right',
+                bottom: useCssLandscapeRotation ? '0.5rem' : 'max(0.5rem, var(--safe-bottom))',
+                ...(swapSides ? { left: joyEdgeInset } : { right: joyEdgeInset }),
+              }}
+              className="absolute p-2.5 rounded-2xl border-2 border-dashed border-[#E6B85C] bg-[#E6B85C]/12 shadow-xl cursor-move flex flex-col items-center gap-1.5 touch-none"
+            >
+              <span className="px-2 py-0.5 rounded bg-[#0A0F1A]/90 text-[10px] font-black text-[#FDE68A] font-mono-num">
+                {isEn ? 'Joystick' : 'عصا الحركة'} ({hudConfig.joystickOffset.x}, {hudConfig.joystickOffset.y})
+              </span>
+              <div
+                style={{ width: `${adaptive.joystickSizePx}px`, height: `${adaptive.joystickSizePx}px` }}
+                className="rounded-full border-2 border-[#E6B85C]/70 bg-[#0B101D]/80 flex items-center justify-center"
+              >
+                <div className="w-9 h-9 rounded-full bg-[#E6B85C]/90 border border-[#FEF3C7]" />
+              </div>
+            </div>
+
+            {/* Draggable Action Deck Frame */}
+            <div
+              onPointerDown={(e) => beginDragZone('actions', e)}
+              onPointerMove={moveDragZone}
+              onPointerUp={endDragZone}
+              onPointerCancel={endDragZone}
+              style={{
+                transform: `translate(${hudConfig.actionsOffset.x}px, ${hudConfig.actionsOffset.y}px) scale(${actScale})`,
+                transformOrigin: swapSides ? 'bottom right' : 'bottom left',
+                bottom: useCssLandscapeRotation ? '0.5rem' : 'max(0.5rem, var(--safe-bottom))',
+                ...(swapSides ? { right: actEdgeInset } : { left: actEdgeInset }),
+              }}
+              className="absolute p-2.5 rounded-2xl border-2 border-dashed border-[#38BDF8] bg-[#38BDF8]/12 shadow-xl cursor-move flex flex-col items-center gap-1.5 touch-none"
+            >
+              <span className="px-2 py-0.5 rounded bg-[#0A0F1A]/90 text-[10px] font-black text-[#BAE6FD] font-mono-num">
+                {isEn ? 'Skills & Attack' : 'المهارات والهجوم'} ({hudConfig.actionsOffset.x}, {hudConfig.actionsOffset.y})
+              </span>
+              <div className="flex items-center gap-1">
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    style={{ width: `${Math.max(42, adaptive.skillTileWidthPx - 6)}px`, height: '32px' }}
+                    className="rounded-lg bg-[#101A2F]/90 border border-[#38BDF8]/50 flex items-center justify-center text-[9px] font-bold text-[#E2E8F0]"
+                  >
+                    S{i + 1}
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <div className="w-9 h-9 rounded-xl bg-[#121B2D]/90 border border-white/25" />
+                <div className="w-9 h-9 rounded-xl bg-[#121B2D]/90 border border-white/25" />
+                <div className="w-9 h-9 rounded-xl bg-[#121B2D]/90 border border-white/25" />
+                <div className="w-12 h-12 rounded-full bg-[#E6B85C]/90 border-2 border-[#FEF3C7] flex items-center justify-center text-[10px] font-black text-[#0A0F1A]">
+                  ATK
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Pause Overlay */}
       {paused && !matchResult && (
         <div
@@ -3564,6 +3932,19 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               >
                 {isEn ? 'Resume Adventure' : 'استئناف المغامرة'}
               </button>
+              {(isMobile || showTouchControls) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaused(false);
+                    setIsEditingTouchLayout(true);
+                  }}
+                  className="w-full py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-[#6EE7B7] bg-[#102922] hover:bg-[#173A30] border border-[#10B981]/40 rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Move className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Arrange Touch HUD Live' : 'ترتيب أزرار اللمس مباشرة'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -4127,6 +4508,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         keyBindings={keyBindings}
         onChangeKeyBindings={changeKeyBindingsStable}
         onResetKeyBindings={resetKeyBindingsStable}
+        onOpenTouchLayoutEditor={
+          isMobile || showTouchControls ? () => setIsEditingTouchLayout(true) : undefined
+        }
       />
     </div>
   );
