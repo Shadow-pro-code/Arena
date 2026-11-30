@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
   Edit3,
@@ -92,6 +92,19 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     }).filter((c) => Number.isFinite(c.x) && Number.isFinite(c.z));
   }, [profile.exploredChunks]);
 
+  useEffect(() => {
+    if (!open) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc, true);
+    return () => window.removeEventListener('keydown', handleEsc, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const isPointRevealed = (x: number, z: number, regionId?: string) => {
@@ -161,13 +174,21 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   return (
     <div
       dir={isEn ? 'ltr' : 'rtl'}
+      role="dialog"
+      aria-modal="true"
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 bg-[#050912]/94 backdrop-blur-sm flex flex-col p-2 sm:p-5 overflow-y-auto overscroll-contain"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-[95] bg-[#050912]/94 backdrop-blur-sm flex flex-col p-2 sm:p-5 overflow-y-auto overscroll-contain"
     >
-      <div className="m-auto w-full max-w-5xl max-h-full landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#38BDF8]/35 overflow-hidden shadow-2xl">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="m-auto w-full max-w-5xl max-h-full landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#38BDF8]/35 overflow-hidden shadow-2xl"
+      >
         {/* Header */}
-        <div className="landscape-modal-header flex flex-wrap items-center justify-between gap-2 border-b border-white/10 p-3 sm:px-6 sm:py-4 shrink-0 bg-[#0A1120]">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="landscape-modal-header relative z-20 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 p-3 sm:px-6 sm:py-4 shrink-0 bg-[#0A1120]">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <Compass className="w-5 h-5 text-[#E6B85C] shrink-0" />
             <div className="min-w-0">
               <h2 className="font-display text-sm sm:text-lg font-extrabold text-[#F8FAFC] truncate">
@@ -177,7 +198,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </h2>
               <p className="text-[11px] text-[#94A3B8] truncate">
                 {isEn ? 'Sector' : 'القطاع'}{' '}
-                <span className="font-mono-num text-[#38BDF8]">[{currentChunkKey}]</span> ·{' '}
+                <span dir="ltr" className="inline-block font-mono-num text-[#38BDF8]">[{currentChunkKey}]</span> ·{' '}
                 {isEn ? 'Charted Sectors' : 'القطاعات المرسومة'}:{' '}
                 <span className="font-mono-num text-[#E6B85C]">{profile.exploredChunks.length}</span> ·{' '}
                 {isEn ? 'Custom Pins' : 'العلامات المسجلة'}:{' '}
@@ -210,11 +231,16 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
             <button
               type="button"
-              onClick={onClose}
-              className="p-2 rounded-lg bg-[#16223A] hover:bg-[#223254] text-[#F1F5F9] cursor-pointer"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg bg-[#1A2844] hover:bg-[#EF4444]/25 border border-white/20 text-[#F8FAFC] cursor-pointer shrink-0"
               aria-label={isEn ? 'Close Map' : 'إغلاق الخريطة'}
+              title={isEn ? 'Close (Esc)' : 'إغلاق (Esc)'}
             >
-              <X className="w-4 h-4" />
+              <X className="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -291,6 +317,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     <circle cx={0} cy={0} r={700} fill="#0F1829" stroke="#E6B85C" strokeOpacity={0.45} strokeWidth={8} />
                     {OVERWORLD_MAP.regions?.map((reg) => {
                       const discovered = profile.discoveredRegions.includes(reg.id);
+                      const hasCenterCity = reg.id === 'haven_village';
                       return (
                         <g key={reg.id}>
                           <circle
@@ -303,14 +330,19 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                             strokeOpacity={discovered ? 0.8 : 0.3}
                             strokeWidth={5}
                           />
-                          {discovered && (
+                          {discovered && !hasCenterCity && (
                             <text
                               x={reg.x}
-                              y={reg.z - reg.radius * 0.25}
+                              y={reg.z + reg.radius * 0.52}
                               textAnchor="middle"
-                              fill="#F1F5F9"
-                              fontSize={36}
+                              fill="#CBD5E1"
+                              fillOpacity={0.85}
+                              fontSize={30}
                               fontWeight="700"
+                              paintOrder="stroke"
+                              stroke="#04070F"
+                              strokeWidth={8}
+                              strokeLinejoin="round"
                             >
                               {trEntity(language, reg.id, reg.name)}
                             </text>
@@ -353,7 +385,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           </g>
                         );
                       })}
-                    {/* Safe Cities inside Heart */}
+                    {/* Safe Cities inside Heart (Circles) */}
                     {WORLD_CITIES.map((city) => {
                       const revealed = city.id === 'haven_sanctuary' || isPointRevealed(city.x, city.z, city.regionId);
                       if (!revealed) return null;
@@ -371,16 +403,6 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                             strokeDasharray="10 6"
                           />
                           <circle cx={city.x} cy={city.z} r={14} fill={city.accentColor} stroke="#FFFFFF" strokeWidth={4} />
-                          <text
-                            x={city.x}
-                            y={city.z - city.safeRadius - 12}
-                            textAnchor="middle"
-                            fill="#FEF3C7"
-                            fontSize={24}
-                            fontWeight="800"
-                          >
-                            {isEn ? city.nameEn : city.nameAr}
-                          </text>
                         </g>
                       );
                     })}
@@ -466,6 +488,34 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     </g>
                   ))}
 
+                  {/* Revealed City Labels (Crisp unmasked clearance outside circle) */}
+                  {WORLD_CITIES.map((city) => {
+                    const revealed = city.id === 'haven_sanctuary' || isPointRevealed(city.x, city.z, city.regionId);
+                    if (!revealed) return null;
+                    const placeBelow = city.z < -340;
+                    const labelY = placeBelow
+                      ? city.z + city.safeRadius + 46
+                      : city.z - city.safeRadius - 30;
+                    return (
+                      <text
+                        key={`clbl_${city.id}`}
+                        x={city.x}
+                        y={labelY}
+                        textAnchor="middle"
+                        fill="#FEF3C7"
+                        fontSize={28}
+                        fontWeight="800"
+                        paintOrder="stroke"
+                        stroke="#04070F"
+                        strokeWidth={10}
+                        strokeLinejoin="round"
+                        className="pointer-events-none select-none"
+                      >
+                        {isEn ? city.nameEn : city.nameAr}
+                      </text>
+                    );
+                  })}
+
                   {/* Player Position */}
                   <circle cx={playerX} cy={playerZ} r={26} fill="#38BDF8" fillOpacity={0.3} />
                   <circle cx={playerX} cy={playerZ} r={14} fill="#F8FAFC" stroke="#E6B85C" strokeWidth={6} />
@@ -520,16 +570,34 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   {WORLD_CITIES.map((city) => {
                     const revealed = city.id === 'haven_sanctuary' || isPointRevealed(city.x, city.z, city.regionId);
                     if (!revealed) return null;
+                    const placeBelow = city.z < -260;
+                    const labelY = placeBelow ? city.z + 460 : city.z - 280;
                     return (
-                      <circle
-                        key={`cc_${city.id}`}
-                        cx={city.x}
-                        cy={city.z}
-                        r={140}
-                        fill={city.accentColor}
-                        stroke="#FFFFFF"
-                        strokeWidth={42}
-                      />
+                      <g key={`cc_${city.id}`}>
+                        <circle
+                          cx={city.x}
+                          cy={city.z}
+                          r={140}
+                          fill={city.accentColor}
+                          stroke="#FFFFFF"
+                          strokeWidth={42}
+                        />
+                        <text
+                          x={city.x}
+                          y={labelY}
+                          textAnchor="middle"
+                          fill="#FEF3C7"
+                          fontSize={310}
+                          fontWeight="800"
+                          paintOrder="stroke"
+                          stroke="#04070F"
+                          strokeWidth={110}
+                          strokeLinejoin="round"
+                          className="pointer-events-none select-none"
+                        >
+                          {isEn ? city.nameEn : city.nameAr}
+                        </text>
+                      </g>
                     );
                   })}
 

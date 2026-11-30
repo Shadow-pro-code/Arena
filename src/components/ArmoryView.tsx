@@ -991,7 +991,10 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                   {isEn ? 'Spatial Storage Skill (Innate Pocket)' : 'مهارة المخزن الفراغي (مجانية من البداية)'}
                 </div>
                 <h3 className="text-lg font-black text-white">
-                  {isEn ? currentSpatial.nameEn : currentSpatial.nameAr} · {spatialUsed} / {spatialCap} m³
+                  {isEn ? currentSpatial.nameEn : currentSpatial.nameAr} ·{' '}
+                  <span dir="ltr" className="inline-block font-mono-num text-[#38BDF8]">
+                    {spatialUsed} / {spatialCap} m³
+                  </span>
                 </h3>
                 <p className="text-xs text-[#94A3B8]">
                   {isEn

@@ -642,7 +642,7 @@ export const BuildingInteriorModal: React.FC<BuildingInteriorModalProps> = ({
                         <Box className="w-4 h-4 text-[#38BDF8]" />
                         <span>{isEn ? spatialTier.nameEn : spatialTier.nameAr}</span>
                       </h3>
-                      <span className="font-mono-num text-xs font-bold text-[#38BDF8]">
+                      <span dir="ltr" className="inline-block font-mono-num text-xs font-bold text-[#38BDF8]">
                         {getSpatialCapacityM3(profile.spatialStorageLevel)} m³
                       </span>
                     </div>

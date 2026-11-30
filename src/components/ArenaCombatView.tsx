@@ -657,6 +657,10 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     }
     if (anyOverlayOpen) {
       setShowUtilityDrawer((prev) => (prev ? false : prev));
+      dragCamRef.current.active = false;
+      camPointerIdRef.current = null;
+      joyPointerIdRef.current = null;
+      simRef.current?.setVirtualMove(0, 0);
     }
   }, [anyOverlayOpen, hardPaused, showQuickSwap, mode]);
 
@@ -959,7 +963,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         activeWebGL.setSize(baseW, baseH);
         const ov = overlayCanvasRef.current;
         if (ov) {
-          const ovDpr = Math.min(window.devicePixelRatio || 1, 2);
+          const maxOvDpr = q === 'eco' ? 1 : q === 'balanced' ? 1.25 : 1.75;
+          const ovDpr = Math.min(window.devicePixelRatio || 1, maxOvDpr);
           const ovW = Math.max(320, Math.floor(baseW * ovDpr));
           const ovH = Math.max(200, Math.floor(baseH * ovDpr));
           if (ov.width !== ovW || ov.height !== ovH) {
@@ -1105,8 +1110,22 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       sim.setKey(e.code, false);
     };
 
+    const handleResetInputsOnBlur = () => {
+      sim.clearAllKeys();
+      dragCamRef.current.active = false;
+      camPointerIdRef.current = null;
+      joyPointerIdRef.current = null;
+      setJoyKnobVisual(0, 0, false);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) handleResetInputsOnBlur();
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleResetInputsOnBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     let rafId = 0;
     let scheduledFrame: { cancel: () => void } | null = null;
@@ -1183,6 +1202,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       }
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleResetInputsOnBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (mode === 'pvp_online' && onBindOnlineListeners) {
         onBindOnlineListeners(null, null);
       }
@@ -1480,7 +1501,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               <span className="font-display font-bold text-[#F8FAFC] truncate">
                 {profile.avatar.name}
               </span>
-              <span className="font-mono-num text-[#E6B85C] font-semibold shrink-0">
+              <span dir="ltr" className="inline-block font-mono-num text-[#E6B85C] font-semibold shrink-0">
                 {hud.hp}/{hud.maxHp}
               </span>
             </div>
@@ -1497,7 +1518,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               <span className="truncate">
                 {isEn ? 'Mana' : 'مانا'} · {trEntity(language, slotPowers[0].id, slotPowers[0].name)}
               </span>
-              <span className="font-mono-num text-[#38BDF8] shrink-0">
+              <span dir="ltr" className="inline-block font-mono-num text-[#38BDF8] shrink-0">
                 {hud.mana}/{hud.maxMana}
               </span>
             </div>
@@ -1510,7 +1531,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 {hud.staminaExhausted ? (isEn ? 'Exhausted!' : 'إرهاق ستامينا!') : isEn ? 'Stamina' : 'ستامينا'}
               </span>
               <span
-                className={`font-mono-num shrink-0 ${
+                dir="ltr"
+                className={`inline-block font-mono-num shrink-0 ${
                   hud.staminaExhausted ? 'text-[#EF4444]' : 'text-[#F59E0B]'
                 }`}
               >
@@ -1974,13 +1996,13 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             </div>
           )}
 
-          {hudConfig.widgets.mission && hud.activeMission && !hud.isOverworld && (
+          {hudConfig.widgets.mission && hud.activeMission && (
             <div className="bg-[#0B101D]/92 border border-[#38BDF8]/30 rounded-lg px-2 py-0.5 flex items-center justify-between gap-2 text-[10px] sm:text-[11px] max-w-full">
               <span className="flex items-center gap-1 text-[#E0F2FE] truncate">
                 <Target className="w-3 h-3 text-[#38BDF8] shrink-0" />
                 <span className="truncate">{hud.activeMission.title}</span>
               </span>
-              <span className="font-mono-num text-[#38BDF8] font-bold shrink-0">
+              <span dir="ltr" className="inline-block font-mono-num text-[#38BDF8] font-bold shrink-0">
                 {hud.activeMission.progress}/{hud.activeMission.target}
               </span>
             </div>
@@ -2627,8 +2649,11 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               {slotPowers.map((sp, idx) => {
                 const locked = idx >= hud.unlockedSkillSlots;
                 const cd = hud.slotCooldowns[idx] || 0;
+                const maxCd = Math.max(0.4, hud.slotMaxCooldowns[idx] || sp.cooldown || 1);
+                const cdPct = cd > 0 ? Math.min(100, Math.round((cd / maxCd) * 100)) : 0;
                 const lowMana = hud.mana < sp.energyCost;
                 const actionKey = (`skill${idx}`) as 'skill0' | 'skill1' | 'skill2' | 'skill3';
+                const cdLabel = cd >= 10 ? Math.ceil(cd) : Number(cd.toFixed(1));
                 return (
                   <button
                     key={`${sp.id}_${idx}`}
@@ -2643,27 +2668,57 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     style={{
                       width: `${adaptive.skillTileWidthPx}px`,
                       minHeight: `${adaptive.skillTileHeightPx}px`,
-                      borderColor: locked ? 'rgba(100,116,139,0.4)' : `${SKILL_ACCENTS[idx]}88`,
+                      borderColor: locked
+                        ? 'rgba(100,116,139,0.4)'
+                        : cd > 0
+                          ? 'rgba(251,191,36,0.55)'
+                          : `${SKILL_ACCENTS[idx]}88`,
                     }}
-                    className={`px-1.5 py-1 rounded-xl border text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 transition-transform ${
+                    className={`relative overflow-hidden px-1.5 py-1 rounded-xl border text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 transition-transform ${
                       locked
                         ? 'bg-[#080C15]/92 opacity-55 cursor-not-allowed'
-                        : 'bg-[#101A2F]/95 disabled:opacity-40 active:scale-95'
+                        : cd > 0
+                          ? 'bg-[#0A1120]/95 cursor-not-allowed'
+                          : 'bg-[#101A2F]/95 disabled:opacity-45 active:scale-95'
                     }`}
                   >
-                    <div className="flex items-center justify-between w-full gap-1 text-[9px] font-mono-num">
+                    <div
+                      className={`flex items-center justify-between w-full gap-0.5 text-[9px] font-mono-num ${
+                        cd > 0 ? 'opacity-25' : ''
+                      }`}
+                    >
                       {locked ? (
                         <Lock className="w-3 h-3 text-[#94A3B8] shrink-0" />
                       ) : (
                         <Sparkles className="w-3 h-3 shrink-0" style={{ color: SKILL_ACCENTS[idx] }} />
                       )}
-                      <span className={cd > 0 ? 'text-[#FBBF24] font-bold' : 'text-[#38BDF8]'}>
-                        {locked ? (isEn ? 'Locked' : 'مقفلة') : cd > 0 ? `${cd}${isEn ? 's' : 'ث'}` : `${sp.energyCost}💧`}
+                      <span dir="ltr" className="inline-block whitespace-nowrap shrink-0 text-[#38BDF8]">
+                        {locked ? (isEn ? 'Lock' : 'مقفل') : `${sp.energyCost}💧`}
                       </span>
                     </div>
-                    <span className="text-[9.5px] font-bold leading-tight truncate w-full text-center">
+                    <span
+                      className={`text-[9.5px] font-bold leading-tight truncate w-full text-center ${
+                        cd > 0 ? 'opacity-25' : ''
+                      }`}
+                    >
                       {locked ? `${isEn ? 'Slot' : 'خانة'} ${idx + 1}` : trEntity(language, sp.id, sp.name)}
                     </span>
+
+                    {!locked && cd > 0 && (
+                      <div className="absolute inset-0 bg-[#050914]/72 flex flex-col items-center justify-center px-1 pointer-events-none">
+                        <span
+                          dir="ltr"
+                          className="inline-block font-mono-num text-[12px] font-black text-[#FBBF24] leading-none whitespace-nowrap drop-shadow"
+                        >
+                          {cdLabel}
+                          {isEn ? 's' : 'ث'}
+                        </span>
+                        <div
+                          className="absolute bottom-0 inset-x-0 h-[3px] bg-[#FBBF24]/90 transition-all duration-75"
+                          style={{ width: `${cdPct}%` }}
+                        />
+                      </div>
+                    )}
                   </button>
                 );
               })}
@@ -2693,12 +2748,24 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerPlayer1Action('dodge');
                 }}
                 style={{ width: `${adaptive.actionBtnSizePx}px`, height: `${adaptive.actionBtnSizePx}px` }}
-                className="rounded-xl bg-[#121B2D]/95 border border-white/20 disabled:opacity-45 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0"
+                className={`relative overflow-hidden rounded-xl border text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0 ${
+                  hud.dodgeCd > 0
+                    ? 'bg-[#0A1120]/95 border-[#FBBF24]/45'
+                    : 'bg-[#121B2D]/95 border-white/20'
+                }`}
               >
-                <Wind className="w-3.5 h-3.5 text-[#10B981]" />
-                <span className="text-[9px] font-semibold">
-                  {hud.dodgeCd > 0 ? `${hud.dodgeCd}${isEn ? 's' : 'ث'}` : isEn ? 'Dodge' : 'مراوغة'}
+                <Wind className={`w-3.5 h-3.5 text-[#10B981] ${hud.dodgeCd > 0 ? 'opacity-25' : ''}`} />
+                <span className={`text-[9px] font-semibold leading-none whitespace-nowrap ${hud.dodgeCd > 0 ? 'opacity-25' : ''}`}>
+                  {isEn ? 'Dodge' : 'مراوغة'}
                 </span>
+                {hud.dodgeCd > 0 && (
+                  <div className="absolute inset-0 bg-[#050914]/72 flex items-center justify-center pointer-events-none">
+                    <span dir="ltr" className="inline-block font-mono-num text-[11px] font-black text-[#FBBF24] leading-none whitespace-nowrap">
+                      {Number(hud.dodgeCd.toFixed(1))}
+                      {isEn ? 's' : 'ث'}
+                    </span>
+                  </div>
+                )}
               </button>
 
               <button
@@ -2728,14 +2795,24 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   simRef.current?.triggerPlayer1Action('heavy');
                 }}
                 style={{ minHeight: `${adaptive.actionBtnSizePx}px` }}
-                className="min-w-[42px] sm:min-w-[56px] max-w-[58px] sm:max-w-[74px] px-1.5 rounded-xl bg-[#16223A]/95 border-2 border-[#E6B85C]/65 disabled:opacity-45 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0"
+                className={`relative overflow-hidden min-w-[46px] sm:min-w-[58px] max-w-[62px] sm:max-w-[76px] px-1.5 rounded-xl border-2 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0 ${
+                  hud.heavyCd > 0
+                    ? 'bg-[#0A1120]/95 border-[#FBBF24]/55'
+                    : 'bg-[#16223A]/95 border-[#E6B85C]/65'
+                }`}
               >
-                <Zap className="w-4 h-4 text-[#E6B85C]" />
-                <span className="text-[9px] font-bold truncate w-full text-center">
-                  {hud.heavyCd > 0
-                    ? `${hud.heavyCd}${isEn ? 's' : 'ث'}`
-                    : trHeavySkill(language, weapon.id, weapon.heavySkillName)}
+                <Zap className={`w-4 h-4 text-[#E6B85C] ${hud.heavyCd > 0 ? 'opacity-25' : ''}`} />
+                <span className={`text-[9px] font-bold truncate w-full text-center ${hud.heavyCd > 0 ? 'opacity-25' : ''}`}>
+                  {trHeavySkill(language, weapon.id, weapon.heavySkillName)}
                 </span>
+                {hud.heavyCd > 0 && (
+                  <div className="absolute inset-0 bg-[#050914]/72 flex items-center justify-center pointer-events-none">
+                    <span dir="ltr" className="inline-block font-mono-num text-[11px] font-black text-[#FBBF24] leading-none whitespace-nowrap">
+                      {Number(hud.heavyCd.toFixed(1))}
+                      {isEn ? 's' : 'ث'}
+                    </span>
+                  </div>
+                )}
               </button>
 
               <button
@@ -2809,46 +2886,66 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 {slotPowers.map((sp, idx) => {
                   const locked = idx >= hud.unlockedSkillSlots;
                   const cd = hud.slotCooldowns[idx] || 0;
+                  const maxCd = Math.max(0.4, hud.slotMaxCooldowns[idx] || sp.cooldown || 1);
+                  const cdPct = cd > 0 ? Math.min(100, Math.round((cd / maxCd) * 100)) : 0;
                   const actionKey = (`skill${idx}`) as 'skill0' | 'skill1' | 'skill2' | 'skill3';
                   const keyLabel = formatKeyCodeLabel(keyBindings[actionKey], language);
                   const lowMana = hud.mana < sp.energyCost;
                   const overclockEmpty = sp.id === 'mind_overclock' && hud.mindOverclockUsesLeft <= 0;
                   const ready = !locked && cd <= 0 && !lowMana && !overclockEmpty;
+                  const cdLabel = cd >= 10 ? Math.ceil(cd) : Number(cd.toFixed(1));
                   return (
                     <div
                       key={`${sp.id}_desk_${idx}`}
-                      style={{ borderColor: locked ? 'rgba(100,116,139,0.3)' : `${SKILL_ACCENTS[idx]}50` }}
-                      className={`px-2 py-1 rounded-xl border min-w-0 flex flex-col justify-between ${
+                      style={{
+                        borderColor: locked
+                          ? 'rgba(100,116,139,0.3)'
+                          : cd > 0
+                            ? 'rgba(251,191,36,0.55)'
+                            : `${SKILL_ACCENTS[idx]}50`,
+                      }}
+                      className={`relative overflow-hidden px-2 py-1.5 rounded-xl border min-w-0 flex flex-col justify-between ${
                         locked
                           ? 'bg-[#080C16]/80 opacity-50'
                           : ready
                             ? 'bg-[#10192D]/95'
-                            : 'bg-[#0C1322]/90 opacity-85'
+                            : 'bg-[#0C1322]/95'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1 text-[10px] font-mono-num">
-                        <span className="font-bold text-[#94A3B8]">[{keyLabel}]</span>
+                      <div className={`flex items-center justify-between gap-1 text-[10px] font-mono-num ${cd > 0 ? 'opacity-25' : ''}`}>
+                        <span className="font-bold text-[#94A3B8] truncate">[{keyLabel}]</span>
                         {locked ? (
-                          <Lock className="w-3 h-3 text-[#64748B]" />
-                        ) : cd > 0 ? (
-                          <span className="text-[#FBBF24] font-bold">
-                            {cd}
-                            {isEn ? 's' : 'ث'}
-                          </span>
+                          <Lock className="w-3 h-3 text-[#64748B] shrink-0" />
                         ) : sp.id === 'mind_overclock' ? (
-                          <span className={overclockEmpty ? 'text-[#EF4444] font-bold' : 'text-[#22D3EE] font-bold'}>
+                          <span dir="ltr" className={`inline-block whitespace-nowrap shrink-0 ${overclockEmpty ? 'text-[#EF4444] font-bold' : 'text-[#22D3EE] font-bold'}`}>
                             {hud.mindOverclockUsesLeft}/2
                           </span>
                         ) : (
-                          <span className={lowMana ? 'text-[#FCA5A5]' : 'text-[#38BDF8]'}>
+                          <span dir="ltr" className={`inline-block whitespace-nowrap shrink-0 ${lowMana ? 'text-[#FCA5A5]' : 'text-[#38BDF8]'}`}>
                             {sp.energyCost}
                             {isEn ? ' MP' : 'م'}
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] font-bold text-[#F1F5F9] truncate mt-0.5">
+                      <div className={`text-[11px] font-bold text-[#F1F5F9] truncate mt-0.5 ${cd > 0 ? 'opacity-25' : ''}`}>
                         {locked ? (isEn ? 'Locked' : 'مقفلة') : trEntity(language, sp.id, sp.name)}
                       </div>
+
+                      {!locked && cd > 0 && (
+                        <div className="absolute inset-0 bg-[#050914]/76 flex flex-col items-center justify-center px-1.5 pointer-events-none">
+                          <span
+                            dir="ltr"
+                            className="inline-block font-mono-num text-[13px] font-black text-[#FBBF24] leading-none whitespace-nowrap drop-shadow"
+                          >
+                            {cdLabel}
+                            {isEn ? 's' : 'ث'}
+                          </span>
+                          <div
+                            className="absolute bottom-0 inset-x-0 h-[3px] bg-[#FBBF24]/90 transition-all duration-75"
+                            style={{ width: `${cdPct}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
                   );
                 })}

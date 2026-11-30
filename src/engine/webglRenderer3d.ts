@@ -22,7 +22,7 @@ import type {
   RenderMonster,
   RenderScenePayload,
 } from './renderer3d';
-import { detectWebGLCapability } from './webglCapability';
+import { detectWebGLCapability, type WebGLHardwareTier } from './webglCapability';
 
 const _v3 = new THREE.Vector3();
 const _v3b = new THREE.Vector3();
@@ -289,6 +289,8 @@ interface MonsterVisualRig {
 
 export class WebGLRenderer3D {
   public readonly isSoftwareGl: boolean;
+  public readonly isLowEndDevice: boolean;
+  public readonly hardwareTier: WebGLHardwareTier;
   public readonly webglVersion: 1 | 2;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -316,11 +318,36 @@ export class WebGLRenderer3D {
   private activeQuality: GraphicsQuality = 'impossible';
   private displaySettings: DisplaySettings | null = null;
 
+  // Runtime Dynamic Resolution Scaling (DRS)
+  private adaptiveDrsScale = 1.0;
+  private drsFrameMsEma = 16.6;
+  private drsEvalTimer = 0;
+  private currentAppliedPr = 1.0;
+
   private sharedShadowTex: THREE.CanvasTexture;
   private surfaceTextures = new Map<string, THREE.CanvasTexture>();
   private reusableGeos: THREE.BufferGeometry[] = [];
+  private disposableStaticGeos: THREE.BufferGeometry[] = [];
   private disposableStaticMats: THREE.Material[] = [];
+  private disposableChunkGeos: THREE.BufferGeometry[] = [];
   private disposableChunkMats: THREE.Material[] = [];
+  private sharedChunkGeos: {
+    pineTrunk: THREE.CylinderGeometry;
+    pineCrown: THREE.ConeGeometry;
+    oakTrunk: THREE.CylinderGeometry;
+    oakCrown: THREE.DodecahedronGeometry;
+    oakSideCrown: THREE.DodecahedronGeometry;
+    frostTrunk: THREE.CylinderGeometry;
+    frostCrown: THREE.ConeGeometry;
+    crystal: THREE.OctahedronGeometry;
+    pillar: THREE.CylinderGeometry;
+    torchPost: THREE.CylinderGeometry;
+    torchFlame: THREE.OctahedronGeometry;
+    boulder: THREE.DodecahedronGeometry;
+    node: THREE.OctahedronGeometry;
+    chest: THREE.BoxGeometry;
+    waystone: THREE.CylinderGeometry;
+  } | null = null;
   private animatedOrbs: { obj: THREE.Object3D; baseY: number; amp: number; speed: number; spin: number }[] = [];
   private animatedLiquidMats: { mat: THREE.MeshStandardMaterial; baseEmissive: number; speed: number }[] = [];
 
@@ -375,6 +402,8 @@ export class WebGLRenderer3D {
   ) {
     const cap = detectWebGLCapability();
     this.isSoftwareGl = cap.isSoftwareGl;
+    this.isLowEndDevice = cap.isLowEndDevice;
+    this.hardwareTier = cap.hardwareTier;
     this.webglVersion = cap.version === 1 ? 1 : 2;
     this.onContextLostCb = onContextLost;
     this.activeQuality = initialQuality;
@@ -384,7 +413,7 @@ export class WebGLRenderer3D {
 
     const rendererOpts: THREE.WebGLRendererParameters = {
       canvas,
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isLowEndDevice,
       alpha: false,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
@@ -524,10 +553,11 @@ export class WebGLRenderer3D {
     }
 
     const bloomUser = this.displaySettings?.bloomIntensity ?? 1.0;
+    const allowHighBloom = !this.isLowEndDevice || bloomUser >= 1.25;
     const useComposer =
       !this.isSoftwareGl &&
       bloomUser > 0.02 &&
-      (quality === 'ultra' || quality === 'mythic' || quality === 'impossible' || (quality === 'high' && bloomUser > 0.2));
+      (quality === 'ultra' || quality === 'mythic' || quality === 'impossible' || (quality === 'high' && bloomUser > 0.2 && allowHighBloom));
     if (!useComposer) return;
 
     const composer = new EffectComposer(this.renderer);
@@ -606,34 +636,63 @@ export class WebGLRenderer3D {
     return tex;
   }
 
-  private clearGroupDisposables(group: THREE.Group, matsList: THREE.Material[]) {
+  private clearGroupDisposables(
+    group: THREE.Group,
+    matsList: THREE.Material[],
+    geosList?: THREE.BufferGeometry[]
+  ) {
     while (group.children.length > 0) {
       const child = group.children[0];
       group.remove(child);
     }
     for (const m of matsList) m.dispose();
     matsList.length = 0;
+    if (geosList) {
+      for (const g of geosList) g.dispose();
+      geosList.length = 0;
+    }
   }
 
-  private applyQualityRenderSettings(quality: GraphicsQuality) {
+  private computeTargetPixelRatio(quality: GraphicsQuality): number {
     const devDpr = window.devicePixelRatio || 1;
     const basePr = this.isSoftwareGl
       ? quality === 'eco'
         ? 0.85
         : 1.0
       : quality === 'eco'
-        ? 0.78
+        ? this.isLowEndDevice
+          ? 0.72
+          : 0.78
         : quality === 'balanced'
-          ? 1.0
+          ? this.isLowEndDevice
+            ? 0.84
+            : Math.min(devDpr, 1.05)
           : quality === 'high'
-            ? Math.min(devDpr, 1.35)
+            ? this.isLowEndDevice
+              ? 0.98
+              : Math.min(devDpr, 1.35)
             : quality === 'ultra'
               ? Math.min(devDpr, 1.6)
               : quality === 'mythic'
                 ? Math.min(devDpr, 1.85)
                 : Math.min(devDpr, 2.0);
     const resScale = this.displaySettings?.resolutionScale ?? 1.0;
-    const targetPr = Math.max(0.5, Math.min(2.2, basePr * resScale));
+    return Math.max(0.5, Math.min(2.2, basePr * resScale * this.adaptiveDrsScale));
+  }
+
+  private updateEffectivePixelRatio() {
+    const targetPr = this.computeTargetPixelRatio(this.activeQuality);
+    if (Math.abs(targetPr - this.currentAppliedPr) < 0.025) return;
+    this.currentAppliedPr = targetPr;
+    this.renderer.setPixelRatio(targetPr);
+    this.setSize(this.currentWidth, this.currentHeight, true);
+  }
+
+  private applyQualityRenderSettings(quality: GraphicsQuality) {
+    this.adaptiveDrsScale = 1.0;
+    this.drsEvalTimer = 0;
+    const targetPr = this.computeTargetPixelRatio(quality);
+    this.currentAppliedPr = targetPr;
 
     this.renderer.setPixelRatio(targetPr);
     this.renderer.toneMappingExposure =
@@ -643,16 +702,20 @@ export class WebGLRenderer3D {
     const shadowsOn = !this.isSoftwareGl && quality !== 'eco' && shadowsPref;
     this.renderer.shadowMap.enabled = shadowsOn;
     this.keyLight.castShadow = shadowsOn;
-    this.keyLight.shadow.radius = quality === 'impossible' || quality === 'mythic' ? 3.2 : 2.2;
+    this.keyLight.shadow.radius = quality === 'impossible' || quality === 'mythic' ? 3.2 : 2.0;
 
     const mapDim =
       quality === 'impossible' || quality === 'mythic'
         ? 2048
         : quality === 'ultra'
           ? 1536
-          : quality === 'high' || quality === 'balanced'
+          : quality === 'high'
             ? 1024
-            : 512;
+            : quality === 'balanced'
+              ? this.isLowEndDevice
+                ? 512
+                : 1024
+              : 512;
     if (this.keyLight.shadow.mapSize.x !== mapDim) {
       this.keyLight.shadow.mapSize.set(mapDim, mapDim);
       if (this.keyLight.shadow.map) {
@@ -690,7 +753,7 @@ export class WebGLRenderer3D {
     if (this.staticWorldSignature === sig) return;
     this.staticWorldSignature = sig;
 
-    this.clearGroupDisposables(this.worldGroup, this.disposableStaticMats);
+    this.clearGroupDisposables(this.worldGroup, this.disposableStaticMats, this.disposableStaticGeos);
     this.animatedOrbs.length = 0;
     this.animatedLiquidMats.length = 0;
 
@@ -719,7 +782,7 @@ export class WebGLRenderer3D {
 
     // Main arena ground cylinder (extends smoothly into fog on overworld!)
     const groundGeo = new THREE.CylinderGeometry(arena.radius, arena.radius * 1.04, 1.4, 48);
-    this.reusableGeos.push(groundGeo);
+    this.disposableStaticGeos.push(groundGeo);
     const groundMesh = new THREE.Mesh(groundGeo, floorMat);
     groundMesh.position.y = -0.7;
     groundMesh.receiveShadow = true;
@@ -727,7 +790,7 @@ export class WebGLRenderer3D {
 
     // Outer natural skirt beyond playable radius so horizon blends into fog cleanly
     const skirtGeo = new THREE.RingGeometry(arena.radius * 0.98, arena.radius + (arena.isOverworld ? 260 : 80), 48);
-    this.reusableGeos.push(skirtGeo);
+    this.disposableStaticGeos.push(skirtGeo);
     const skirtMat = new THREE.MeshStandardMaterial({
       color: arena.floorAlt,
       roughness: 0.92,
@@ -744,7 +807,7 @@ export class WebGLRenderer3D {
     // Perimeter rim ring
     if (!arena.isOverworld) {
       const trimGeo = new THREE.TorusGeometry(arena.radius, 0.35, 10, 64);
-      this.reusableGeos.push(trimGeo);
+      this.disposableStaticGeos.push(trimGeo);
       const trimMat = new THREE.MeshStandardMaterial({
         color: arena.floorTrim,
         roughness: 0.32,
@@ -762,7 +825,7 @@ export class WebGLRenderer3D {
     // Terrain Zones (water lakes, lava pools, meadows, ice patches, rune pads)
     for (const tz of arena.terrainZones) {
       const tzGeo = new THREE.CircleGeometry(tz.radius, 32);
-      this.reusableGeos.push(tzGeo);
+      this.disposableStaticGeos.push(tzGeo);
       const isLiquid = tz.kind === 'magma_pool' || tz.kind === 'water_lake' || tz.kind === 'healing_spring';
       const baseEmissive = tz.kind === 'magma_pool' ? 0.62 : tz.kind === 'rune_pad' ? 0.45 : tz.kind === 'healing_spring' ? 0.24 : 0;
       const tzMat = isLiquid
@@ -821,7 +884,7 @@ export class WebGLRenderer3D {
     for (const plat of arena.platforms) {
       const bodyGeo = new THREE.CylinderGeometry(plat.radius * 0.98, plat.radius * 1.05, plat.height, 24);
       const capGeo = new THREE.CylinderGeometry(plat.radius, plat.radius, 0.16, 24);
-      this.reusableGeos.push(bodyGeo, capGeo);
+      this.disposableStaticGeos.push(bodyGeo, capGeo);
       const body = new THREE.Mesh(bodyGeo, platMat);
       body.position.set(plat.x, plat.height * 0.5, plat.z);
       body.castShadow = true;
@@ -856,7 +919,7 @@ export class WebGLRenderer3D {
       const baseGeo = new THREE.CylinderGeometry(p.radius * 1.18, p.radius * 1.3, 0.7, 8);
       const shaftGeo = new THREE.CylinderGeometry(p.radius * 0.88, p.radius * 1.02, p.height, 8);
       const capGeo = new THREE.OctahedronGeometry(p.radius * 0.85, 0);
-      this.reusableGeos.push(baseGeo, shaftGeo, capGeo);
+      this.disposableStaticGeos.push(baseGeo, shaftGeo, capGeo);
 
       const bMesh = new THREE.Mesh(baseGeo, pilMat);
       bMesh.position.y = 0.35;
@@ -884,7 +947,7 @@ export class WebGLRenderer3D {
       grp.rotation.y = arch.rotY;
       const colGeo = new THREE.BoxGeometry(0.95, arch.height, 0.95);
       const lintelGeo = new THREE.BoxGeometry(arch.width + 1.4, 0.9, 1.15);
-      this.reusableGeos.push(colGeo, lintelGeo);
+      this.disposableStaticGeos.push(colGeo, lintelGeo);
 
       const leftCol = new THREE.Mesh(colGeo, pilMat);
       leftCol.position.set(-arch.width * 0.5, arch.height * 0.5, 0);
@@ -912,7 +975,7 @@ export class WebGLRenderer3D {
 
       const pedGeo = new THREE.CylinderGeometry(0.95, 1.2, 0.45, 12);
       const orbGeo = new THREE.OctahedronGeometry(0.55, 0);
-      this.reusableGeos.push(pedGeo, orbGeo);
+      this.disposableStaticGeos.push(pedGeo, orbGeo);
 
       const shMat = new THREE.MeshStandardMaterial({
         color: sh.color,
@@ -943,7 +1006,7 @@ export class WebGLRenderer3D {
         grp.position.set(wp.x, 0, wp.z);
         const torusGeo = new THREE.TorusGeometry(1.75, 0.22, 10, 28);
         const pedGeo = new THREE.CylinderGeometry(2.1, 2.3, 0.35, 16);
-        this.reusableGeos.push(torusGeo, pedGeo);
+        this.disposableStaticGeos.push(torusGeo, pedGeo);
         const portMat = new THREE.MeshStandardMaterial({
           color: wp.color,
           emissive: wp.color,
@@ -964,6 +1027,29 @@ export class WebGLRenderer3D {
     }
   }
 
+  private getChunkBaseGeos() {
+    if (!this.sharedChunkGeos) {
+      this.sharedChunkGeos = {
+        pineTrunk: new THREE.CylinderGeometry(0.22, 0.36, 2.6, 7),
+        pineCrown: new THREE.ConeGeometry(1.55, 3.4, 8),
+        oakTrunk: new THREE.CylinderGeometry(0.3, 0.45, 2.6, 8),
+        oakCrown: new THREE.DodecahedronGeometry(1.75, 1),
+        oakSideCrown: new THREE.DodecahedronGeometry(1.15, 1),
+        frostTrunk: new THREE.CylinderGeometry(0.2, 0.34, 2.4, 7),
+        frostCrown: new THREE.ConeGeometry(1.48, 3.3, 8),
+        crystal: new THREE.OctahedronGeometry(0.85, 0),
+        pillar: new THREE.CylinderGeometry(0.45, 0.58, 3.6, 8),
+        torchPost: new THREE.CylinderGeometry(0.14, 0.22, 2.6, 7),
+        torchFlame: new THREE.OctahedronGeometry(0.32, 0),
+        boulder: new THREE.DodecahedronGeometry(1.1, 0),
+        node: new THREE.OctahedronGeometry(0.55, 0),
+        chest: new THREE.BoxGeometry(1.15, 0.75, 0.85),
+        waystone: new THREE.CylinderGeometry(0.35, 0.6, 2.8, 6),
+      };
+    }
+    return this.sharedChunkGeos;
+  }
+
   private syncStreamedChunks(payload: RenderScenePayload) {
     const arena = payload.arena;
     const props = arena.sceneryProps || [];
@@ -977,15 +1063,28 @@ export class WebGLRenderer3D {
     const eventZones = payload.worldEventZones || [];
     const completedEvents = new Set(payload.completedWorldEventIds || []);
     const claimedTemplesSet = new Set(payload.claimedTemples || []);
+    const heavyShadows = !this.isLowEndDevice && this.activeQuality !== 'eco' && this.activeQuality !== 'balanced';
 
-    const sig = `${props.length}|${nodes.length}|${chests.length}|${waystones.length}|${openedSet.size}|${gatheredSet.size}|${defeatedBosses.size}|${completedEvents.size}|${claimedTemplesSet.size}|${arena.isOverworld ? 1 : 0}|${props[0]?.x ?? 0}`;
+    const sig = `${props.length}|${nodes.length}|${chests.length}|${waystones.length}|${openedSet.size}|${gatheredSet.size}|${defeatedBosses.size}|${completedEvents.size}|${claimedTemplesSet.size}|${arena.isOverworld ? 1 : 0}|${heavyShadows ? 1 : 0}|${props[0]?.x ?? 0}`;
     if (this.streamedSignature === sig) return;
     this.streamedSignature = sig;
 
-    this.clearGroupDisposables(this.chunkGroup, this.disposableChunkMats);
+    this.clearGroupDisposables(this.chunkGroup, this.disposableChunkMats, this.disposableChunkGeos);
 
+    const baseGeos = this.getChunkBaseGeos();
     const woodMat = new THREE.MeshStandardMaterial({ color: '#6B4423', roughness: 0.82 });
     const leafMat = new THREE.MeshStandardMaterial({ color: '#22C55E', roughness: 0.62 });
+    const oakMat = new THREE.MeshStandardMaterial({ color: '#15803D', roughness: 0.65 });
+    const frostMat = new THREE.MeshStandardMaterial({ color: '#7DD3FC', roughness: 0.35 });
+    const tintedLeafMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.62 });
+    const tintedFlameMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });
+    const tintedNodeMat = new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      emissive: '#0F172A',
+      emissiveIntensity: 0.18,
+      roughness: 0.25,
+      metalness: 0.42,
+    });
     const rockMat = new THREE.MeshStandardMaterial({ color: '#64748B', roughness: 0.85, metalness: 0.1 });
     const crystalMat = new THREE.MeshStandardMaterial({
       color: '#38BDF8',
@@ -1001,263 +1100,417 @@ export class WebGLRenderer3D {
       roughness: 0.25,
       metalness: 0.82,
     });
-    this.disposableChunkMats.push(woodMat, leafMat, rockMat, crystalMat, goldMat);
+    this.disposableChunkMats.push(
+      woodMat,
+      leafMat,
+      oakMat,
+      frostMat,
+      tintedLeafMat,
+      tintedFlameMat,
+      tintedNodeMat,
+      rockMat,
+      crystalMat,
+      goldMat
+    );
 
-    // Scenery Props
+    // Bucket repeatable props so hundreds of meshes render in ~10 InstancedMesh draw calls
+    const pines: typeof props = [];
+    const oaks: typeof props = [];
+    const frosts: typeof props = [];
+    const crystals: typeof props = [];
+    const pillars: typeof props = [];
+    const torches: typeof props = [];
+    const boulders: typeof props = [];
+
     for (const sp of props) {
-      const s = sp.scale || 1;
-      const grp = new THREE.Group();
-      grp.position.set(sp.x, 0, sp.z);
-      if (sp.rotY) grp.rotation.y = sp.rotY;
-
-      if (sp.kind === 'pine_tree') {
-        const trunkGeo = new THREE.CylinderGeometry(0.22 * s, 0.36 * s, 2.6 * s, 7);
-        const coneGeo = new THREE.ConeGeometry(1.55 * s, 3.4 * s, 8);
-        this.reusableGeos.push(trunkGeo, coneGeo);
-        const trunk = new THREE.Mesh(trunkGeo, woodMat);
-        trunk.position.y = 1.3 * s;
-        trunk.castShadow = true;
-        grp.add(trunk);
-        const treeMat = sp.color
-          ? (() => {
-              const m = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.6 });
-              this.disposableChunkMats.push(m);
-              return m;
-            })()
-          : leafMat;
-        const crown = new THREE.Mesh(coneGeo, treeMat);
-        crown.position.y = 3.5 * s;
-        crown.castShadow = true;
-        grp.add(crown);
-      } else if (sp.kind === 'oak_tree') {
-        const trunkGeo = new THREE.CylinderGeometry(0.3 * s, 0.45 * s, 2.6 * s, 8);
-        const crownGeo = new THREE.DodecahedronGeometry(1.75 * s, 1);
-        const sideCrownGeo = new THREE.DodecahedronGeometry(1.15 * s, 1);
-        this.reusableGeos.push(trunkGeo, crownGeo, sideCrownGeo);
-        const oakMat = new THREE.MeshStandardMaterial({ color: '#15803D', roughness: 0.65 });
-        this.disposableChunkMats.push(oakMat);
-        const trunk = new THREE.Mesh(trunkGeo, woodMat);
-        trunk.position.y = 1.3 * s;
-        trunk.castShadow = true;
-        const crown = new THREE.Mesh(crownGeo, oakMat);
-        crown.position.y = 3.25 * s;
-        crown.castShadow = true;
-        const sideCrown = new THREE.Mesh(sideCrownGeo, leafMat);
-        sideCrown.position.set(0.85 * s, 2.8 * s, -0.5 * s);
-        sideCrown.castShadow = true;
-        grp.add(trunk, crown, sideCrown);
-      } else if (sp.kind === 'frost_pine') {
-        const trunkGeo = new THREE.CylinderGeometry(0.2 * s, 0.34 * s, 2.4 * s, 7);
-        const coneGeo = new THREE.ConeGeometry(1.48 * s, 3.3 * s, 8);
-        this.reusableGeos.push(trunkGeo, coneGeo);
-        const fMat = new THREE.MeshStandardMaterial({ color: '#7DD3FC', roughness: 0.35 });
-        this.disposableChunkMats.push(fMat);
-        const trunk = new THREE.Mesh(trunkGeo, rockMat);
-        trunk.position.y = 1.2 * s;
-        const crown = new THREE.Mesh(coneGeo, fMat);
-        crown.position.y = 3.4 * s;
-        crown.castShadow = true;
-        grp.add(trunk, crown);
-      } else if (sp.kind === 'crystal_cluster') {
-        const crysGeo = new THREE.OctahedronGeometry(0.85 * s, 0);
-        this.reusableGeos.push(crysGeo);
-        const cMesh = new THREE.Mesh(crysGeo, crystalMat);
-        cMesh.scale.set(0.75, 1.9, 0.75);
-        cMesh.position.y = 1.1 * s;
-        grp.add(cMesh);
-      } else if (sp.kind === 'cottage') {
-        const h = 3.2 * s;
-        const w = 3.8 * s;
-        const wallGeo = new THREE.BoxGeometry(w, h, w);
-        const roofGeo = new THREE.ConeGeometry(w * 0.85, 1.8 * s, 4);
-        this.reusableGeos.push(wallGeo, roofGeo);
-        const houseMat = new THREE.MeshStandardMaterial({
-          color: sp.color || '#CBD5E1',
-          roughness: 0.72,
-        });
-        this.disposableChunkMats.push(houseMat);
-        const wall = new THREE.Mesh(wallGeo, houseMat);
-        wall.position.y = h * 0.5;
-        wall.castShadow = true;
-        wall.receiveShadow = true;
-        grp.add(wall);
-        const roof = new THREE.Mesh(roofGeo, woodMat);
-        roof.rotation.y = Math.PI / 4;
-        roof.position.y = h + 0.9 * s;
-        roof.castShadow = true;
-        grp.add(roof);
-        if (sp.buildingId) {
-          const doorGeo = new THREE.BoxGeometry(1.1 * s, 1.85 * s, 0.16 * s);
-          const doorMat = new THREE.MeshBasicMaterial({ color: '#FDE68A' });
-          this.reusableGeos.push(doorGeo);
-          this.disposableChunkMats.push(doorMat);
-          const door = new THREE.Mesh(doorGeo, doorMat);
-          door.position.set(0, 0.95 * s, w * 0.51);
-          grp.add(door);
-        }
-      } else if (sp.kind === 'fountain') {
-        const basinGeo = new THREE.CylinderGeometry(1.7 * s, 1.9 * s, 0.55 * s, 14);
-        const colGeo = new THREE.CylinderGeometry(0.32 * s, 0.44 * s, 1.6 * s, 10);
-        this.reusableGeos.push(basinGeo, colGeo);
-        const basin = new THREE.Mesh(basinGeo, rockMat);
-        basin.position.y = 0.28 * s;
-        basin.receiveShadow = true;
-        const col = new THREE.Mesh(colGeo, crystalMat);
-        col.position.y = 1.0 * s;
-        grp.add(basin, col);
-      } else if (sp.kind === 'ruin_pillar') {
-        const pGeo = new THREE.CylinderGeometry(0.45 * s, 0.58 * s, 3.6 * s, 8);
-        this.reusableGeos.push(pGeo);
-        const pil = new THREE.Mesh(pGeo, rockMat);
-        pil.position.y = 1.8 * s;
-        pil.castShadow = true;
-        grp.add(pil);
-      } else if (sp.kind === 'campfire') {
-        const logGeo = new THREE.CylinderGeometry(0.14 * s, 0.14 * s, 1.2 * s, 6);
-        const emberGeo = new THREE.ConeGeometry(0.38 * s, 0.85 * s, 7);
-        this.reusableGeos.push(logGeo, emberGeo);
-        const emberMat = new THREE.MeshBasicMaterial({ color: '#FB923C' });
-        this.disposableChunkMats.push(emberMat);
-        const log1 = new THREE.Mesh(logGeo, woodMat);
-        log1.rotation.z = Math.PI / 2;
-        log1.position.y = 0.14 * s;
-        const flame = new THREE.Mesh(emberGeo, emberMat);
-        flame.position.y = 0.55 * s;
-        grp.add(log1, flame);
-      } else if (sp.kind === 'stone_bridge') {
-        const deckGeo = new THREE.BoxGeometry(4.8 * s, 0.42 * s, 10.2 * s);
-        const railGeo = new THREE.BoxGeometry(0.32 * s, 0.88 * s, 10.2 * s);
-        this.reusableGeos.push(deckGeo, railGeo);
-        const bMat = sp.color
-          ? (() => {
-              const m = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.8 });
-              this.disposableChunkMats.push(m);
-              return m;
-            })()
-          : rockMat;
-        const deck = new THREE.Mesh(deckGeo, bMat);
-        deck.position.y = 0.25 * s;
-        deck.receiveShadow = true;
-        deck.castShadow = true;
-        grp.add(deck);
-        for (const side of [-1, 1]) {
-          const rail = new THREE.Mesh(railGeo, bMat);
-          rail.position.set(side * 2.24 * s, 0.72 * s, 0);
-          rail.castShadow = true;
-          grp.add(rail);
-        }
-      } else if (sp.kind === 'cliff_spire') {
-        const spireGeo = new THREE.ConeGeometry(2.2 * s, 7.6 * s, 7);
-        const shelfGeo = new THREE.CylinderGeometry(1.5 * s, 2.5 * s, 2.2 * s, 7);
-        this.reusableGeos.push(spireGeo, shelfGeo);
-        const cMat = sp.color
-          ? (() => {
-              const m = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.88 });
-              this.disposableChunkMats.push(m);
-              return m;
-            })()
-          : rockMat;
-        const spire = new THREE.Mesh(spireGeo, cMat);
-        spire.position.y = 3.8 * s;
-        spire.castShadow = true;
-        spire.receiveShadow = true;
-        const shelf = new THREE.Mesh(shelfGeo, cMat);
-        shelf.position.set(1.3 * s, 1.1 * s, 0.7 * s);
-        shelf.castShadow = true;
-        grp.add(spire, shelf);
-      } else if (sp.kind === 'torch_stand') {
-        const postGeo = new THREE.CylinderGeometry(0.14 * s, 0.22 * s, 2.6 * s, 7);
-        const flameGeo = new THREE.OctahedronGeometry(0.32 * s, 0);
-        this.reusableGeos.push(postGeo, flameGeo);
-        const fMat = new THREE.MeshBasicMaterial({ color: sp.accentColor || '#F59E0B' });
-        this.disposableChunkMats.push(fMat);
-        const post = new THREE.Mesh(postGeo, rockMat);
-        post.position.y = 1.3 * s;
-        post.castShadow = true;
-        const flame = new THREE.Mesh(flameGeo, fMat);
-        flame.position.y = 2.75 * s;
-        grp.add(post, flame);
-      } else if (sp.kind === 'dungeon_gate') {
-        const colGeo = new THREE.BoxGeometry(0.85 * s, 4.4 * s, 0.9 * s);
-        const archGeo = new THREE.BoxGeometry(4.4 * s, 0.85 * s, 1.05 * s);
-        const portalGeo = new THREE.PlaneGeometry(2.4 * s, 3.6 * s);
-        this.reusableGeos.push(colGeo, archGeo, portalGeo);
-        const pColor = sp.accentColor || '#A855F7';
-        const pMat = new THREE.MeshBasicMaterial({
-          color: pColor,
-          transparent: true,
-          opacity: 0.62,
-          side: THREE.DoubleSide,
-        });
-        this.disposableChunkMats.push(pMat);
-        for (const side of [-1, 1]) {
-          const col = new THREE.Mesh(colGeo, rockMat);
-          col.position.set(side * 1.65 * s, 2.2 * s, 0);
-          col.castShadow = true;
-          grp.add(col);
-        }
-        const arch = new THREE.Mesh(archGeo, rockMat);
-        arch.position.y = 4.4 * s;
-        arch.castShadow = true;
-        const portal = new THREE.Mesh(portalGeo, pMat);
-        portal.position.y = 2.0 * s;
-        grp.add(arch, portal);
+      if (sp.kind === 'pine_tree') pines.push(sp);
+      else if (sp.kind === 'oak_tree') oaks.push(sp);
+      else if (sp.kind === 'frost_pine') frosts.push(sp);
+      else if (sp.kind === 'crystal_cluster') crystals.push(sp);
+      else if (sp.kind === 'ruin_pillar') pillars.push(sp);
+      else if (sp.kind === 'torch_stand') torches.push(sp);
+      else if (
+        sp.kind !== 'cottage' &&
+        sp.kind !== 'fountain' &&
+        sp.kind !== 'campfire' &&
+        sp.kind !== 'stone_bridge' &&
+        sp.kind !== 'cliff_spire' &&
+        sp.kind !== 'dungeon_gate'
+      ) {
+        boulders.push(sp);
       } else {
-        const bGeo = new THREE.DodecahedronGeometry(1.1 * s, 0);
-        this.reusableGeos.push(bGeo);
-        const rock = new THREE.Mesh(bGeo, rockMat);
-        rock.position.y = 0.65 * s;
-        rock.castShadow = true;
-        rock.receiveShadow = true;
-        grp.add(rock);
+        const s = sp.scale || 1;
+        const grp = new THREE.Group();
+        grp.position.set(sp.x, 0, sp.z);
+        if (sp.rotY) grp.rotation.y = sp.rotY;
+
+        if (sp.kind === 'cottage') {
+          const h = 3.2 * s;
+          const w = 3.8 * s;
+          const wallGeo = new THREE.BoxGeometry(w, h, w);
+          const roofGeo = new THREE.ConeGeometry(w * 0.85, 1.8 * s, 4);
+          this.disposableChunkGeos.push(wallGeo, roofGeo);
+          const houseMat = new THREE.MeshStandardMaterial({
+            color: sp.color || '#CBD5E1',
+            roughness: 0.72,
+          });
+          this.disposableChunkMats.push(houseMat);
+          const wall = new THREE.Mesh(wallGeo, houseMat);
+          wall.position.y = h * 0.5;
+          wall.castShadow = true;
+          wall.receiveShadow = true;
+          grp.add(wall);
+          const roof = new THREE.Mesh(roofGeo, woodMat);
+          roof.rotation.y = Math.PI / 4;
+          roof.position.y = h + 0.9 * s;
+          roof.castShadow = true;
+          grp.add(roof);
+          if (sp.buildingId) {
+            const doorGeo = new THREE.BoxGeometry(1.1 * s, 1.85 * s, 0.16 * s);
+            const doorMat = new THREE.MeshBasicMaterial({ color: '#FDE68A' });
+            this.disposableChunkGeos.push(doorGeo);
+            this.disposableChunkMats.push(doorMat);
+            const door = new THREE.Mesh(doorGeo, doorMat);
+            door.position.set(0, 0.95 * s, w * 0.51);
+            grp.add(door);
+          }
+        } else if (sp.kind === 'fountain') {
+          const basinGeo = new THREE.CylinderGeometry(1.7 * s, 1.9 * s, 0.55 * s, 14);
+          const colGeo = new THREE.CylinderGeometry(0.32 * s, 0.44 * s, 1.6 * s, 10);
+          this.disposableChunkGeos.push(basinGeo, colGeo);
+          const basin = new THREE.Mesh(basinGeo, rockMat);
+          basin.position.y = 0.28 * s;
+          basin.receiveShadow = true;
+          const col = new THREE.Mesh(colGeo, crystalMat);
+          col.position.y = 1.0 * s;
+          grp.add(basin, col);
+        } else if (sp.kind === 'campfire') {
+          const logGeo = new THREE.CylinderGeometry(0.14 * s, 0.14 * s, 1.2 * s, 6);
+          const emberGeo = new THREE.ConeGeometry(0.38 * s, 0.85 * s, 7);
+          this.disposableChunkGeos.push(logGeo, emberGeo);
+          const emberMat = new THREE.MeshBasicMaterial({ color: '#FB923C' });
+          this.disposableChunkMats.push(emberMat);
+          const log1 = new THREE.Mesh(logGeo, woodMat);
+          log1.rotation.z = Math.PI / 2;
+          log1.position.y = 0.14 * s;
+          const flame = new THREE.Mesh(emberGeo, emberMat);
+          flame.position.y = 0.55 * s;
+          grp.add(log1, flame);
+        } else if (sp.kind === 'stone_bridge') {
+          const deckGeo = new THREE.BoxGeometry(4.8 * s, 0.42 * s, 10.2 * s);
+          const railGeo = new THREE.BoxGeometry(0.32 * s, 0.88 * s, 10.2 * s);
+          this.disposableChunkGeos.push(deckGeo, railGeo);
+          const bMat = sp.color
+            ? (() => {
+                const m = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.8 });
+                this.disposableChunkMats.push(m);
+                return m;
+              })()
+            : rockMat;
+          const deck = new THREE.Mesh(deckGeo, bMat);
+          deck.position.y = 0.25 * s;
+          deck.receiveShadow = true;
+          deck.castShadow = true;
+          grp.add(deck);
+          for (const side of [-1, 1]) {
+            const rail = new THREE.Mesh(railGeo, bMat);
+            rail.position.set(side * 2.24 * s, 0.72 * s, 0);
+            rail.castShadow = heavyShadows;
+            grp.add(rail);
+          }
+        } else if (sp.kind === 'cliff_spire') {
+          const spireGeo = new THREE.ConeGeometry(2.2 * s, 7.6 * s, 7);
+          const shelfGeo = new THREE.CylinderGeometry(1.5 * s, 2.5 * s, 2.2 * s, 7);
+          this.disposableChunkGeos.push(spireGeo, shelfGeo);
+          const cMat = sp.color
+            ? (() => {
+                const m = new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.88 });
+                this.disposableChunkMats.push(m);
+                return m;
+              })()
+            : rockMat;
+          const spire = new THREE.Mesh(spireGeo, cMat);
+          spire.position.y = 3.8 * s;
+          spire.castShadow = true;
+          spire.receiveShadow = true;
+          const shelf = new THREE.Mesh(shelfGeo, cMat);
+          shelf.position.set(1.3 * s, 1.1 * s, 0.7 * s);
+          shelf.castShadow = heavyShadows;
+          grp.add(spire, shelf);
+        } else if (sp.kind === 'dungeon_gate') {
+          const colGeo = new THREE.BoxGeometry(0.85 * s, 4.4 * s, 0.9 * s);
+          const archGeo = new THREE.BoxGeometry(4.4 * s, 0.85 * s, 1.05 * s);
+          const portalGeo = new THREE.PlaneGeometry(2.4 * s, 3.6 * s);
+          this.disposableChunkGeos.push(colGeo, archGeo, portalGeo);
+          const pColor = sp.accentColor || '#A855F7';
+          const pMat = new THREE.MeshBasicMaterial({
+            color: pColor,
+            transparent: true,
+            opacity: 0.62,
+            side: THREE.DoubleSide,
+          });
+          this.disposableChunkMats.push(pMat);
+          for (const side of [-1, 1]) {
+            const col = new THREE.Mesh(colGeo, rockMat);
+            col.position.set(side * 1.65 * s, 2.2 * s, 0);
+            col.castShadow = true;
+            grp.add(col);
+          }
+          const arch = new THREE.Mesh(archGeo, rockMat);
+          arch.position.y = 4.4 * s;
+          arch.castShadow = true;
+          const portal = new THREE.Mesh(portalGeo, pMat);
+          portal.position.y = 2.0 * s;
+          grp.add(arch, portal);
+        }
+        this.chunkGroup.add(grp);
       }
-      this.chunkGroup.add(grp);
     }
 
-    // Gatherable Nodes
-    for (const nd of nodes) {
-      if (gatheredSet.has(nd.id)) continue;
-      const geo = new THREE.OctahedronGeometry(0.55, 0);
-      this.reusableGeos.push(geo);
-      const color =
-        nd.color ||
-        (nd.kind === 'crystal' ? '#38BDF8' : nd.kind === 'ore' ? '#94A3B8' : '#22C55E');
-      const nMat = new THREE.MeshStandardMaterial({
-        color,
-        emissive: color,
-        emissiveIntensity: 0.45,
-        roughness: 0.25,
-        metalness: 0.45,
-      });
-      this.disposableChunkMats.push(nMat);
-      const mesh = new THREE.Mesh(geo, nMat);
-      mesh.position.set(nd.x, 0.7, nd.z);
-      this.chunkGroup.add(mesh);
+    // Instanced Pine Trees
+    if (pines.length > 0) {
+      const trunkInst = new THREE.InstancedMesh(baseGeos.pineTrunk, woodMat, pines.length);
+      const crownInst = new THREE.InstancedMesh(baseGeos.pineCrown, tintedLeafMat, pines.length);
+      trunkInst.castShadow = heavyShadows;
+      crownInst.castShadow = heavyShadows;
+      for (let i = 0; i < pines.length; i++) {
+        const sp = pines[i];
+        const s = sp.scale || 1;
+        _dummy.rotation.set(0, sp.rotY || 0, 0);
+        _dummy.scale.setScalar(s);
+        _dummy.position.set(sp.x, 1.3 * s, sp.z);
+        _dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, _dummy.matrix);
+
+        _dummy.position.set(sp.x, 3.5 * s, sp.z);
+        _dummy.updateMatrix();
+        crownInst.setMatrixAt(i, _dummy.matrix);
+        _c1.set(sp.color || '#22C55E');
+        crownInst.setColorAt(i, _c1);
+      }
+      trunkInst.instanceMatrix.needsUpdate = true;
+      crownInst.instanceMatrix.needsUpdate = true;
+      if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+      trunkInst.computeBoundingSphere();
+      crownInst.computeBoundingSphere();
+      this.chunkGroup.add(trunkInst, crownInst);
     }
 
-    // World Chests
-    for (const ch of chests) {
-      const opened = openedSet.has(ch.id);
-      const grp = new THREE.Group();
-      grp.position.set(ch.x, 0, ch.z);
-      const boxGeo = new THREE.BoxGeometry(1.15, 0.75, 0.85);
-      this.reusableGeos.push(boxGeo);
-      const chMat = opened ? rockMat : goldMat;
-      const box = new THREE.Mesh(boxGeo, chMat);
-      box.position.y = 0.38;
-      box.castShadow = true;
-      grp.add(box);
-      this.chunkGroup.add(grp);
+    // Instanced Oak Trees
+    if (oaks.length > 0) {
+      const trunkInst = new THREE.InstancedMesh(baseGeos.oakTrunk, woodMat, oaks.length);
+      const crownInst = new THREE.InstancedMesh(baseGeos.oakCrown, oakMat, oaks.length);
+      const sideInst = new THREE.InstancedMesh(baseGeos.oakSideCrown, leafMat, oaks.length);
+      trunkInst.castShadow = heavyShadows;
+      crownInst.castShadow = heavyShadows;
+      sideInst.castShadow = heavyShadows;
+      for (let i = 0; i < oaks.length; i++) {
+        const sp = oaks[i];
+        const s = sp.scale || 1;
+        const rotY = sp.rotY || 0;
+        _dummy.rotation.set(0, rotY, 0);
+        _dummy.scale.setScalar(s);
+        _dummy.position.set(sp.x, 1.3 * s, sp.z);
+        _dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, _dummy.matrix);
+
+        _dummy.position.set(sp.x, 3.25 * s, sp.z);
+        _dummy.updateMatrix();
+        crownInst.setMatrixAt(i, _dummy.matrix);
+
+        const cosR = Math.cos(rotY);
+        const sinR = Math.sin(rotY);
+        const ox = 0.85 * s;
+        const oz = -0.5 * s;
+        _dummy.position.set(sp.x + ox * cosR + oz * sinR, 2.8 * s, sp.z - ox * sinR + oz * cosR);
+        _dummy.updateMatrix();
+        sideInst.setMatrixAt(i, _dummy.matrix);
+      }
+      trunkInst.instanceMatrix.needsUpdate = true;
+      crownInst.instanceMatrix.needsUpdate = true;
+      sideInst.instanceMatrix.needsUpdate = true;
+      trunkInst.computeBoundingSphere();
+      crownInst.computeBoundingSphere();
+      sideInst.computeBoundingSphere();
+      this.chunkGroup.add(trunkInst, crownInst, sideInst);
     }
 
-    // Waystones
-    for (const ws of waystones) {
-      const obGeo = new THREE.CylinderGeometry(0.35, 0.6, 2.8, 6);
-      this.reusableGeos.push(obGeo);
-      const mesh = new THREE.Mesh(obGeo, crystalMat);
-      mesh.position.set(ws.x, 1.4, ws.z);
-      mesh.castShadow = true;
-      this.chunkGroup.add(mesh);
+    // Instanced Frost Pines
+    if (frosts.length > 0) {
+      const trunkInst = new THREE.InstancedMesh(baseGeos.frostTrunk, rockMat, frosts.length);
+      const crownInst = new THREE.InstancedMesh(baseGeos.frostCrown, frostMat, frosts.length);
+      crownInst.castShadow = heavyShadows;
+      for (let i = 0; i < frosts.length; i++) {
+        const sp = frosts[i];
+        const s = sp.scale || 1;
+        _dummy.rotation.set(0, sp.rotY || 0, 0);
+        _dummy.scale.setScalar(s);
+        _dummy.position.set(sp.x, 1.2 * s, sp.z);
+        _dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, _dummy.matrix);
+
+        _dummy.position.set(sp.x, 3.4 * s, sp.z);
+        _dummy.updateMatrix();
+        crownInst.setMatrixAt(i, _dummy.matrix);
+      }
+      trunkInst.instanceMatrix.needsUpdate = true;
+      crownInst.instanceMatrix.needsUpdate = true;
+      trunkInst.computeBoundingSphere();
+      crownInst.computeBoundingSphere();
+      this.chunkGroup.add(trunkInst, crownInst);
+    }
+
+    // Instanced Crystal Clusters
+    if (crystals.length > 0) {
+      const crysInst = new THREE.InstancedMesh(baseGeos.crystal, crystalMat, crystals.length);
+      for (let i = 0; i < crystals.length; i++) {
+        const sp = crystals[i];
+        const s = sp.scale || 1;
+        _dummy.rotation.set(0, sp.rotY || 0, 0);
+        _dummy.scale.set(0.75 * s, 1.9 * s, 0.75 * s);
+        _dummy.position.set(sp.x, 1.1 * s, sp.z);
+        _dummy.updateMatrix();
+        crysInst.setMatrixAt(i, _dummy.matrix);
+      }
+      crysInst.instanceMatrix.needsUpdate = true;
+      crysInst.computeBoundingSphere();
+      this.chunkGroup.add(crysInst);
+    }
+
+    // Instanced Ruin Pillars
+    if (pillars.length > 0) {
+      const pilInst = new THREE.InstancedMesh(baseGeos.pillar, rockMat, pillars.length);
+      pilInst.castShadow = true;
+      for (let i = 0; i < pillars.length; i++) {
+        const sp = pillars[i];
+        const s = sp.scale || 1;
+        _dummy.rotation.set(0, sp.rotY || 0, 0);
+        _dummy.scale.setScalar(s);
+        _dummy.position.set(sp.x, 1.8 * s, sp.z);
+        _dummy.updateMatrix();
+        pilInst.setMatrixAt(i, _dummy.matrix);
+      }
+      pilInst.instanceMatrix.needsUpdate = true;
+      pilInst.computeBoundingSphere();
+      this.chunkGroup.add(pilInst);
+    }
+
+    // Instanced Torch Stands
+    if (torches.length > 0) {
+      const postInst = new THREE.InstancedMesh(baseGeos.torchPost, rockMat, torches.length);
+      const flameInst = new THREE.InstancedMesh(baseGeos.torchFlame, tintedFlameMat, torches.length);
+      postInst.castShadow = heavyShadows;
+      for (let i = 0; i < torches.length; i++) {
+        const sp = torches[i];
+        const s = sp.scale || 1;
+        _dummy.rotation.set(0, sp.rotY || 0, 0);
+        _dummy.scale.setScalar(s);
+        _dummy.position.set(sp.x, 1.3 * s, sp.z);
+        _dummy.updateMatrix();
+        postInst.setMatrixAt(i, _dummy.matrix);
+
+        _dummy.position.set(sp.x, 2.75 * s, sp.z);
+        _dummy.updateMatrix();
+        flameInst.setMatrixAt(i, _dummy.matrix);
+        _c1.set(sp.accentColor || '#F59E0B');
+        flameInst.setColorAt(i, _c1);
+      }
+      postInst.instanceMatrix.needsUpdate = true;
+      flameInst.instanceMatrix.needsUpdate = true;
+      if (flameInst.instanceColor) flameInst.instanceColor.needsUpdate = true;
+      postInst.computeBoundingSphere();
+      flameInst.computeBoundingSphere();
+      this.chunkGroup.add(postInst, flameInst);
+    }
+
+    // Instanced Boulders / Fallback Rocks
+    if (boulders.length > 0) {
+      const rockInst = new THREE.InstancedMesh(baseGeos.boulder, rockMat, boulders.length);
+      rockInst.castShadow = heavyShadows;
+      rockInst.receiveShadow = true;
+      for (let i = 0; i < boulders.length; i++) {
+        const sp = boulders[i];
+        const s = sp.scale || 1;
+        _dummy.rotation.set(0, sp.rotY || 0, 0);
+        _dummy.scale.setScalar(s);
+        _dummy.position.set(sp.x, 0.65 * s, sp.z);
+        _dummy.updateMatrix();
+        rockInst.setMatrixAt(i, _dummy.matrix);
+      }
+      rockInst.instanceMatrix.needsUpdate = true;
+      rockInst.computeBoundingSphere();
+      this.chunkGroup.add(rockInst);
+    }
+
+    // Instanced Gatherable Nodes
+    const activeNodes = nodes.filter((nd) => !gatheredSet.has(nd.id));
+    if (activeNodes.length > 0) {
+      const nodeInst = new THREE.InstancedMesh(baseGeos.node, tintedNodeMat, activeNodes.length);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.setScalar(1);
+      for (let i = 0; i < activeNodes.length; i++) {
+        const nd = activeNodes[i];
+        _dummy.position.set(nd.x, 0.7, nd.z);
+        _dummy.updateMatrix();
+        nodeInst.setMatrixAt(i, _dummy.matrix);
+        const color =
+          nd.color ||
+          (nd.kind === 'crystal' ? '#38BDF8' : nd.kind === 'ore' ? '#94A3B8' : '#22C55E');
+        _c1.set(color);
+        nodeInst.setColorAt(i, _c1);
+      }
+      nodeInst.instanceMatrix.needsUpdate = true;
+      if (nodeInst.instanceColor) nodeInst.instanceColor.needsUpdate = true;
+      nodeInst.computeBoundingSphere();
+      this.chunkGroup.add(nodeInst);
+    }
+
+    // Instanced World Chests (split unopened gold vs opened stone)
+    const closedChests = chests.filter((ch) => !openedSet.has(ch.id));
+    const openedChestsList = chests.filter((ch) => openedSet.has(ch.id));
+    if (closedChests.length > 0) {
+      const closedInst = new THREE.InstancedMesh(baseGeos.chest, goldMat, closedChests.length);
+      closedInst.castShadow = true;
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.setScalar(1);
+      for (let i = 0; i < closedChests.length; i++) {
+        _dummy.position.set(closedChests[i].x, 0.38, closedChests[i].z);
+        _dummy.updateMatrix();
+        closedInst.setMatrixAt(i, _dummy.matrix);
+      }
+      closedInst.instanceMatrix.needsUpdate = true;
+      closedInst.computeBoundingSphere();
+      this.chunkGroup.add(closedInst);
+    }
+    if (openedChestsList.length > 0) {
+      const openInst = new THREE.InstancedMesh(baseGeos.chest, rockMat, openedChestsList.length);
+      openInst.castShadow = heavyShadows;
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.setScalar(1);
+      for (let i = 0; i < openedChestsList.length; i++) {
+        _dummy.position.set(openedChestsList[i].x, 0.38, openedChestsList[i].z);
+        _dummy.updateMatrix();
+        openInst.setMatrixAt(i, _dummy.matrix);
+      }
+      openInst.instanceMatrix.needsUpdate = true;
+      openInst.computeBoundingSphere();
+      this.chunkGroup.add(openInst);
+    }
+
+    // Instanced Waystones
+    if (waystones.length > 0) {
+      const wsInst = new THREE.InstancedMesh(baseGeos.waystone, crystalMat, waystones.length);
+      wsInst.castShadow = heavyShadows;
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.setScalar(1);
+      for (let i = 0; i < waystones.length; i++) {
+        _dummy.position.set(waystones[i].x, 1.4, waystones[i].z);
+        _dummy.updateMatrix();
+        wsInst.setMatrixAt(i, _dummy.matrix);
+      }
+      wsInst.instanceMatrix.needsUpdate = true;
+      wsInst.computeBoundingSphere();
+      this.chunkGroup.add(wsInst);
     }
 
     // Secret Boss Shrines
@@ -1267,7 +1520,7 @@ export class WebGLRenderer3D {
       grp.position.set(sb.x, 0, sb.z);
       const ringGeo = new THREE.TorusGeometry(2.6, 0.14, 8, 28);
       const spireGeo = new THREE.ConeGeometry(0.65, 3.2, 6);
-      this.reusableGeos.push(ringGeo, spireGeo);
+      this.disposableChunkGeos.push(ringGeo, spireGeo);
       const sbMat = new THREE.MeshStandardMaterial({
         color: sb.accentColor,
         emissive: sb.accentColor,
@@ -1289,7 +1542,7 @@ export class WebGLRenderer3D {
     for (const ez of eventZones) {
       if (completedEvents.has(ez.id)) continue;
       const ringGeo = new THREE.TorusGeometry(ez.radius * 0.45, 0.16, 8, 36);
-      this.reusableGeos.push(ringGeo);
+      this.disposableChunkGeos.push(ringGeo);
       const ezMat = new THREE.MeshStandardMaterial({
         color: ez.color,
         emissive: ez.color,
@@ -1312,7 +1565,7 @@ export class WebGLRenderer3D {
         const altarGeo = new THREE.CylinderGeometry(0.55, 0.82, 1.65, 6);
         const crysGeo = new THREE.OctahedronGeometry(0.72, 0);
         const haloGeo = new THREE.TorusGeometry(1.35, 0.09, 8, 24);
-        this.reusableGeos.push(baseGeo, altarGeo, crysGeo, haloGeo);
+        this.disposableChunkGeos.push(baseGeo, altarGeo, crysGeo, haloGeo);
         const tCol = claimed ? '#64748B' : temple.accentColor;
         const tMat = new THREE.MeshStandardMaterial({
           color: tCol,
@@ -1829,13 +2082,35 @@ export class WebGLRenderer3D {
     if (this.disposed || this.contextLost) return;
 
     const now = performance.now();
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastRenderTime) / 1000));
+    const rawFrameMs = Math.min(120, Math.max(4, now - this.lastRenderTime));
+    const dt = Math.min(0.05, Math.max(0.001, rawFrameMs / 1000));
     this.lastRenderTime = now;
 
     if (payload.displaySettings) {
       this.setDisplaySettings(payload.displaySettings);
     }
     this.ensureQualityMode(payload.quality);
+
+    // Runtime Dynamic Resolution Scaling (DRS) — protects weak GPUs without penalizing high-end PCs
+    if (!this.isSoftwareGl) {
+      this.drsFrameMsEma = this.drsFrameMsEma * 0.9 + rawFrameMs * 0.1;
+      this.drsEvalTimer += dt;
+      if (this.drsEvalTimer >= 1.1) {
+        this.drsEvalTimer = 0;
+        const fpsCap = this.displaySettings?.fpsLimit || 60;
+        const downMs = fpsCap <= 35 ? 36.5 : 27.5;
+        const upMs = fpsCap <= 35 ? 24.5 : 18.2;
+        const minDrs = this.isLowEndDevice ? 0.58 : 0.72;
+        if (this.drsFrameMsEma > downMs && this.adaptiveDrsScale > minDrs) {
+          this.adaptiveDrsScale = Math.max(minDrs, Number((this.adaptiveDrsScale - 0.1).toFixed(2)));
+          this.updateEffectivePixelRatio();
+        } else if (this.drsFrameMsEma < upMs && this.adaptiveDrsScale < 1.0) {
+          this.adaptiveDrsScale = Math.min(1.0, Number((this.adaptiveDrsScale + 0.06).toFixed(2)));
+          this.updateEffectivePixelRatio();
+        }
+      }
+    }
+
     this.syncStaticWorld(payload);
     this.syncStreamedChunks(payload);
     this.updateDynamicLighting(payload, dt);
@@ -2275,10 +2550,14 @@ export class WebGLRenderer3D {
       mat.opacity = Math.max(0, d.alpha * 0.55);
     }
 
-    // 9. Instanced Particles (zero allocations, honors particleDensity!)
+    // 9. Instanced Particles (zero allocations, honors particleDensity + hardware tier!)
     const ptDensity = payload.displaySettings?.particleDensity || 'high';
     const ptMult = ptDensity === 'low' ? 0.35 : ptDensity === 'medium' ? 0.65 : 1.0;
-    const pCount = Math.min(this.maxParticles, Math.ceil(payload.particles.length * ptMult));
+    const particleCap =
+      this.isLowEndDevice && (this.activeQuality === 'eco' || this.activeQuality === 'balanced')
+        ? 140
+        : this.maxParticles;
+    const pCount = Math.min(particleCap, Math.ceil(payload.particles.length * ptMult));
     this.particleInstanced.count = pCount;
     for (let i = 0; i < pCount; i++) {
       const pt = payload.particles[i];
@@ -2525,8 +2804,8 @@ export class WebGLRenderer3D {
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
-    this.clearGroupDisposables(this.worldGroup, this.disposableStaticMats);
-    this.clearGroupDisposables(this.chunkGroup, this.disposableChunkMats);
+    this.clearGroupDisposables(this.worldGroup, this.disposableStaticMats, this.disposableStaticGeos);
+    this.clearGroupDisposables(this.chunkGroup, this.disposableChunkMats, this.disposableChunkGeos);
     this.animatedOrbs.length = 0;
     this.animatedLiquidMats.length = 0;
 
@@ -2544,6 +2823,10 @@ export class WebGLRenderer3D {
 
     for (const g of this.reusableGeos) g.dispose();
     this.reusableGeos = [];
+    if (this.sharedChunkGeos) {
+      for (const g of Object.values(this.sharedChunkGeos)) g.dispose();
+      this.sharedChunkGeos = null;
+    }
 
     this.skyDomeGeo.dispose();
     this.skyDomeMat.dispose();
@@ -3098,6 +3381,7 @@ export class WebGLAvatarShowcase {
   private rig: FighterVisualRig | null = null;
 
   private activeQuality: GraphicsQuality;
+  private isLowEndDevice = false;
   private currentWidth = 360;
   private currentHeight = 320;
   private disposed = false;
@@ -3111,6 +3395,7 @@ export class WebGLAvatarShowcase {
   ) {
     const cap = detectWebGLCapability();
     this.isSoftwareGl = cap.isSoftwareGl;
+    this.isLowEndDevice = cap.isLowEndDevice;
     this.webglVersion = cap.version === 1 ? 1 : 2;
     this.activeQuality = initialQuality;
     this.onContextLostCb = onContextLost;
@@ -3119,7 +3404,7 @@ export class WebGLAvatarShowcase {
 
     const opts: THREE.WebGLRendererParameters = {
       canvas,
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isLowEndDevice,
       alpha: false,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
@@ -3242,11 +3527,13 @@ export class WebGLAvatarShowcase {
     const dpr = this.isSoftwareGl
       ? 1
       : quality === 'eco'
-        ? 0.85
+        ? 0.82
         : quality === 'balanced'
-          ? Math.min(rawDpr, 1.2)
+          ? this.isLowEndDevice
+            ? 0.92
+            : Math.min(rawDpr, 1.2)
           : quality === 'high'
-            ? Math.min(rawDpr, 1.5)
+            ? Math.min(rawDpr, this.isLowEndDevice ? 1.15 : 1.5)
             : quality === 'ultra'
               ? Math.min(rawDpr, 1.75)
               : Math.min(rawDpr, 2);
@@ -3257,7 +3544,12 @@ export class WebGLAvatarShowcase {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.keyLight.castShadow = shadowsOn;
 
-    const shadowDim = quality === 'impossible' || quality === 'mythic' ? 2048 : quality === 'high' || quality === 'ultra' ? 1024 : 512;
+    const shadowDim =
+      quality === 'impossible' || quality === 'mythic'
+        ? 2048
+        : quality === 'ultra' || (quality === 'high' && !this.isLowEndDevice)
+          ? 1024
+          : 512;
     if (this.keyLight.shadow.mapSize.width !== shadowDim) {
       this.keyLight.shadow.mapSize.set(shadowDim, shadowDim);
       if (this.keyLight.shadow.map) {
@@ -3308,7 +3600,10 @@ export class WebGLAvatarShowcase {
     }
     const useComposer =
       !this.isSoftwareGl &&
-      (quality === 'high' || quality === 'ultra' || quality === 'mythic' || quality === 'impossible');
+      ((!this.isLowEndDevice && quality === 'high') ||
+        quality === 'ultra' ||
+        quality === 'mythic' ||
+        quality === 'impossible');
     if (!useComposer) return;
 
     const composer = new EffectComposer(this.renderer);

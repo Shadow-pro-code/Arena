@@ -194,21 +194,21 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
 
   const skillTileWidthPx =
     (touchDeckLayout === 'narrow_portrait'
-      ? Math.round(clamp(effectiveWidth * 0.145, 48, 58))
+      ? Math.round(clamp(effectiveWidth * 0.155, 54, 62))
       : touchDeckLayout === 'landscape'
-        ? Math.round(clamp(effectiveWidth * 0.086, 52, 66))
+        ? Math.round(clamp(effectiveWidth * 0.092, 58, 70))
         : touchDeckLayout === 'portrait'
-          ? 56
-          : 66) + presetDelta;
+          ? 62
+          : 72) + presetDelta;
 
   const skillTileHeightPx =
     (touchDeckLayout === 'narrow_portrait'
-      ? 38
+      ? 42
       : touchDeckLayout === 'landscape'
         ? effectiveHeight <= 380
-          ? 35
-          : 40
-        : 46) + presetDelta;
+          ? 38
+          : 44
+        : 48) + presetDelta;
 
   const actionBtnSizePx =
     (tier === 'xs_portrait'

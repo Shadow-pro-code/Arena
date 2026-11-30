@@ -1,15 +1,23 @@
 import type { ResolvedRenderEngine } from '../types/game';
 
+export type WebGLHardwareTier = 'low' | 'mid' | 'high';
+
 export interface WebGLCapabilityReport {
   supported: boolean;
   version: 0 | 1 | 2;
   isSoftwareGl: boolean;
+  isLowEndDevice: boolean;
+  hardwareTier: WebGLHardwareTier;
   rendererName: string;
   maxTextureSize: number;
   recommendedEngine: ResolvedRenderEngine;
 }
 
 const SOFTWARE_GL_REGEX = /SwiftShader|llvmpipe|softpipe|Software|Microsoft Basic Render|Google SwiftShader/i;
+const LOW_END_GPU_REGEX =
+  /Intel.*(UHD|HD Graphics|Celeron|Pentium|Atom)|AMD.*Radeon\(TM\) (Graphics|Vega [36]|R[2345])|Mali-[GT][345]|Adreno \(TM\) [345]|PowerVR|Vivante|llvmpipe|SwiftShader|Microsoft Basic Render/i;
+const HIGH_END_GPU_REGEX =
+  /RTX|GTX (10[678]|16|20|30|40|50)|Radeon RX [56789]|Apple M[1-9]|M[1-9] Pro|M[1-9] Max|Arc A[57]/i;
 
 let cachedReport: WebGLCapabilityReport | null = null;
 
@@ -21,6 +29,8 @@ export function detectWebGLCapability(forceRefresh = false): WebGLCapabilityRepo
       supported: false,
       version: 0,
       isSoftwareGl: false,
+      isLowEndDevice: true,
+      hardwareTier: 'low',
       rendererName: 'headless',
       maxTextureSize: 0,
       recommendedEngine: 'canvas2d',
@@ -70,6 +80,8 @@ export function detectWebGLCapability(forceRefresh = false): WebGLCapabilityRepo
         supported: false,
         version: 0,
         isSoftwareGl: false,
+        isLowEndDevice: true,
+        hardwareTier: 'low',
         rendererName: 'unavailable',
         maxTextureSize: 0,
         recommendedEngine: 'canvas2d',
@@ -106,6 +118,25 @@ export function detectWebGLCapability(forceRefresh = false): WebGLCapabilityRepo
     }
 
     const isSoftwareGl = SOFTWARE_GL_REGEX.test(rendererName);
+    const cores = typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
+      ? navigator.hardwareConcurrency
+      : 4;
+    const deviceMem =
+      typeof navigator !== 'undefined' && 'deviceMemory' in navigator && typeof (navigator as { deviceMemory?: number }).deviceMemory === 'number'
+        ? (navigator as { deviceMemory?: number }).deviceMemory || 8
+        : 8;
+    const lowGpuMatch = LOW_END_GPU_REGEX.test(rendererName);
+    const highGpuMatch = HIGH_END_GPU_REGEX.test(rendererName);
+
+    const isLowEndDevice =
+      isSoftwareGl ||
+      (!highGpuMatch && (lowGpuMatch || cores <= 4 || deviceMem <= 4 || maxTextureSize <= 4096 || version === 1));
+    const hardwareTier: WebGLHardwareTier = isLowEndDevice
+      ? 'low'
+      : highGpuMatch && cores >= 6 && deviceMem >= 8 && maxTextureSize >= 8192
+        ? 'high'
+        : 'mid';
+
     try {
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     } catch {
@@ -116,6 +147,8 @@ export function detectWebGLCapability(forceRefresh = false): WebGLCapabilityRepo
       supported: true,
       version,
       isSoftwareGl,
+      isLowEndDevice,
+      hardwareTier,
       rendererName,
       maxTextureSize,
       recommendedEngine: isSoftwareGl ? 'canvas2d' : 'webgl',
@@ -126,6 +159,8 @@ export function detectWebGLCapability(forceRefresh = false): WebGLCapabilityRepo
       supported: false,
       version: 0,
       isSoftwareGl: false,
+      isLowEndDevice: true,
+      hardwareTier: 'low',
       rendererName: 'unavailable',
       maxTextureSize: 0,
       recommendedEngine: 'canvas2d',

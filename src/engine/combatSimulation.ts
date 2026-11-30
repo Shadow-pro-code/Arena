@@ -1015,6 +1015,12 @@ export class CombatSimulation {
     this.virtualInput.mz = mz;
   }
 
+  public clearAllKeys() {
+    this.keys.clear();
+    this.virtualInput.mx = 0;
+    this.virtualInput.mz = 0;
+  }
+
   public setKeyBindings(kb: KeyBindingsConfig) {
     this.keyBindings = { ...DEFAULT_KEY_BINDINGS, ...kb };
   }
@@ -4047,7 +4053,26 @@ export class CombatSimulation {
 
   private getActiveMissionDef(): { id: 'highground' | 'shrine' | 'kill'; title: string; target: number; rewardText: string } | null {
     if (this.mode === 'pvp_ranked' || this.mode === 'pvp_local' || this.mode === 'pvp_online') return null;
+    const p1 = this.getPlayer1();
+    if (this.mode === 'world_explore' && this.isInSafeVillage(p1)) return null;
     const en = this.language === 'en';
+    if (this.mode === 'world_explore') {
+      const worldCycle = this.missionIndex % 2;
+      if (worldCycle === 0) {
+        return {
+          id: 'kill',
+          title: en ? 'Hunt 5 Wilderness Monsters' : 'اصطد 5 وحوش في البرية',
+          target: 5,
+          rewardText: en ? '+120 Gold & Fury' : '+120 ذهب وغضب',
+        };
+      }
+      return {
+        id: 'shrine',
+        title: en ? 'Activate 2 Exploration Shrines' : 'فعّل محرابين أثناء الاستكشاف',
+        target: 2,
+        rewardText: en ? '+100 Gold & Mana' : '+100 ذهب وطاقة',
+      };
+    }
     const cycle = this.missionIndex % 3;
     if (cycle === 0) {
       return {
@@ -4074,6 +4099,8 @@ export class CombatSimulation {
   }
 
   private advanceMissionProgress(kind: 'highground' | 'shrine' | 'kill', amount: number) {
+    const p1 = this.getPlayer1();
+    if (this.mode === 'world_explore' && this.isInSafeVillage(p1)) return;
     const def = this.getActiveMissionDef();
     if (!def || def.id !== kind) return;
     this.missionProgress += amount;
@@ -4081,7 +4108,6 @@ export class CombatSimulation {
       this.missionProgress = 0;
       this.missionIndex += 1;
       this.missionsDone += 1;
-      const p1 = this.getPlayer1();
       if (def.id === 'highground') {
         this.bonusMissionGold += 80;
         if (p1) p1.hp = Math.min(p1.maxHp, p1.hp + Math.round(p1.maxHp * 0.25));
@@ -4097,8 +4123,10 @@ export class CombatSimulation {
       }
       audioSynth.playReward();
       this.showBanner(
-        this.language === 'en' ? `Field Mission Complete! (${def.rewardText})` : `أُنجزت المهمة الميدانية! (${def.rewardText})`,
-        2.6
+        this.language === 'en'
+          ? `Mission Complete: ${def.title} (${def.rewardText})`
+          : `أُنجزت المهمة: ${def.title} (${def.rewardText})`,
+        2.8
       );
     }
   }

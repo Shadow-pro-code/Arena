@@ -163,6 +163,72 @@ export function App() {
   const initialCloudLoadRef = useRef(false);
   const profileLatestRef = useRef(profile);
   profileLatestRef.current = profile;
+  const mainShellRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (destination === 'combat') return;
+    mainShellRef.current?.scrollTo({ top: 0 });
+  }, [destination]);
+
+  useEffect(() => {
+    if (destination === 'combat') return;
+    const anyModalOpen =
+      !profile.hasCreatedHero ||
+      (!profile.hasSeenIntro || showStoryModal) ||
+      showHubCustomizer ||
+      showQuickGuide ||
+      showStorageModal ||
+      showWorldMapModal;
+    if (anyModalOpen) return;
+
+    const handleMenuKeyScroll = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const el = mainShellRef.current;
+      if (!el) return;
+      const step = Math.max(96, Math.round(el.clientHeight * 0.16));
+      const pageStep = Math.max(240, Math.round(el.clientHeight * 0.8));
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        el.scrollBy({ top: step, behavior: 'smooth' });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        el.scrollBy({ top: -step, behavior: 'smooth' });
+      } else if (e.key === 'PageDown') {
+        e.preventDefault();
+        el.scrollBy({ top: pageStep, behavior: 'smooth' });
+      } else if (e.key === 'PageUp') {
+        e.preventDefault();
+        el.scrollBy({ top: -pageStep, behavior: 'smooth' });
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        el.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      }
+    };
+
+    window.addEventListener('keydown', handleMenuKeyScroll);
+    return () => window.removeEventListener('keydown', handleMenuKeyScroll);
+  }, [
+    destination,
+    profile.hasCreatedHero,
+    profile.hasSeenIntro,
+    showStoryModal,
+    showHubCustomizer,
+    showQuickGuide,
+    showStorageModal,
+    showWorldMapModal,
+  ]);
 
   const {
     importCloudChatHistory,
@@ -536,10 +602,14 @@ export function App() {
 
   return (
     <div
+      ref={mainShellRef}
+      tabIndex={destination !== 'combat' ? -1 : undefined}
       data-system-theme={profile.systemTheme}
       dir={isEn ? 'ltr' : 'rtl'}
-      className={`min-h-[100dvh] isekai-rune-bg text-[#F1F5F9] flex flex-col ${
-        destination !== 'combat' ? 'pb-24 lg:pb-0 safe-pad-bottom landscape-phone-root' : ''
+      className={`isekai-rune-bg text-[#F1F5F9] flex flex-col focus:outline-none ${
+        destination !== 'combat'
+          ? 'h-[100dvh] overflow-y-auto overflow-x-hidden overscroll-y-contain scroll-smooth pb-24 lg:pb-0 safe-pad-bottom landscape-phone-root'
+          : 'min-h-[100dvh] overflow-hidden'
       }`}
     >
       {destination !== 'combat' && (

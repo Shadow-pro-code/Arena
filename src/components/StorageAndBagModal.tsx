@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeftRight, Backpack, Box, Lock, Sparkles, X, Zap } from 'lucide-react';
 import type { AppLanguage, PlayerProfile, StorageContainer } from '../types/game';
 import {
@@ -48,6 +48,19 @@ export const StorageAndBagModal: React.FC<StorageAndBagModalProps> = ({
   const combatManaApplies = inCombat && !inSafeCity;
   const [spatialUnlockedThisOpen, setSpatialUnlockedThisOpen] = useState(!combatManaApplies);
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc, true);
+    return () => window.removeEventListener('keydown', handleEsc, true);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -168,7 +181,7 @@ export const StorageAndBagModal: React.FC<StorageAndBagModalProps> = ({
                 </div>
               </div>
               <div className="text-end shrink-0">
-                <div className="font-mono-num text-xs font-bold text-[#E6B85C] tabular-nums">
+                <div dir="ltr" className="inline-block font-mono-num text-xs font-bold text-[#E6B85C] tabular-nums">
                   {bagUsed} / {bagCap} m³
                 </div>
               </div>
@@ -219,7 +232,7 @@ export const StorageAndBagModal: React.FC<StorageAndBagModalProps> = ({
                         <div className="text-xs font-bold text-[#F1F5F9] truncate">
                           {meta ? (isEn ? meta.nameEn : meta.nameAr) : id}
                         </div>
-                        <div className="text-[10px] text-[#94A3B8] tabular-nums">
+                        <div dir="ltr" className="inline-block text-[10px] text-[#94A3B8] font-mono-num tabular-nums">
                           ×{qty} · {vol} m³
                         </div>
                       </div>
@@ -264,7 +277,7 @@ export const StorageAndBagModal: React.FC<StorageAndBagModalProps> = ({
                   </div>
                 </div>
               </div>
-              <div className="font-mono-num text-xs font-bold text-[#38BDF8] tabular-nums shrink-0">
+              <div dir="ltr" className="inline-block font-mono-num text-xs font-bold text-[#38BDF8] tabular-nums shrink-0">
                 {spatialUsed} / {spatialCap} m³
               </div>
             </div>
@@ -320,7 +333,7 @@ export const StorageAndBagModal: React.FC<StorageAndBagModalProps> = ({
                         <div className="text-xs font-bold text-[#F1F5F9] truncate">
                           {meta ? (isEn ? meta.nameEn : meta.nameAr) : id}
                         </div>
-                        <div className="text-[10px] text-[#94A3B8] tabular-nums">
+                        <div dir="ltr" className="inline-block text-[10px] text-[#94A3B8] font-mono-num tabular-nums">
                           ×{qty} · {vol} m³
                         </div>
                       </div>

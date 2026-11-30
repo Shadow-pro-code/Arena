@@ -330,7 +330,7 @@ export const BattleHub: React.FC<BattleHubProps> = ({
               <div className="text-[11px] text-[#94A3B8]">
                 {isEn ? 'Regions Explored' : 'أقاليم القارة المكتشفة'}
               </div>
-              <div className="text-xl font-black font-mono text-[#38BDF8] mt-0.5">
+              <div dir="ltr" className="inline-block text-xl font-black font-mono text-[#38BDF8] mt-0.5">
                 {profile.discoveredRegions.length}/{OVERWORLD_MAP.regions?.length || 9}
               </div>
             </div>

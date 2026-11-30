@@ -7,6 +7,10 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+concurrency:
+  group: itch-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -20,12 +24,13 @@ jobs:
         with:
           node-version: '24'
 
-      - name: تثبيت الحزم وبناء اللعبة
+      - name: تثبيت الحزم وفحص النوع وبناء اللعبة
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
           npm install --legacy-peer-deps
+          npx tsc --noEmit
           npm run build
 
       - name: تجهيز أداة Butler الرسمية
