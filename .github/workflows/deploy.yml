@@ -1,4 +1,4 @@
-name: Auto Deploy to Itch.io
+name: Auto Deploy to Itch.io V0.008
 
 on:
   push:
