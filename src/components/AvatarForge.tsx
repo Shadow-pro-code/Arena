@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Bookmark,
+  Brain,
   Check,
   Coins,
   Flame,
@@ -11,6 +12,7 @@ import {
   Swords,
   User,
   Users,
+  Workflow,
 } from 'lucide-react';
 import type {
   AppLanguage,
@@ -19,6 +21,7 @@ import type {
   AvatarConfig,
   BackGearStyle,
   BodyBuild,
+  BodyPartId,
   CompanionConfig,
   CompanionOrder,
   CompanionRole,
@@ -27,6 +30,8 @@ import type {
   HeadStyle,
   IdleStance,
   MaterialFinish,
+  MatrixElementId,
+  MentalSkillId,
   PlayerProfile,
   PowerId,
   SkillRuneId,
@@ -57,6 +62,8 @@ import {
 } from '../data/worldLaws';
 import { AvatarPreview3D } from './AvatarPreview3D';
 import { SkillNetworkAndFusionPanel } from './SkillNetworkAndFusionPanel';
+import { MentalSkillsPanel } from './MentalSkillsPanel';
+import { MATRIX_ELEMENTS } from '../data/elementsMatrix';
 import {
   t,
   trEntity,
@@ -67,7 +74,7 @@ import {
   trTitleLabel,
 } from '../i18n/translations';
 
-export type ForgeTab = 'body' | 'head' | 'armor' | 'companion' | 'stats' | 'skills';
+export type ForgeTab = 'body' | 'head' | 'armor' | 'companion' | 'stats' | 'skills' | 'mental';
 
 interface AvatarForgeProps {
   profile: PlayerProfile;
@@ -80,9 +87,14 @@ interface AvatarForgeProps {
   onUnlockOrEquipPower: (
     powerId: PowerId,
     slotIndex?: 0 | 1 | 2 | 3,
-    deckIndex?: 0 | 1
+    deckIndex?: 0 | 1 | number | string
   ) => { ok: boolean; message: string };
   onSetActiveSkillDeck: (deckIndex: 0 | 1) => void;
+  onSelectCombatDeck?: (deckIdOrIdx: string | number) => void;
+  onCreateCombatDeck?: (customName?: string) => { ok: boolean; deckId?: string; message: string };
+  onRenameCombatDeck?: (deckId: string, name: string) => void;
+  onDeleteCombatDeck?: (deckId: string) => boolean;
+  onSetCombatDeckStance?: (deckId: string, stanceId: string) => void;
   onUpgradePower: (powerId: PowerId) => { ok: boolean; message: string };
   onUnlockNetworkNode: (nodeId: string) => { ok: boolean; message: string };
   onRespecNetworkNodes: () => { ok: boolean; message: string };
@@ -96,6 +108,16 @@ interface AvatarForgeProps {
   onSelectCompanionArchetype?: (archetypeId: string) => { ok: boolean; message: string };
   onUpgradeCompanionBond?: () => { ok: boolean; message: string };
   onSetCompanionOrder?: (order: CompanionOrder) => void;
+  onUnlockOrUpgradeMentalSkill?: (id: MentalSkillId) => { ok: boolean; message: string };
+  onToggleManaBreathing?: () => void;
+  onToggleEyeOfTruth?: () => void;
+  onSetAuraMasteryElement?: (el: MatrixElementId | null) => void;
+  onUpgradeMartialBodyPart?: (partId: BodyPartId) => { ok: boolean; message: string };
+  onEquipMartialComboSlot?: (slotIdx: 0 | 1 | 2, comboId: string) => void;
+  onOpenNodeComposer?: (editComboId?: string, targetSlot?: 0 | 1 | 2) => void;
+  onOpenBlueprintEditor?: (powerId?: PowerId) => void;
+  onDismantleSkill?: (powerId: PowerId) => { ok: boolean; message: string };
+  onOpenAffinityModal?: () => void;
   onNavigateStore?: () => void;
   onStartCombat: () => void;
 }
@@ -158,6 +180,11 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
   onRespecStats,
   onUnlockOrEquipPower,
   onSetActiveSkillDeck,
+  onSelectCombatDeck,
+  onCreateCombatDeck,
+  onRenameCombatDeck,
+  onDeleteCombatDeck,
+  onSetCombatDeckStance,
   onUpgradePower,
   onUnlockNetworkNode,
   onRespecNetworkNodes,
@@ -171,6 +198,16 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
   onSelectCompanionArchetype,
   onUpgradeCompanionBond,
   onSetCompanionOrder,
+  onUnlockOrUpgradeMentalSkill,
+  onToggleManaBreathing,
+  onToggleEyeOfTruth,
+  onSetAuraMasteryElement,
+  onUpgradeMartialBodyPart,
+  onEquipMartialComboSlot,
+  onOpenNodeComposer,
+  onOpenBlueprintEditor,
+  onDismantleSkill,
+  onOpenAffinityModal,
   onNavigateStore,
   onStartCombat,
 }) => {
@@ -200,6 +237,8 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
       powerSlots: profile.avatar.powerSlots,
       secondaryPowerSlots: profile.avatar.secondaryPowerSlots,
       activeDeckIndex: profile.avatar.activeDeckIndex,
+      combatDecks: profile.avatar.combatDecks,
+      activeCombatDeckId: profile.avatar.activeCombatDeckId,
       title: profile.avatar.title,
     }),
     [draft, profile.avatar]
@@ -277,7 +316,10 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
     { id: 'companion', label: isEn ? 'Companion & Pact' : 'المرافق والميثاق', icon: <Users className="w-4 h-4" /> },
     { id: 'stats', label: t(language, 'forgeStats'), icon: <Swords className="w-4 h-4" /> },
     { id: 'skills', label: t(language, 'forgeSkills'), icon: <Flame className="w-4 h-4" /> },
+    { id: 'mental', label: isEn ? 'Mental & Stances' : 'الذهنية والوضعيات', icon: <Brain className="w-4 h-4" /> },
   ];
+
+  const innateEl = MATRIX_ELEMENTS[profile.innateElement];
 
   return (
     <main className="ui-shell-container space-y-[var(--ui-section-gap)]">
@@ -285,7 +327,7 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
       <div className="isekai-panel p-5 rounded-2xl border border-[#38BDF8]/25 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="text-xs font-bold text-[#38BDF8]">
-            {isEn ? 'HERO, COMPANION & CONSTELLATION FORGE' : 'مصنع البطل والمرافق وشبكة المهارات'}
+            {isEn ? 'HERO, COMPANION & CONSTELLATION FORGE' : 'مصنع البطل والمرافق والمنظومة الذهنية'}
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-white">
             {t(language, 'forgeTitle')}
@@ -296,6 +338,47 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 min-w-0 max-w-full">
+          {onOpenBlueprintEditor && (
+            <button
+              type="button"
+              onClick={() => onOpenBlueprintEditor()}
+              className="px-3 py-2 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-xs font-black text-purple-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Workflow className="w-3.5 h-3.5 text-purple-300" />
+              <span>{isEn ? 'Node Workbench' : 'محرر العقد الموحد'}</span>
+            </button>
+          )}
+          {onOpenAffinityModal && (() => {
+            const traits =
+              profile.innateElements && profile.innateElements.length > 0
+                ? profile.innateElements
+                : [profile.innateElement];
+            return (
+              <button
+                type="button"
+                onClick={onOpenAffinityModal}
+                className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                style={{ borderColor: `${innateEl.color}65`, color: innateEl.glowColor }}
+              >
+                <span className="inline-flex items-center gap-0.5">
+                  {traits.map((tId, idx) => (
+                    <span
+                      key={`${tId}_${idx}`}
+                      className="w-2 h-2 rounded-full"
+                      style={{ backgroundColor: MATRIX_ELEMENTS[tId]?.color || innateEl.color }}
+                    />
+                  ))}
+                </span>
+                <span>
+                  {traits.length > 1
+                    ? `${isEn ? innateEl.nameEn : innateEl.nameAr} (${traits.length}/5)`
+                    : isEn
+                      ? innateEl.nameEn
+                      : innateEl.nameAr}
+                </span>
+              </button>
+            );
+          })()}
           <div className="px-3.5 py-2 rounded-xl bg-white/5 border border-white/10 text-xs tabular-nums">
             <span className="text-[#94A3B8]">{t(language, 'powerRating')}: </span>
             <strong className="text-[#E6B85C] font-mono text-sm">{powerRating}</strong>
@@ -1491,13 +1574,41 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
               language={language}
               onUnlockOrEquipPower={onUnlockOrEquipPower}
               onSetActiveSkillDeck={onSetActiveSkillDeck}
+              onSelectCombatDeck={onSelectCombatDeck}
+              onCreateCombatDeck={onCreateCombatDeck}
+              onRenameCombatDeck={onRenameCombatDeck}
+              onDeleteCombatDeck={onDeleteCombatDeck}
+              onSetCombatDeckStance={onSetCombatDeckStance}
               onUpgradePower={onUpgradePower}
               onUnlockOrEquipRune={onUnlockOrEquipRune}
               onUnlockNetworkNode={onUnlockNetworkNode}
               onRespecNetworkNodes={onRespecNetworkNodes}
               onFusePowers={onFusePowers}
               onRenameCustomSkill={onRenameCustomSkill}
+              onOpenBlueprintEditor={onOpenBlueprintEditor}
+              onDismantleSkill={onDismantleSkill}
               onNavigateStore={onNavigateStore}
+              onShowToast={setToast}
+            />
+          )}
+
+          {/* V0.008 24 MENTAL SKILLS TREE & 28 MARTIAL MECHANICS */}
+          {tab === 'mental' && (
+            <MentalSkillsPanel
+              profile={profile}
+              language={language}
+              onUnlockOrUpgradeMentalSkill={(id) =>
+                onUnlockOrUpgradeMentalSkill ? onUnlockOrUpgradeMentalSkill(id) : { ok: false, message: '' }
+              }
+              onToggleManaBreathing={() => onToggleManaBreathing?.()}
+              onToggleEyeOfTruth={() => onToggleEyeOfTruth?.()}
+              onSetAuraMasteryElement={(el) => onSetAuraMasteryElement?.(el)}
+              onUpgradeMartialBodyPart={(pId) =>
+                onUpgradeMartialBodyPart ? onUpgradeMartialBodyPart(pId) : { ok: false, message: '' }
+              }
+              onEquipMartialComboSlot={(sIdx, cId) => onEquipMartialComboSlot?.(sIdx, cId)}
+              onOpenNodeComposer={(cId, tSlot) => onOpenNodeComposer?.(cId, tSlot)}
+              onOpenAffinityModal={onOpenAffinityModal}
               onShowToast={setToast}
             />
           )}

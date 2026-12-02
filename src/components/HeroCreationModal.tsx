@@ -24,11 +24,14 @@ import {
 } from '../data/gameCatalog';
 import { AvatarPreview3D } from './AvatarPreview3D';
 import { trEntity, trStatDef } from '../i18n/translations';
+import { MATRIX_ELEMENTS, type AffinityRollOutcome } from '../data/elementsMatrix';
+import { computeFourBarCapacity } from '../engine/energyCascadeEngine';
 
 interface HeroCreationModalProps {
   open: boolean;
   profile: PlayerProfile;
   language: AppLanguage;
+  onRollAffinity?: (isReroll?: boolean, lckOverride?: number) => { ok: boolean; message: string; outcome?: AffinityRollOutcome };
   onComplete: (avatar: AvatarConfig, stats: AvatarStats, remainingPoints: number, starterPowerId?: PowerId) => void;
 }
 
@@ -84,6 +87,7 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
   open,
   profile,
   language,
+  onRollAffinity,
   onComplete,
 }) => {
   const isEn = language === 'en';
@@ -121,6 +125,17 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
     [draftAvatar]
   );
 
+  const fourBars = useMemo(
+    () =>
+      computeFourBarCapacity({
+        stats,
+        bodyLevels: profile.martialBodyLevels,
+        unlockedMentalSkills: profile.unlockedMentalSkills,
+        mentalSkillLevels: profile.mentalSkillLevels,
+      }),
+    [stats, profile.martialBodyLevels, profile.unlockedMentalSkills, profile.mentalSkillLevels]
+  );
+
   if (!open) return null;
 
   const adjustStat = (key: StatKey, delta: 1 | -1) => {
@@ -138,6 +153,9 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
   const handleSubmit = () => {
     onComplete(draftAvatar, stats, pointsLeft, starterPowerId);
   };
+
+  const innateDef = MATRIX_ELEMENTS[profile.innateElement];
+  const weakDef = MATRIX_ELEMENTS[profile.weakElement];
 
   return (
     <div
@@ -157,8 +175,8 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
               </h1>
               <p className="text-[11px] sm:text-xs text-[#94A3B8]">
                 {isEn
-                  ? 'All 8 base attributes start at 1. Shape your appearance, weapon, and allocate your initial 8 points.'
-                  : 'تبدأ جميع السمات الثماني من (1) لتبني هويتك من الصفر. اختر المظهر والسلاح ووزّع نقاطك الثماني.'}
+                  ? 'All 8 base attributes start at 1 (uncapped). Shape your appearance, roll elemental affinity, and allocate 8 points.'
+                  : 'تبدأ جميع السمات الثماني من (1) بلا سقف أقصى. اختر المظهر واسحب سمتك العنصرية ووزّع نقاطك الثماني.'}
               </p>
             </div>
           </div>
@@ -169,7 +187,7 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
 
         {/* Body Split */}
         <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 max-h-[82dvh] overflow-y-auto">
-          {/* Left: Live 3D Avatar + Derived Combat Preview */}
+          {/* Left: Live 3D Avatar + Derived 4-Bar Combat Preview */}
           <div className="lg:col-span-4 space-y-3">
             <div className="bg-[#080D19] border border-white/10 rounded-xl p-3 flex flex-col items-center">
               <div className="w-full h-56 sm:h-64 rounded-lg overflow-hidden bg-[#050912]">
@@ -183,23 +201,64 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
                 />
               </div>
               <div className="w-full mt-3 grid grid-cols-2 gap-2 text-xs">
-                <div className="bg-[#0F172A] border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
-                  <span className="text-[#94A3B8]">{isEn ? 'HP' : 'الصحة'}</span>
-                  <span className="font-mono-num font-bold text-[#34D399] tabular-nums">{previewStats.maxHp}</span>
+                <div className="bg-[#1A0E12] border border-rose-500/30 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-rose-200">{isEn ? 'Blood' : 'الدم'}</span>
+                  <span className="font-mono-num font-bold text-[#FB7185] tabular-nums">{fourBars.maxBlood}</span>
                 </div>
-                <div className="bg-[#0F172A] border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
-                  <span className="text-[#94A3B8]">{isEn ? 'Mana' : 'المانا'}</span>
-                  <span className="font-mono-num font-bold text-[#38BDF8] tabular-nums">{previewStats.maxMana}</span>
+                <div className="bg-[#1D160B] border border-amber-500/30 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-amber-200">{isEn ? 'Stamina' : 'التحمل'}</span>
+                  <span className="font-mono-num font-bold text-[#FBBF24] tabular-nums">{fourBars.maxStamina}</span>
                 </div>
-                <div className="bg-[#0F172A] border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
-                  <span className="text-[#94A3B8]">{isEn ? 'Stamina' : 'الستامينا'}</span>
-                  <span className="font-mono-num font-bold text-[#FBBF24] tabular-nums">{previewStats.maxStamina}</span>
+                <div className="bg-[#0D1A2B] border border-cyan-500/30 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-cyan-200">{isEn ? 'Mana' : 'المانا'}</span>
+                  <span className="font-mono-num font-bold text-[#38BDF8] tabular-nums">{fourBars.maxMana}</span>
                 </div>
-                <div className="bg-[#0F172A] border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
-                  <span className="text-[#94A3B8]">{isEn ? 'ATK' : 'الهجوم'}</span>
-                  <span className="font-mono-num font-bold text-[#F87171] tabular-nums">{previewStats.attackDamage}</span>
+                <div className="bg-[#171127] border border-purple-500/35 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                  <span className="text-purple-200">{isEn ? 'Soul' : 'الروح'}</span>
+                  <span className="font-mono-num font-bold text-[#C084FC] tabular-nums">{fourBars.maxSoul}</span>
                 </div>
               </div>
+              <div className="w-full mt-2 bg-[#0F172A] border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-xs">
+                <span className="text-[#94A3B8]">{isEn ? 'Base ATK' : 'ضرر الهجوم'}</span>
+                <span className="font-mono-num font-bold text-[#F87171] tabular-nums">{previewStats.attackDamage}</span>
+              </div>
+
+              {/* Innate Affinity Awakening Card */}
+              <div className="w-full mt-2.5 p-2.5 rounded-xl bg-[#0B1222] border border-[#E6B85C]/30 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#E6B85C]">
+                    {isEn ? '12-Element Affinity' : 'السمة العنصرية الفطرية'}
+                  </span>
+                  {onRollAffinity && (
+                    <button
+                      type="button"
+                      onClick={() => onRollAffinity(profile.hasRolledAffinity, stats.lck)}
+                      className="px-2.5 py-1 rounded-lg bg-[#E6B85C]/20 hover:bg-[#E6B85C]/35 border border-[#E6B85C]/50 text-[11px] font-black text-[#FDE68A] cursor-pointer whitespace-nowrap"
+                    >
+                      {profile.hasRolledAffinity
+                        ? isEn ? 'Re-roll' : 'إعادة سحب'
+                        : isEn ? 'Roll (LCK)' : 'سحب (LCK)'}
+                    </button>
+                  )}
+                </div>
+                {profile.hasRolledAffinity ? (
+                  <div className="flex items-center justify-between text-[11px] gap-2">
+                    <span className="font-bold text-emerald-300">
+                      ✓ {isEn ? innateDef.nameEn : innateDef.nameAr} (+25%)
+                    </span>
+                    <span className="text-rose-300">
+                      ✕ {isEn ? weakDef.nameEn : weakDef.nameAr} (-25%)
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[#94A3B8]">
+                    {isEn
+                      ? 'Roll your innate element before entering Etheria (free roll on confirmation).'
+                      : 'اسحب عنصرك الفطري الآن أو سيتم إيقاظه تلقائياً عند التأكيد.'}
+                  </p>
+                )}
+              </div>
+
               <p className="mt-2.5 text-[11px] text-[#94A3B8] text-center leading-relaxed">
                 {isEn
                   ? 'You begin solo with zero free blessings or companions. Explore Etheria to earn contracts, seals, and hidden strength!'

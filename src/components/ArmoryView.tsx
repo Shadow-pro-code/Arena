@@ -13,6 +13,7 @@ import {
   Sparkles,
   Swords,
   Unlock,
+  Workflow,
   Zap,
 } from 'lucide-react';
 import type {
@@ -57,6 +58,7 @@ import {
   getPowerRank,
   getWeaponRank,
 } from '../data/gameCatalog';
+import { getAllBlueprintCatalogEntries } from '../engine/skillBlueprintEngine';
 import {
   t,
   trCategory,
@@ -100,6 +102,9 @@ interface ArmoryViewProps {
     statPoints: number;
     headline: string;
   } | null;
+  onBuyGuildMarks?: (pack: 'small' | 'large') => { ok: boolean; message: string };
+  onBuyBlueprintScroll?: (nodeKey: string) => { ok: boolean; message: string };
+  onOpenBlueprintEditor?: (powerId?: PowerId) => void;
 }
 
 type StoreTab = 'weapons' | 'gear' | 'skills' | 'consumables' | 'crafting' | 'logistics';
@@ -128,6 +133,9 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
   onOpenStorageModal,
   onBuyChest,
   onOpenChest,
+  onBuyGuildMarks,
+  onBuyBlueprintScroll,
+  onOpenBlueprintEditor,
 }) => {
   const [tab, setTab] = useState<StoreTab>('weapons');
   const [roleFilter, setRoleFilter] = useState<'all' | WeaponRole>('all');
@@ -223,6 +231,24 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
             <span className="text-[#94A3B8]">{t(language, 'stones')}:</span>
             <strong className="text-emerald-300 font-mono">{profile.sharpeningStones}</strong>
           </div>
+          {onBuyGuildMarks && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => showToast(onBuyGuildMarks('small').message)}
+                className="px-2.5 py-2 rounded-xl bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-[#6EE7B7] font-black whitespace-nowrap cursor-pointer"
+              >
+                {isEn ? '+5 Marks (150G)' : '+5 وسام (150G)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => showToast(onBuyGuildMarks('large').message)}
+                className="px-2.5 py-2 rounded-xl bg-[#10B981]/20 hover:bg-[#10B981]/30 border border-[#10B981]/50 text-[#A7F3D0] font-black whitespace-nowrap cursor-pointer"
+              >
+                {isEn ? '+20 Marks (550G)' : '+20 وسام (550G)'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -572,11 +598,32 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
             )}
           </div>
 
-          {/* Core Skills Marketplace */}
+          {/* Ready-Made Blueprint Presets */}
           <div className="space-y-3">
-            <h2 className="text-sm font-black text-white">
-              {isEn ? 'Combat & Mental Skills Catalog' : 'كتالوج المهارات القتالية والذهنية'}
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-black text-white">
+                  {isEn
+                    ? 'Ready-Made Blueprint Presets (Editable & Dismantleable)'
+                    : 'تركيبات المهارات الجاهزة (قابلة للتعديل والتفكيك في Blueprint)'}
+                </h2>
+                <p className="text-[11px] text-[#94A3B8]">
+                  {isEn
+                    ? 'Buy pre-assembled skills for instant combat, or open/dismantle them in the Blueprint Editor to extract their Roots & Traits.'
+                    : 'اشترِ تركيبات جاهزة للعب الفوري، أو افتحها وفكّكها داخل محرر Blueprint لاستخراج جذورها ولمساتها.'}
+                </p>
+              </div>
+              {onOpenBlueprintEditor && (
+                <button
+                  type="button"
+                  onClick={() => onOpenBlueprintEditor()}
+                  className="px-3 py-2 rounded-xl bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-xs font-black text-[#7DD3FC] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Workflow className="w-4 h-4" />
+                  <span>{isEn ? 'Open Blueprint Editor' : 'فتح محرر العقد Blueprint'}</span>
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredSkills.map((p) => {
                 const owned = profile.unlockedPowers.includes(p.id);
@@ -655,8 +702,19 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                       ) : (
                         <>
                           <span className="flex-1 min-w-0 truncate py-2 px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold text-center">
-                            {isEn ? 'Owned — Equip in Forge' : 'مملوكة — تُجهّز بالأفتار'}
+                            {isEn ? 'Owned' : 'مملوكة'}
                           </span>
+                          {onOpenBlueprintEditor && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenBlueprintEditor(p.id)}
+                              className="px-2.5 py-2 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/35 text-xs font-bold text-[#7DD3FC] whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
+                              title={isEn ? 'Open or Dismantle in Blueprint' : 'فتح أو تفكيك في Blueprint'}
+                            >
+                              <Workflow className="w-3.5 h-3.5" />
+                              <span>Blueprint</span>
+                            </button>
+                          )}
                           {level < 5 && (
                             <button
                               type="button"
@@ -723,6 +781,71 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
               })}
             </div>
           </div>
+
+          {/* Blueprint Scrolls: Unlearned Roots, Forms, Kinetics, Traits & Stabilizers */}
+          {onBuyBlueprintScroll && (
+            <div className="space-y-3">
+              <div>
+                <h2 className="text-sm font-black text-[#E6B85C]">
+                  {isEn
+                    ? 'Blueprint Scrolls — Unlearned Roots, Forms, Kinetics & Touches'
+                    : 'لفائف التعلّم — جذور وأشكال وحركات ولمسات غير متعلمة'}
+                </h2>
+                <p className="text-[11px] text-[#94A3B8]">
+                  {isEn
+                    ? 'Learn missing building blocks directly without dismantling existing skills.'
+                    : 'تعلّم العقد واللمسات والأسس المفقودة مباشرة لاستخدامها داخل محرر Blueprint.'}
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {getAllBlueprintCatalogEntries()
+                  .filter((e) => !e.starterUnlocked && (e.scrollCostGold || 0) > 0)
+                  .slice(0, 18)
+                  .map((entry) => {
+                    const owned = profile.unlockedBlueprintNodes.includes(entry.nodeKey);
+                    return (
+                      <div
+                        key={entry.nodeKey}
+                        className="isekai-card p-3.5 rounded-xl border border-white/10 flex flex-col justify-between gap-2.5"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-black" style={{ color: entry.color }}>
+                              {isEn ? entry.titleEn : entry.titleAr}
+                            </span>
+                            {entry.elementTier === 'forbidden' && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[9px] font-bold">
+                                {isEn ? 'Forbidden' : 'محرّم'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#94A3B8] mt-1 line-clamp-2">
+                            {isEn ? entry.descEn : entry.descAr}
+                          </p>
+                        </div>
+
+                        {owned ? (
+                          <div className="py-1.5 px-3 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold text-center">
+                            {isEn ? 'Learned in Blueprint Library' : 'متعلمة في مكتبة Blueprint'}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => showToast(onBuyBlueprintScroll(entry.nodeKey).message)}
+                            className="py-1.5 px-3 rounded-lg bg-[#E6B85C] hover:brightness-110 text-[#06101E] text-xs font-black cursor-pointer"
+                          >
+                            {isEn ? 'Learn Scroll' : 'شراء اللفيفة'}: {entry.scrollCostGold}G
+                            {(entry.scrollCostMarks || 0) > 0
+                              ? ` + ${entry.scrollCostMarks} ${isEn ? 'Marks' : 'وسام'}`
+                              : ''}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

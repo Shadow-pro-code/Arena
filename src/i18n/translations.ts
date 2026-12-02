@@ -303,6 +303,8 @@ const ENTITY_EN: Record<string, string> = {
   healing_ward: 'Sacred Healing Ward',
   loot_elixir: 'Fortune & Loot Elixir',
   treasure_compass: 'Treasure & Event Compass',
+  scroll_tp_random: 'Unstable Random Teleport Scroll',
+  scroll_tp_targeted: 'Imperial Targeted Teleport Scroll',
   // Crafting Recipes
   craft_sharpening_stone: 'Blade Reforge Stone',
   craft_elixir_heal: 'Royal Healing Elixir (×2)',
@@ -489,6 +491,8 @@ const DESC_EN: Record<string, string> = {
   healing_ward: 'Plants a sacred ground aura lasting 6s that steadily heals you inside its ring.',
   loot_elixir: 'Boosts gold and XP spoils by +35% for the entire current match.',
   treasure_compass: 'Reveals direction to the nearest chest or world event and grants a burst of speed.',
+  scroll_tp_random: 'Cheap chaotic scroll: warps you to a random coordinate (450m-2200m), drains 18 Mana, and causes 1.2s spatial stagger.',
+  scroll_tp_targeted: 'Masterwork precision scroll: warp cleanly to any discovered city, waystone, or pin with 0 stagger, 0 gate toll, 3s golden shield, and +20% Mana.',
   // Crafting
   craft_sharpening_stone: 'Funds one free weapon or armor upgrade without spending gold.',
   craft_elixir_heal: 'Distills continent herbs into two quick-use healing elixirs.',

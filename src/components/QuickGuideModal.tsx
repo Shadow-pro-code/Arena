@@ -1,14 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Compass,
-  Crown,
+  Flame,
   Gamepad2,
   HelpCircle,
   Monitor,
   Shield,
   Sparkles,
   Swords,
-  Users,
+  Workflow,
   X,
 } from 'lucide-react';
 import type { AppLanguage } from '../types/game';
@@ -19,7 +19,7 @@ interface QuickGuideModalProps {
   onClose: () => void;
 }
 
-type GuideTab = 'controls' | 'modes' | 'progression' | 'performance';
+type GuideTab = 'controls' | 'cascade_lck' | 'elements_ritual' | 'workbench' | 'world_death';
 
 export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
   isOpen,
@@ -45,28 +45,34 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
   const tabs: { id: GuideTab; label: string; icon: React.ReactNode }[] = [
     {
       id: 'controls',
-      label: isEn ? 'Controls & Combat' : 'التحكم والقتال',
+      label: isEn ? 'Decks, Stances & Controls' : 'التحكم والأطقم والوضعيات',
       icon: <Gamepad2 className="w-4 h-4" />,
     },
     {
-      id: 'modes',
-      label: isEn ? 'Arenas, Dungeons & World' : 'الحلبات والمغارات والعالم',
+      id: 'cascade_lck',
+      label: isEn ? '4-Bar Cascade & LCK' : 'الطاقة الرباعية والحظ',
+      icon: <Shield className="w-4 h-4" />,
+    },
+    {
+      id: 'elements_ritual',
+      label: isEn ? '12 Elements & 5 Traits' : 'العناصر الـ 12 والسمات الخماسية',
+      icon: <Flame className="w-4 h-4" />,
+    },
+    {
+      id: 'workbench',
+      label: isEn ? 'Unified Node Workbench' : 'محرر العقد الموحد',
+      icon: <Workflow className="w-4 h-4" />,
+    },
+    {
+      id: 'world_death',
+      label: isEn ? 'Continent, Death & FPS' : 'القارة والموت والأداء',
       icon: <Compass className="w-4 h-4" />,
-    },
-    {
-      id: 'progression',
-      label: isEn ? 'Companion & Giant Grid' : 'المرافق والشبكة والمتجر',
-      icon: <Sparkles className="w-4 h-4" />,
-    },
-    {
-      id: 'performance',
-      label: isEn ? 'Display & FPS Tuning' : 'الأداء والجرافيك',
-      icon: <Monitor className="w-4 h-4" />,
     },
   ];
 
   return (
     <div
+      dir={isEn ? 'ltr' : 'rtl'}
       className="fixed inset-0 z-[90] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
     >
@@ -81,12 +87,12 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-black text-white truncate">
-                {isEn ? 'Arena of Heroes — Field Manual' : 'دليل الميدان السريع — ميدان الأبطال'}
+                {isEn ? 'Etheria Field Manual — Complete Core Guide' : 'دليل الميدان الشامل — قوانين إيثيريا والنظام القتالي'}
               </h2>
               <p className="landscape-modal-subtitle text-xs text-[#94A3B8] truncate">
                 {isEn
-                  ? 'Combat mechanics, slow-motion skill swap, dungeons, companion AI & graphics tuning'
-                  : 'آليات القتال، التبديل البطيء للمهارات، المغارات، المرافق، وضبط الرسوميات'}
+                  ? 'Unified Node Engine, 4–6 Combat Decks, Combat Stances, LCK Survival & 1–5 Trait Rituals'
+                  : 'محرك العقد الموحد، أطقم القتال (4–6)، الوضعيات، الحظ المصيري، وطقوس السمات الخماسية'}
               </p>
             </div>
           </div>
@@ -94,7 +100,7 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={isEn ? 'Close guide' : 'إغلاق الدليل'}
-            className="w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/15 text-[#CBD5E1] flex items-center justify-center shrink-0 transition-colors"
+            className="w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/15 text-[#CBD5E1] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -108,7 +114,7 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#38BDF8] text-[#06101E]'
                     : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
@@ -127,173 +133,211 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
               <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-2.5">
                 <div className="flex items-center gap-2 text-[#38BDF8] font-black text-sm">
                   <Swords className="w-4 h-4" />
-                  <span>{isEn ? 'PC Core Controls' : 'أزرار الحاسوب الأساسية'}</span>
+                  <span>{isEn ? 'Core Combat & World Controls' : 'أزرار القتال والاستكشاف الأساسية'}</span>
                 </div>
                 <ul className="space-y-1.5 text-xs leading-relaxed">
                   <li>
                     <strong className="text-white font-mono">W A S D</strong> —{' '}
-                    {isEn ? 'Camera-relative 360° movement' : 'الحركة الحرة المرتبطة باتجاه الكاميرا'}
+                    {isEn ? '360° camera-relative movement' : 'الحركة الحرة 360° المرتبطة بالكاميرا'}
                   </li>
                   <li>
                     <strong className="text-white font-mono">Space / Shift / C</strong> —{' '}
-                    {isEn
-                      ? 'Free Jump (+ air control), Dodge Roll, Sprint'
-                      : 'قفز حر (+ تحكم هوائي)، مراوغة، وركض سريع'}
+                    {isEn ? 'Free Jump, Dodge Roll, Sprint' : 'قفز حر، مراوغة، وركض سريع'}
                   </li>
                   <li>
                     <strong className="text-white font-mono">J (LMB) / E (RMB) / F</strong> —{' '}
                     {isEn
-                      ? 'Light Combo, Heavy Strike, Guard & Perfect Parry'
-                      : 'ضربة متتالية، ضربة ثقيلة، صدّ دفاعي أو صدّ مثالي'}
+                      ? 'Attack (fixed button name; motion reshapes by active Stance), Stance Heavy Strike, Guard & Perfect Parry'
+                      : 'زر الهجوم (ثابت الاسم ويتغير محتواه بالوضعية)، ضربة الوضعية الثقيلة، والصدّ المثالي'}
                   </li>
                   <li>
                     <strong className="text-white font-mono">Q / R / Z / X</strong> —{' '}
-                    {isEn ? 'Active Skills 1–4 (Deck 1 or Deck 2)' : 'تفعيل المهارات 1–4 من الطقم النشط'}
+                    {isEn ? 'Cast Active Skills 1–4 from the equipped Combat Deck' : 'تفعيل المهارات 1–4 من الطقم القتالي النشط'}
                   </li>
                   <li>
-                    <strong className="text-white font-mono">B / N / T</strong> —{' '}
+                    <strong className="text-white font-mono">B / N / T / 5</strong> —{' '}
                     {isEn
-                      ? 'Slow-Mo Skill Swap, Swap Skill Deck (1↔2), Target Lock-On'
-                      : 'نافذة التبديل البطيء، تبديل الطقم (1↔2)، تثبيت الهدف'}
+                      ? 'Quick Swap (Decks + Stances + Slow-Mo 4%), Cycle Combat Decks (4–6), Lock-On, Switch Stance'
+                      : 'التبديل السريع [B] (الأطقم والوضعيات بتباطؤ 4%)، تبديل الطقم [N]، تثبيت الهدف [T]، تغيير الوضعية [5]'}
                   </li>
                   <li>
                     <strong className="text-white font-mono">G / M / V / H / 1–4</strong> —{' '}
                     {isEn
-                      ? 'Interact, Interactive World Map, Camera View, Zen HUD, Potions'
-                      : 'التفاعل/الكنوز، الخريطة التفاعلية، الكاميرا، وضع الهدوء، الجرعات'}
+                      ? 'Interact, Continent Map, Camera, Zen HUD, Quick Potions'
+                      : 'التفاعل [G]، الخريطة التفاعلية [M]، الكاميرا [V]، إخفاء الواجهة [H]، الجرعات [1–4]'}
                   </li>
                 </ul>
               </div>
 
-              <div className="isekai-card p-4 rounded-xl border border-[#F59E0B]/25 space-y-2.5">
+              <div className="isekai-card p-4 rounded-xl border border-[#E6B85C]/25 space-y-2.5">
                 <div className="flex items-center gap-2 text-[#FBBF24] font-black text-sm">
-                  <Shield className="w-4 h-4" />
-                  <span>{isEn ? 'Tactical Combat Rules' : 'قواعد القتال التكتيكية'}</span>
+                  <Sparkles className="w-4 h-4" />
+                  <span>{isEn ? '4–6 Combat Decks & Unified Quick Swap' : 'أطقم القتال (4–6) ووضعيات القتال داخل التبديل'}</span>
                 </div>
                 <ul className="space-y-2 text-xs leading-relaxed">
                   <li>
                     {isEn
-                      ? 'Dodge-Chain Strike: Press Attack immediately after Dodging for a spinning lunge with +15% damage and higher crit rate.'
-                      : 'سلسلة المراوغة: اضغط الهجوم فور المراوغة لتنفيذ ضربة اندفاع دائرية بضرر +15% وفرصة حاسمة أعلى.'}
+                      ? 'You start with 4 distinct Combat Decks (Vanguard, Arcane Storm, Mobility, Support) and can craft up to 6 Decks in the Arsenal or inside In-Combat Quick Swap [B].'
+                      : 'تبدأ بـ 4 أطقم قتالية جاهزة ويمكنك توسيعها حتى 6 أطقم من الترسانة أو مباشرة من شاشة التبديل التكتيكي [B].'}
                   </li>
                   <li>
                     {isEn
-                      ? 'Slow-Mo Quick Swap [B]: Slows non-PvP combat to 4% time speed using limited regenerating charges so you can swap skills cleanly mid-fight.'
-                      : 'التبديل البطيء [B]: يبطئ الزمن إلى 4% في اللعب الفردي لتبديل المهارات بأمان، ويعتمد على شحنات متجددة لمنع الاستغلال.'}
+                      ? 'Every Deck binds a Combat Stance (1–3). Switching Decks automatically adopts its bound Stance, and changing your Stance inside Quick Swap reshapes both Attack and the Stance Strike button without adding HUD clutter!'
+                      : 'كل طقم يرتبط بوضعية قتال خاصة (1–3)، واختيار الوضعية يتم بسلاسة داخل قائمة التبديل دون إزدحام أزرار الواجهة؛ مع بقاء زر «هجوم» باسمه الثابت وتغيّر زر الوضعية باسم الوضعية النشطة.'}
                   </li>
                   <li>
                     {isEn
-                      ? 'Mental Overclock Skill: Unlocked with INT/SPR investment — temporarily slows enemy time for tactical superiority with per-wave caps.'
-                      : 'مهارة تسريع الإدراك الذهني: تُفتح بمتطلبات الذكاء والروح وتمنح تفوقاً زمنياً محدود الاستخدام في كل موجة.'}
-                  </li>
-                  <li>
-                    {isEn
-                      ? 'Mobile Mode: Dedicated touch joystick & action buttons appear only when Mobile mode is active; Desktop keeps a clean bottom tactical bar.'
-                      : 'وضع الهاتف مقابل الحاسوب: أزرار اللمس تظهر فقط في وضع الهاتف، بينما يعرض الحاسوب شريط إشعارات وجرعات نظيفاً أسفل الشاشة.'}
+                      ? 'On Mobile Touch: Hold or swipe the Stance Strike button to cycle Stances, or open Swap to pick any Deck & Stance.'
+                      : 'على الهاتف: اضغط مطولاً أو اسحب على زر الوضعية لتبديلها بسرعة، أو افتح «تبديل» لاختيار الطقم والوضعية بحرية.'}
                   </li>
                 </ul>
               </div>
             </div>
           )}
 
-          {tab === 'modes' && (
+          {tab === 'cascade_lck' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-2">
-                <div className="flex items-center gap-2 text-[#E6B85C] font-black text-sm">
-                  <Crown className="w-4 h-4" />
-                  <span>{isEn ? 'In-World Arena Portals & 1–3★ Mastery' : 'بوابات الحلبات الحية ونجوم الإتقان'}</span>
+              <div className="isekai-card p-4 rounded-xl border border-[#38BDF8]/30 space-y-2">
+                <div className="text-[#38BDF8] font-black text-sm">
+                  {isEn ? 'Cosmic Energy Cascade (4 Uncapped Bars)' : 'سلسلة الطاقة الكونية الرباعية (بلا سقف أقصى)'}
                 </div>
                 <p className="text-xs leading-relaxed">
                   {isEn
-                    ? 'Arenas are entered directly through physical Arena Portals located across Etheria Continent. Clearing a 5-wave trial + Sovereign Boss earns 1–3 Mastery Stars and unlocks Endless Mode for that portal.'
-                    : 'تُفتح الحلبات عبر بوابات فعلية موزعة في أقاليم قارة إيثيريا. إنهاء التحدي (5 موجات + الزعيم) يمنحك 1 إلى 3 نجوم إتقان ويفتح وضع البقاء اللانهائي لتلك البوابة.'}
+                    ? 'Exact Cosmic Ratio: 1 Mana = 10 Stamina · 1 Blood = 10 Mana · 1 Soul = 10,000 Blood.'
+                    : 'الميزان الكوني الثابت: 1 مانا = 10 تحمل · 1 دم = 10 مانا · 1 روح = 10,000 دم.'}
                 </p>
                 <p className="text-xs text-[#94A3B8] leading-relaxed">
                   {isEn
-                    ? 'Follow illuminated road torches radiating from Haven Sanctuary to locate Safe Cities, regional Arena Portals, and hidden Temple ruins.'
-                    : 'اتبع المشاعل المضيئة الخارجة من مدينة الملاذ الآمنة للوصول إلى المدن الآمنة وبوابات الحلبات والأقاليم البعيدة.'}
+                    ? 'Without Vitality Root, hitting 0 Stamina triggers 3.0s Total Paralysis. With Vitality Root active, energy cascades smoothly from Stamina -> Mana -> Blood -> Soul!'
+                    : 'بدون «جذر تعويض الحياة» يؤدي نفاد التحمل لـ 0 إلى شلل تام 3.0 ثوانٍ. عند تفعيل الجذر يتدفق الاستنزاف تلقائياً من التحمل ← المانا ← الدم ← الروح دون توقف.'}
                 </p>
               </div>
 
-              <div className="isekai-card p-4 rounded-xl border border-[#A855F7]/30 space-y-2">
-                <div className="flex items-center gap-2 text-[#C084FC] font-black text-sm">
-                  <Compass className="w-4 h-4" />
-                  <span>{isEn ? 'Sealed 4-Chamber Dungeons & Cartography' : 'المغارات المختومة ورسم الخريطة'}</span>
+              <div className="isekai-card p-4 rounded-xl border border-[#E6B85C]/30 space-y-2">
+                <div className="text-[#FDE047] font-black text-sm">
+                  {isEn ? 'Impactful Luck (LCK) Laws' : 'قوانين تأثير الحظ الحقيقي (LCK)'}
+                </div>
+                <ul className="space-y-1.5 text-xs leading-relaxed">
+                  <li>
+                    {isEn
+                      ? '• Lethal Survival (1 HP): High LCK grants up to 2 miracles per battle to survive a fatal hit at 1 HP with a golden shockwave.'
+                      : '• صمود الحظ (1 HP): يمنحك فرصة للنجاة بـ 1 نقطة دم عند الضربة القاتلة حتى مرتين في المعركة مع موجة صدمة ذهبية.'}
+                  </li>
+                  <li>
+                    {isEn
+                      ? '• Rare Materials & Chests: LCK boosts chest rewards and drops rare Awakening Crystals & Void Essence needed for Trait Rituals.'
+                      : '• الصناديق والمواد النادرة: الحظ يضاعف الغنائم ويزيد فرص سقوط «بلورة الإيقاظ» و«جوهر الفراغ» اللازمة للطقوس.'}
+                  </li>
+                  <li>
+                    {isEn
+                      ? '• Blueprint & Ritual Discount: LCK >= 25 softly stabilizes multi-branch Blueprints, cuts Forge/Dismantle Gold fees, and boosts Trait Ritual Success up to +24%.'
+                      : '• العقد والطقوس: الحظ ≥ 25 يخفّض تكلفة صياغة وتفكيك العقد ويمنح تثبيتاً لطيفاً للمخططات ويرفع نجاح طقوس السمات.'}
+                  </li>
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {tab === 'elements_ritual' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-2">
+                <div className="text-[#E6B85C] font-black text-sm">
+                  {isEn ? '12 Elements & Law of Death' : 'مصفوفة العناصر الـ 12 وقانون الموت'}
                 </div>
                 <p className="text-xs leading-relaxed">
                   {isEn
-                    ? 'Approach sealed Dungeon Gates inside Etheria with Level and Dungeon Seal requirements to enter 4-chamber runs across Normal, Heroic, and Mythic difficulties.'
-                    : 'اقترب من بوابات المغارات المختومة في إيثيريا ومعك أختام الدخول والمستوى المطلوب لخوض 4 غرف قتالية بصعوبات عادي أو بطولي أو أسطوري.'}
+                    ? '6 Base Elements form 3 opposing pairs (Fire⇄Ice, Wind⇄Earth, Lightning⇄Water). Your Innate Affinity reduces Mana cost by 20% and boosts damage by +25%+, while its opposite costs +30% and deals -25%.'
+                    : 'تتكون المصفوفة من 6 عناصر أساسية (3 أزواج متضادة) تمنحك خصم -20% استهلاك وضرر +25%+ لعنصرك الفطري مقابل عقوبة +30% تكلفة و-25% ضرر للعنصر المضاد.'}
+                </p>
+                <p className="text-xs text-rose-300 leading-relaxed">
+                  {isEn
+                    ? '6 Forbidden Elements (Shadow, Light, Time, Space, Soul, Gravity) trigger the Law of Death (severe Blood + Soul drain) unless authorized via Rituals or the Mental Tree.'
+                    : 'العناصر الستة المحرمة (الظل، النور، الزمن، الفضاء، الروح، الجاذبية) تفعّل «قانون الموت» وتستنزف الدم والروح عند إلقائها بدون تصريح ذهني أو طقس.'}
+                </p>
+              </div>
+
+              <div className="isekai-card p-4 rounded-xl border border-purple-400/35 space-y-2">
+                <div className="text-[#C084FC] font-black text-sm">
+                  {isEn ? 'Innate Lock & 1 → 5 Trait Rituals' : 'ثبات الفطرة وطقوس السمات (أحادية ← خماسية)'}
+                </div>
+                <p className="text-xs leading-relaxed">
+                  {isEn
+                    ? 'Your Innate Affinity locks permanently once your hero is born (no free rerolls). To reforge or awaken Dual, Triple, Quad, or Quintuple Traits (up to 5/5), visit the Ritual Altar inside the Affinity Matrix.'
+                    : 'السمة الفطرية تثبت بعد إنشاء الشخصية ولا تُغيّر عشوائياً؛ لتغييرها أو إيقاظ سمة ثنائية أو ثلاثية أو رباعية أو خماسية (حتى 5 سمات)، نفّذ طقساً في مذبح الفطرة.'}
                 </p>
                 <p className="text-xs text-[#94A3B8] leading-relaxed">
                   {isEn
-                    ? 'Press [M] to toggle Cartography (reveals unexplored continent sectors at low Mana upkeep), place custom map pins, or fast-travel to discovered Waystones.'
-                    : 'اضغط [M] لتفعيل مهارة رسم الخريطة أثناء الاستكشاف، وضع علاماتك الخاصة، أو الانتقال الفوري بين أحجار الانتقال المكتشفة.'}
+                    ? 'Every tier demands Gold, rare gathered materials (Herbs, Ores, Crystals, Awakening Crystals, Void Essence), Mental Skills, Blueprint Scroll knowledge, Character Stats, and carries real backlash risk.'
+                    : 'كل مرتبة تتطلب ذهباً ومواد نادرة (أعشاب، خامات، بلورات، بلورة إيقاظ، جوهر فراغ)، مهارات ذهنية، عقد لفائف، مستوى وسمات عالية، ومخاطرة ارتداد حقيقية.'}
                 </p>
               </div>
             </div>
           )}
 
-          {tab === 'progression' && (
+          {tab === 'workbench' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-2">
-                <div className="flex items-center gap-2 text-[#34D399] font-black text-sm">
-                  <Users className="w-4 h-4" />
-                  <span>{isEn ? 'Mercenary Contracts & Spirit Summons' : 'عقود المرتزقة واستدعاء الأرواح'}</span>
+              <div className="isekai-card p-4 rounded-xl border border-[#38BDF8]/30 space-y-2">
+                <div className="text-[#38BDF8] font-black text-sm">
+                  {isEn ? 'Tab 1: Skill Blueprint Graph' : 'التبويب الأول: عقد المهارات الموحدة'}
                 </div>
                 <p className="text-xs leading-relaxed">
                   {isEn
-                    ? 'Companions are never free at start: hire a fixed Guild Mercenary (0 Mana combat upkeep) or form an Ether Spirit Summon pact (requires INT/SPR ≥ 4; costs 28 Mana to summon). Upgrade Bond Tiers (1–5) and switch tactical orders live in battle.'
-                    : 'المرافق ليس مجانياً: استأجر مرتزقاً من النقابة بالذهب (0 مانا صيانة) أو أبرم ميثاق استدعاء روح أثيرية (يتطلب ذكاء/روح ≥ 4 ويستهلك 28 مانا عند الاستدعاء). طوّر مستوى الرابط (1–5) ووجّه أوامر القتال مباشرة.'}
+                    ? 'Every skill in the game runs through the Single Unified Node Interpreter. Use the 3-Step Quick-Snap Bar (Root → Form → Kinetic/Stabilizer) for instant assembly, or drag & wire Blueprint nodes freely.'
+                    : 'كل مهارات اللعبة تمر عبر مفسّر عقد موحّد. استخدم شريط الربط السريع من 3 خطوات (الجذر ← الشكل ← الحركية والمثبّت) أو اسحب واربط العقد يدوياً على اللوحة.'}
+                </p>
+                <p className="text-xs text-[#94A3B8] leading-relaxed">
+                  {isEn
+                    ? 'Dismantle owned skills with Gold (+ Eye of Truth discount) to extract their Root/Form/Trait nodes, and Merge two skill Blueprints—remembering to wire a Stabilizer for Forbidden or multi-root graphs.'
+                    : 'فكّك المهارات المملوكة بالذهب (مع خصم «عين الحقيقة» والحظ) لاستخراج عقدها، وادمج مخططين مع ربط «مُثبّت» عند مزج العناصر المتقدمة.'}
+                </p>
+              </div>
+
+              <div className="isekai-card p-4 rounded-xl border border-[#E6B85C]/30 space-y-2">
+                <div className="text-[#E6B85C] font-black text-sm">
+                  {isEn ? 'Tab 2: Combat Stances & Movement' : 'التبويب الثاني: عقد القتال والوضعيات'}
+                </div>
+                <p className="text-xs leading-relaxed">
+                  {isEn
+                    ? 'Inside the same Unified Workbench, Tab 2 composes your 3 Combat Stances by pairing Body Parts (1–15) with Kinetic Modifiers (1–13) and optional Mental Skill infusions.'
+                    : 'داخل نفس المحرر الموحد، التبويب الثاني يصيغ وضعيات القتال الثلاث بدمج أجزاء الجسد (1–15) مع المحركات الحركية (1–13) ولمسات المهارات الذهنية.'}
+                </p>
+                <p className="text-xs text-[#94A3B8] leading-relaxed">
+                  {isEn
+                    ? 'Your active Stance dynamically transforms Normal Attack speed/knockback/360° reach AND Heavy Stance Strike power!'
+                    : 'الوضعية النشطة تغيّر فوراً سرعة وهندسة «هجوم» وضربات الوضعية الثقيلة دون الحاجة لأي أزرار إضافية.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {tab === 'world_death' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-2">
+                <div className="text-[#34D399] font-black text-sm">
+                  {isEn ? '20,000m Etheria Master Atlas & Zone Death Laws' : 'أطلس إيثيريا (20,000م) وقوانين الموت'}
+                </div>
+                <p className="text-xs leading-relaxed">
+                  {isEn
+                    ? 'Fixed 20,000m diameter world (~314.2 km², 40% land / 60% ocean & inner seas): 2 Continents, Central Subcontinent (9 starter regions), 7 Rivers with bridges, 2 Volcanoes, 5 Forests (Elves & Fairies), 1 Empire + 3 Kingdoms, and 100 fixed cities.'
+                    : 'عالم ثابت بقطر 20,000م (~314.2 كم² · 40% يابسة و60% محيط وبحار): قارتان وشبه قارة وسطى (9 أقاليم)، 7 أنهار وجسور، بركانان، 5 غابات (إلف وجنيات)، إمبراطورية و3 ممالك و100 مدينة.'}
+                </p>
+                <p className="text-xs text-rose-200 leading-relaxed">
+                  {isEn
+                    ? 'Death Rules: Safe City = 0% loss · Dungeon Oath = 0% loss · Wilds/Bosses = Halves gained attributes above 1. Dying at all-1 Last Spark triggers True Reset!'
+                    : 'قانون الموت: المدينة الآمنة والمغارات (0% خسارة)، أما البرية والزعماء فتنصّف النقاط المكتسبة فوق 1، والسقوط عند الشرارة الأخيرة (كل السمات = 1) يعيد البطل من الصفر!'}
                 </p>
               </div>
 
               <div className="isekai-card p-4 rounded-xl border border-[#38BDF8]/30 space-y-2">
                 <div className="flex items-center gap-2 text-[#38BDF8] font-black text-sm">
-                  <Sparkles className="w-4 h-4" />
-                  <span>{isEn ? 'Unified Store, 33-Node Constellation & Paid Respec' : 'المتجر الموحد، الشبكة العملاقة، وإعادة التوزيع'}</span>
+                  <Monitor className="w-4 h-4" />
+                  <span>{isEn ? 'Bag vs Spatial Storage & Performance' : 'الحقيبة والمخزن الفراغي وضبط الأداء'}</span>
                 </div>
                 <p className="text-xs leading-relaxed">
                   {isEn
-                    ? 'All purchases (Weapons, Armor Sets, Skills, Runes, Slots, Consumables, Crafting) are centralized inside the Unified Store. The Forge focuses on Hero/Companion building, Dual Skill Decks, Fusion, and the 33-node Pan & Zoom Constellation.'
-                    : 'تم توحيد كل المشتريات (أسلحة، دروع، مهارات، رنّات، خانات، جرعات، صياغة) داخل المتجر الموحد، بينما يتفرغ مصمم الأفتار للبناء والتخصيص، أطقم المهارات المزدوجة، والدمج، والشبكة العملاقة (33 عقدة قابلة للسحب والتكبير).'}
+                    ? 'Physical Bag slots require 0 Mana; Spatial Storage holds larger m³ volumes at a slight Mana fee. Choose Auto/WebGL/Canvas2D and tune resolution scale (0.6×–1.5×) and FPS cap in Display Settings.'
+                    : 'الحقيبة المادية لا تستهلك مانا، بينما المخزن الفراغي يمنح سعة أكبر (م³) مقابل كلفة مانا رمزية. يمكنك اختيار WebGL أو Canvas2D وتعديل دقة التصيير من الإعدادات.'}
                 </p>
-                <p className="text-xs text-[#FBBF24] leading-relaxed">
-                  {isEn
-                    ? 'Note: Resetting Stats or Skill Network Nodes costs a fair Gold fee scaling with your progress.'
-                    : 'ملاحظة: إعادة توزيع نقاط السمات أو نقاط شبكة المهارات تتطلب رسماً موزوناً من الذهب يتناسب مع تقدمك.'}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {tab === 'performance' && (
-            <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-3">
-              <div className="flex items-center gap-2 text-[#38BDF8] font-black text-sm">
-                <Monitor className="w-4 h-4" />
-                <span>{isEn ? 'Optimization & Engine Options' : 'ضبط الأداء وجودة الرسوم'}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs leading-relaxed">
-                <div className="p-3 rounded-lg bg-white/5 border border-white/10">
-                  <div className="font-bold text-white mb-1">
-                    {isEn ? 'Dual Engine (WebGL 2 / Canvas2D)' : 'محرك ثنائي (WebGL 2 و Canvas2D)'}
-                  </div>
-                  <p className="text-[#94A3B8]">
-                    {isEn
-                      ? 'Auto selects hardware WebGL when available for dynamic lights, procedural textures & shadows, or falls back to ultra-light Canvas2D on older GPUs.'
-                      : 'الوضع التلقائي يختار WebGL مع بطاقة رسومية فعلية للإضاءة والظلال، أو المحرك الخفيف Canvas2D لسلاسة مضمونة على كل الأجهزة.'}
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg bg-white/5 border border-white/10">
-                  <div className="font-bold text-white mb-1">
-                    {isEn ? 'Display & Audio Sliders' : 'منزلقات العرض والإطارات والصوت'}
-                  </div>
-                  <p className="text-[#94A3B8]">
-                    {isEn
-                      ? 'Tune Resolution Scale (0.6×–1.5×), FOV, Camera Distance, Bloom, Particles, 30/60/120 FPS Cap, and separate SFX / Ambient volumes from Display & Settings.'
-                      : 'اضبط دقة التصيير (0.6× إلى 1.5×)، زاوية الرؤية، مسافة الكاميرا، التوهج، الجسيمات، حد الإطارات 30/60/120، ومستوى المؤثرات والأجواء من نافذة الإعدادات.'}
-                  </p>
-                </div>
               </div>
             </div>
           )}
@@ -303,7 +347,7 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="system-btn-primary px-5 py-2 rounded-lg text-xs font-black whitespace-nowrap shrink-0"
+            className="system-btn-primary px-5 py-2 rounded-lg text-xs font-black whitespace-nowrap shrink-0 cursor-pointer"
           >
             {isEn ? 'Got It' : 'فهمت'}
           </button>

@@ -25,8 +25,8 @@ export type GameMode =
 
 export type GraphicsQuality = 'eco' | 'balanced' | 'high' | 'ultra' | 'mythic' | 'impossible';
 
-export type RenderEngineMode = 'auto' | 'canvas2d' | 'webgl';
-export type ResolvedRenderEngine = 'canvas2d' | 'webgl';
+export type RenderEngineMode = 'auto' | 'hybrid' | 'canvas2d' | 'webgl';
+export type ResolvedRenderEngine = 'hybrid' | 'canvas2d' | 'webgl';
 
 export type ParticleDensity = 'low' | 'medium' | 'high';
 
@@ -69,7 +69,13 @@ export type KeyActionId =
   | 'swapDeck'
   | 'lockOn'
   | 'manaInfusion'
-  | 'energyTransmute';
+  | 'energyTransmute'
+  | 'manaBreathing'
+  | 'eyeOfTruth'
+  | 'forbiddenConvert'
+  | 'martialNode0'
+  | 'martialNode1'
+  | 'martialNode2';
 
 export type KeyBindingsConfig = Record<KeyActionId, string>;
 
@@ -223,7 +229,9 @@ export type ConsumableId =
   | 'stun_bomb'
   | 'healing_ward'
   | 'loot_elixir'
-  | 'treasure_compass';
+  | 'treasure_compass'
+  | 'scroll_tp_random'
+  | 'scroll_tp_targeted';
 
 export type MonsterArchetype =
   | 'ash_stalker'
@@ -256,6 +264,14 @@ export type PowerSlots = [PowerId, PowerId, PowerId, PowerId];
 
 export type IdleStance = 'warrior' | 'mage' | 'assassin';
 
+export interface CombatDeckSlot {
+  id: string;
+  name: string;
+  powerSlots: PowerSlots;
+  stanceId?: string;
+  auraElement?: MatrixElementId | null;
+}
+
 export interface AvatarConfig {
   name: string;
   title: string;
@@ -285,6 +301,8 @@ export interface AvatarConfig {
   powerSlots: PowerSlots;
   secondaryPowerSlots?: PowerSlots;
   activeDeckIndex?: 0 | 1;
+  combatDecks?: CombatDeckSlot[];
+  activeCombatDeckId?: string;
   stats: AvatarStats;
 }
 
@@ -384,6 +402,59 @@ export interface PowerDef {
   requiredLevel?: number;
   maxUsesPerWave?: number;
   createdAt?: number;
+  blueprintMeta?: BlueprintSkillMeta;
+}
+
+export type BlueprintNodeCategory = 'root' | 'form' | 'kinetic' | 'trait' | 'stabilizer';
+
+export interface SkillBlueprintNode {
+  id: string;
+  type: BlueprintNodeCategory;
+  refId: string; // e.g. 'vitality_root', 'right_hand', 'fire', 'aoe_burst', 'spin_360', 'siphon', 'order_law'
+  titleAr: string;
+  titleEn: string;
+  x: number;
+  y: number;
+  connectedTo: string[];
+}
+
+export interface SkillBlueprintGraph {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  nodes: SkillBlueprintNode[];
+  rootElement: MatrixElementId;
+  executionForm: SkillMotionKind;
+  targetSlot?: 0 | 1 | 2 | 3;
+  sourcePowerId?: PowerId;
+  createdAt?: number;
+}
+
+export type BlueprintEffectTag =
+  | 'overdrive'
+  | 'time_overclock'
+  | 'fortress_shield'
+  | 'crystal_ward'
+  | 'vortex_freeze'
+  | 'holy_heal'
+  | 'lightning_chain'
+  | 'multi_fusion';
+
+export interface BlueprintSkillMeta {
+  graphId: string;
+  matrixElement: MatrixElementId;
+  secondaryElement?: MatrixElementId;
+  bodyPart?: BodyPartId;
+  kineticModifiers: KineticModifierId[];
+  mentalTraits: MentalSkillId[];
+  stabilizerRef?: string;
+  effectTag?: BlueprintEffectTag;
+  isUnstable: boolean;
+  staminaCost: number;
+  manaCost: number;
+  guardBreak: boolean;
+  spin360: boolean;
+  siphonPct: number;
 }
 
 export type CustomSkillDef = PowerDef & {
@@ -394,6 +465,8 @@ export type CustomSkillDef = PowerDef & {
   secondaryColor: string;
   basePair: [PowerId, PowerId];
   forgedWeaponId?: WeaponId;
+  blueprintMeta?: BlueprintSkillMeta;
+  blueprintGraph?: SkillBlueprintGraph;
   createdAt: number;
 };
 
@@ -538,7 +611,7 @@ export interface TerrainZoneDef {
   x: number;
   z: number;
   radius: number;
-  kind: 'magma_pool' | 'ice_patch' | 'healing_spring' | 'rune_pad' | 'meadow' | 'water_lake' | 'ash_land';
+  kind: 'magma_pool' | 'ice_patch' | 'healing_spring' | 'rune_pad' | 'meadow' | 'water_lake' | 'ash_land' | 'stone_plaza';
   label: string;
   color: string;
 }
@@ -594,6 +667,13 @@ export interface SceneryPropDef {
     | 'oak_tree'
     | 'frost_pine'
     | 'cottage'
+    | 'citadel_keep'
+    | 'city_wall_segment'
+    | 'watch_tower'
+    | 'guild_manor'
+    | 'market_pavilion'
+    | 'harbor_dock'
+    | 'elf_canopy_spire'
     | 'fountain'
     | 'crystal_cluster'
     | 'boulder'
@@ -625,7 +705,10 @@ export type NpcRole =
   | 'companion_trainer'
   | 'lorekeeper'
   | 'guard'
+  | 'gatekeeper'
   | 'villager'
+  | 'woman'
+  | 'child'
   | 'caravan';
 
 export interface WorldNpcDef {
@@ -642,12 +725,53 @@ export interface WorldNpcDef {
   jobIds: string[];
   lines: string[];
   worldSchedule?: 'citizen' | 'guard' | 'caravan';
+  cityId?: string;
+  rankGrade?: string;
+  speciesFamily?: SpeciesFamilyId;
 }
 
 export interface RenderWorldNpc extends WorldNpcDef {
   isMoving?: boolean;
   walkPhase?: number;
   aiState?: 'patrol' | 'work' | 'rest' | 'flee' | 'guard_engage' | 'caravan';
+  chatLine?: string;
+}
+
+export type SpeciesFamilyId =
+  | 'human'
+  | 'elf'
+  | 'fairy'
+  | 'demon'
+  | 'beast'
+  | 'dragon'
+  | 'elemental'
+  | 'undead'
+  | 'construct'
+  | 'mythic_sea';
+
+export type SpeciesRankGrade = 'F' | 'E' | 'D' | 'C' | 'B' | 'A' | 'S' | 'SS' | 'SSS';
+
+export interface SpeciesCodexEntry {
+  id: string;
+  index: number;
+  family: SpeciesFamilyId;
+  rank: SpeciesRankGrade;
+  nameAr: string;
+  nameEn: string;
+  titleAr: string;
+  titleEn: string;
+  baseArchetype: MonsterArchetype;
+  element: MatrixElementId;
+  biomeIds: string[];
+  hpMult: number;
+  dmgMult: number;
+  scaleMult: number;
+  bodyColor: string;
+  accentColor: string;
+  dropHintAr: string;
+  dropHintEn: string;
+  loreAr: string;
+  loreEn: string;
 }
 
 export type OverworldNodeKind = 'herb' | 'ore' | 'crystal';
@@ -1010,6 +1134,111 @@ export interface WorldMapPin {
 
 export type CompanionUnlockKind = 'mercenary' | 'summon';
 
+// =====================================================================
+// V0.008 CORE COMBAT, ENERGY CASCADE, 12-ELEMENT MATRIX & NODE-COMBO
+// =====================================================================
+
+export type BaseElementId = 'fire' | 'ice' | 'water' | 'lightning' | 'earth' | 'wind';
+export type ForbiddenElementId = 'light' | 'darkness' | 'space' | 'time' | 'wood' | 'metal';
+export type MatrixElementId = BaseElementId | ForbiddenElementId;
+
+export type MentalSkillId =
+  | 'vitality_root'
+  | 'mana_sensing'
+  | 'mana_manipulation'
+  | 'thought_acceleration'
+  | 'forbidden_conversion'
+  | 'aura_mastery'
+  | 'eye_of_truth'
+  | 'order_law'
+  | 'chaos_entropy'
+  | 'blood_control'
+  | 'gravity_bend'
+  | 'psychic_assault'
+  | 'elem_fire'
+  | 'elem_ice'
+  | 'elem_water'
+  | 'elem_lightning'
+  | 'elem_earth'
+  | 'elem_wind'
+  | 'elem_light'
+  | 'elem_darkness'
+  | 'elem_space'
+  | 'elem_time'
+  | 'elem_wood'
+  | 'elem_metal';
+
+export type BodyPartId =
+  | 'head_neck'
+  | 'eyes'
+  | 'ears'
+  | 'right_hand'
+  | 'left_hand'
+  | 'right_foot'
+  | 'left_foot'
+  | 'torso_spine'
+  | 'chest_lungs'
+  | 'heart_arteries'
+  | 'muscles_tendons'
+  | 'bones_skeleton'
+  | 'skin_touch'
+  | 'nose_smell'
+  | 'tongue_taste';
+
+export type KineticModifierId =
+  | 'forward_pierce'
+  | 'backward_retreat'
+  | 'right_flank'
+  | 'left_flank'
+  | 'up_lift'
+  | 'down_slasher'
+  | 'spin_360'
+  | 'flash_speed'
+  | 'heavy_mass'
+  | 'max_extension'
+  | 'frame_cancel'
+  | 'fluid_combo'
+  | 'sense_identify';
+
+export interface MartialComboSlot {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  bodyPart: BodyPartId;
+  modifiers: KineticModifierId[]; // 1..3
+  mentalSkillId?: MentalSkillId;
+  isPreset?: boolean;
+  createdAt?: number;
+}
+
+export type ZoneDeathRule = 'safe_no_loss' | 'dungeon_awaken' | 'wilds_half_core';
+
+export interface DeathPenaltyResult {
+  rule: ZoneDeathRule;
+  trueResetTriggered: boolean;
+  lastSparkActive: boolean;
+  statsLostTotal: number;
+  goldLost: number;
+  previousStats: AvatarStats;
+  nextStats: AvatarStats;
+  timestamp: number;
+}
+
+export interface FourBarSnapshot {
+  blood: number;
+  maxBlood: number;
+  bloodRegenPerSec: number;
+  stamina: number;
+  maxStamina: number;
+  staminaRegenPerSec: number;
+  mana: number;
+  maxMana: number;
+  manaRegenPerSec: number;
+  soul: number;
+  maxSoul: number;
+  soulRegenPerSec: number;
+}
+
 export interface PlayerProfile {
   avatar: AvatarConfig;
   hasCreatedHero: boolean;
@@ -1059,6 +1288,7 @@ export interface PlayerProfile {
   claimedCodexRegions: string[];
   consumables: Record<ConsumableId, number>;
   monsterKillsByType: Partial<Record<MonsterArchetype, number>>;
+  speciesKills?: Record<string, number>;
   claimedChallenges: string[];
   discoveredRegions: string[];
   exploredChunks: string[];
@@ -1093,6 +1323,31 @@ export interface PlayerProfile {
   companion: CompanionConfig;
   keyBindings: KeyBindingsConfig;
   hudConfig: HudCustomizationConfig;
+  // V0.008 Core Architecture Fields
+  innateElement: BaseElementId;
+  innateElements?: MatrixElementId[];
+  weakElement: BaseElementId;
+  hasRolledAffinity: boolean;
+  affinityRollCount: number;
+  ritualAttempts?: number;
+  unlockedForbiddenElements: ForbiddenElementId[];
+  unlockedMentalSkills: MentalSkillId[];
+  mentalSkillLevels: Partial<Record<MentalSkillId, number>>;
+  manaBreathingEnabled: boolean;
+  eyeOfTruthEnabled: boolean;
+  auraMasteryElement: MatrixElementId | null;
+  martialBodyLevels: Partial<Record<BodyPartId, number>>;
+  customMartialCombos: MartialComboSlot[];
+  equippedMartialSlotIds: [string, string, string];
+  soulEnergy: number;
+  lastSparkWarning: boolean;
+  deathCount: number;
+  trueResetCount: number;
+  lastDeathPenalty: DeathPenaltyResult | null;
+  // Unified Blueprint Node Library & Saved Graphs
+  unlockedBlueprintNodes: string[];
+  savedBlueprints: SkillBlueprintGraph[];
+  dismantledPowerIds: PowerId[];
 }
 
 export interface MatchResult {
@@ -1120,6 +1375,7 @@ export interface MatchResult {
   missionsDone: number;
   activeModifiers?: ArenaModifierId[];
   monsterKillsByType?: Partial<Record<MonsterArchetype, number>>;
+  speciesKills?: Record<string, number>;
   opponentName?: string;
   p1Score?: number;
   p2Score?: number;

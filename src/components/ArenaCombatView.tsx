@@ -33,6 +33,7 @@ import {
   Palette,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   RotateCw,
   Shield,
@@ -56,11 +57,13 @@ import type {
   AvatarConfig,
   CameraViewMode,
   ChatMessage,
+  CombatDeckSlot,
   CompanionOrder,
   CompanionUnlockKind,
   ConnectionMode,
   ConsumableId,
   CustomSkillDef,
+  DeathPenaltyResult,
   DeviceMode,
   DisplaySettings,
   DungeonDifficulty,
@@ -87,6 +90,7 @@ import type {
   WorldEventZoneDef,
   WorldMapPin,
   WorldTempleId,
+  ZoneDeathRule,
 } from '../types/game';
 import {
   ARENAS,
@@ -101,14 +105,22 @@ import {
   getPowerRank,
   resolvePowerDef,
 } from '../data/gameCatalog';
+import { MATRIX_ELEMENTS } from '../data/elementsMatrix';
+import { findGeneratedCityNpcById } from '../data/worldPopulation';
+import { DEFAULT_MARTIAL_COMBOS } from '../engine/martialNodeEngine';
+import type { ForbiddenConversionMode } from '../engine/energyCascadeEngine';
 import {
+  GATEKEEPER_FREE_WAYSTONE_ID,
   WORLD_BUILDINGS,
   WORLD_MANA_STAMINA_LAWS,
   WORLD_TEMPLES,
   checkTempleQualification,
+  computeGatekeeperTollGold,
 } from '../data/worldLaws';
+import { ATLAS_CITIES } from '../data/etheriaWorldAtlas';
 import { SoftwareRenderer3D } from '../engine/renderer3d';
 import { WebGLRenderer3D } from '../engine/webglRenderer3d';
+import { WebGLHybridAtmospherePass } from '../engine/hybridBooster';
 import { resolveRenderEngine } from '../engine/webglCapability';
 import { CombatSimulation, HudSnapshot } from '../engine/combatSimulation';
 import { audioSynth } from '../engine/audioSynth';
@@ -192,10 +204,18 @@ interface ArenaCombatViewProps {
   onChangeCamera: (c: CameraViewMode) => void;
   onChangeDeviceMode: (d: DeviceMode) => void;
   onToggleLandscape?: (locked: boolean) => void;
-  onSwapCombatSkillSlot?: (slotIdx: 0 | 1 | 2 | 3, powerId: PowerId, deckIdx?: 0 | 1) => boolean;
+  onSwapCombatSkillSlot?: (
+    slotIdx: 0 | 1 | 2 | 3,
+    powerId: PowerId,
+    deckIdx?: 0 | 1 | number | string
+  ) => boolean;
   onSetActiveSkillDeck?: (deckIdx: 0 | 1) => void;
+  onSelectCombatDeck?: (deckIdOrIdx: string | number) => void;
+  onCreateCombatDeck?: (customName?: string) => { ok: boolean; deckId?: string; message: string };
+  onSetCombatDeckStance?: (deckId: string, stanceId: string) => void;
   onToggleCombatDeck?: () => 0 | 1;
   onConsumeItem?: (id: ConsumableId, source?: 'bag' | 'spatial') => boolean;
+  onPayGatekeeperToll?: (costGold: number, destLabel: string) => { ok: boolean; message: string };
   onDiscoverRegion?: (regionId: string, name: string, gold: number, xp: number) => void;
   onOpenWorldChest?: (chest: WorldChestDef) => void;
   onGatherNode?: (kind: OverworldNodeKind, label: string) => void;
@@ -253,6 +273,10 @@ interface ArenaCombatViewProps {
   onBuyConsumable?: (id: ConsumableId, qty?: number) => { ok: boolean; message: string };
   onUpgradeSpatialStorage?: () => { ok: boolean; message: string };
   onClaimTempleBlessing?: (templeId: WorldTempleId) => { ok: boolean; message: string };
+  onSyncSoul?: (nextSoul: number) => void;
+  onDeathPenalty?: (rule: ZoneDeathRule) => DeathPenaltyResult;
+  onToggleManaBreathing?: (active: boolean) => void;
+  onToggleEyeOfTruth?: (active: boolean) => void;
   onToggleSound: () => void;
   onMatchComplete: (result: MatchResult) => void;
   onExit: () => void;
@@ -305,6 +329,18 @@ function getQualityLabel(q: GraphicsQuality, isEn: boolean): string {
 
 const SKILL_ACCENTS = ['#38BDF8', '#C084FC', '#10B981', '#F59E0B'] as const;
 
+function getMedievalWatchLabel(hour: number, isEn: boolean): string {
+  const h = ((hour % 24) + 24) % 24;
+  if (h >= 4.5 && h < 7) return isEn ? 'Dawn Watch' : 'الفجر';
+  if (h >= 7 && h < 10.5) return isEn ? 'Morning Watch' : 'الضحى';
+  if (h >= 10.5 && h < 14) return isEn ? 'High Noon' : 'الظهيرة';
+  if (h >= 14 && h < 17.5) return isEn ? 'Afternoon Watch' : 'العصر';
+  if (h >= 17.5 && h < 19.5) return isEn ? 'Dusk Watch' : 'المغرب';
+  if (h >= 19.5 && h < 23) return isEn ? 'Nightfall' : 'العشاء';
+  if (h >= 23 || h < 3) return isEn ? 'Deep Night' : 'جوف الليل';
+  return isEn ? 'Pre-Dawn' : 'السَّحَر';
+}
+
 export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   profile,
   language = 'ar',
@@ -345,8 +381,12 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   onToggleLandscape,
   onSwapCombatSkillSlot,
   onSetActiveSkillDeck,
+  onSelectCombatDeck,
+  onCreateCombatDeck,
+  onSetCombatDeckStance,
   onToggleCombatDeck,
   onConsumeItem,
+  onPayGatekeeperToll,
   onDiscoverRegion,
   onOpenWorldChest,
   onGatherNode,
@@ -389,6 +429,10 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   onBuyConsumable,
   onUpgradeSpatialStorage,
   onClaimTempleBlessing,
+  onSyncSoul,
+  onDeathPenalty,
+  onToggleManaBreathing,
+  onToggleEyeOfTruth,
   onToggleSound,
   onMatchComplete,
   onExit,
@@ -399,6 +443,12 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const simRef = useRef<CombatSimulation | null>(null);
   const rendererRef = useRef<SoftwareRenderer3D | null>(null);
   const webglRendererRef = useRef<WebGLRenderer3D | null>(null);
+  const heavyGestureRef = useRef<{ timer: number | null; switched: boolean; startX: number; startY: number }>({
+    timer: null,
+    switched: false,
+    startX: 0,
+    startY: 0,
+  });
   const dragCamRef = useRef<{
     active: boolean;
     lastX: number;
@@ -452,6 +502,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
   const [sessionNonce, setSessionNonce] = useState(0);
   const [showWorldMap, setShowWorldMap] = useState(false);
+  const [showTeleportDrawer, setShowTeleportDrawer] = useState(false);
+  const [teleportDrawerNotice, setTeleportDrawerNotice] = useState<{ text: string; kind: 'ok' | 'warn' } | null>(null);
   const [roomCodeCopied, setRoomCodeCopied] = useState(false);
   const [showStorageModal, setShowStorageModal] = useState(false);
   const [showChatDrawer, setShowChatDrawer] = useState(false);
@@ -459,7 +511,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const [showUtilityDrawer, setShowUtilityDrawer] = useState(false);
   const [showQuickSwap, setShowQuickSwap] = useState(false);
   const [quickSwapSlot, setQuickSwapSlot] = useState<0 | 1 | 2 | 3>(0);
-  const [quickSwapDeck, setQuickSwapDeck] = useState<0 | 1>(profile.avatar.activeDeckIndex === 1 ? 1 : 0);
+  const [quickSwapDeck, setQuickSwapDeck] = useState<string>(
+    profile.avatar.activeCombatDeckId || profile.avatar.combatDecks?.[0]?.id || 'deck_1'
+  );
   const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
   const [npcNotice, setNpcNotice] = useState('');
   const [activeBuildingId, setActiveBuildingId] = useState<string | null>(null);
@@ -470,6 +524,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
   const showWorldMapRef = useRef(showWorldMap);
   showWorldMapRef.current = showWorldMap;
+  const showTeleportDrawerRef = useRef(showTeleportDrawer);
+  showTeleportDrawerRef.current = showTeleportDrawer;
   const showStorageModalRef = useRef(showStorageModal);
   showStorageModalRef.current = showStorageModal;
   const activeNpcIdRef = useRef(activeNpcId);
@@ -492,11 +548,20 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const [quickSwapNotice, setQuickSwapNotice] = useState<{ text: string; kind: 'ok' | 'warn' } | null>(null);
   const [recentNotices, setRecentNotices] = useState<string[]>([]);
   const lastBannerRef = useRef<string>('');
+  const [forbiddenMode, setForbiddenMode] = useState<ForbiddenConversionMode>('blood_to_mana');
+  const [deathPenaltyModal, setDeathPenaltyModal] = useState<DeathPenaltyResult | null>(null);
+  const lastDeathPenaltyTsRef = useRef<number>(profile.lastDeathPenalty?.timestamp || 0);
 
   const openQuickSwap = () => {
     quickSwapOpenedAtRef.current = performance.now();
     setQuickSwapNotice(null);
-    setQuickSwapDeck(simRef.current ? simRef.current.getHudSnapshot().activeDeckIndex : (profile.avatar.activeDeckIndex === 1 ? 1 : 0));
+    const snap = simRef.current?.getHudSnapshot();
+    setQuickSwapDeck(
+      snap?.activeCombatDeckId ||
+        profile.avatar.activeCombatDeckId ||
+        profile.avatar.combatDecks?.[0]?.id ||
+        'deck_1'
+    );
     setShowWorldMap(false);
     setShowStorageModal(false);
     setShowChatDrawer(false);
@@ -603,6 +668,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       healing_ward: profile.consumables.healing_ward || 0,
       loot_elixir: profile.consumables.loot_elixir || 0,
       treasure_compass: profile.consumables.treasure_compass || 0,
+      scroll_tp_random: profile.consumables.scroll_tp_random || 0,
+      scroll_tp_targeted: profile.consumables.scroll_tp_targeted || 0,
     },
     isOverworld: mode === 'world_explore',
     currentRegionName: mode === 'world_explore' ? (isEn ? 'Haven Sanctuary' : 'قرية الملاذ الآمنة') : undefined,
@@ -633,6 +700,47 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     worldTimeHour: 9.5,
     worldTimePhase: 'day',
     worldForgedCount: 0,
+    // V0.008 Live HUD Telemetry
+    blood: 200,
+    maxBlood: 200,
+    soul: profile.soulEnergy || 1,
+    maxSoul: 4,
+    bloodDrainingWarning: false,
+    paralysisSeconds: 0,
+    innateElement: profile.innateElement || 'fire',
+    innateElements:
+      profile.innateElements && profile.innateElements.length > 0
+        ? profile.innateElements
+        : [profile.innateElement || 'fire'],
+    weakElement: profile.weakElement || 'ice',
+    manaBreathingActive: Boolean(profile.manaBreathingEnabled),
+    canManaBreathing: profile.unlockedMentalSkills.includes('mana_sensing'),
+    eyeOfTruthActive: Boolean(profile.eyeOfTruthEnabled),
+    canEyeOfTruth: profile.unlockedMentalSkills.includes('eye_of_truth'),
+    canForbiddenConvert: profile.unlockedMentalSkills.includes('forbidden_conversion'),
+    hasVitalityRoot: profile.unlockedMentalSkills.includes('vitality_root'),
+    auraMasteryElement: profile.auraMasteryElement ?? null,
+    zoneDeathRule: mode === 'world_explore' ? 'safe_no_loss' : mode === 'dungeon_raid' ? 'dungeon_awaken' : 'wilds_half_core',
+    lastSparkWarning: Boolean(profile.lastSparkWarning),
+    lastDeathPenalty: null,
+    rearThreatAlert: false,
+    sensoryNote: '',
+    activeStanceIndex: 0,
+    martialSlots: DEFAULT_MARTIAL_COMBOS.slice(0, 3),
+    martialCooldowns: [0, 0, 0],
+    martialMaxCooldowns: [1.5, 1.5, 1.5],
+    combatDecks: profile.avatar.combatDecks || [
+      { id: 'deck_1', name: isEn ? 'Deck 1' : 'طقم 1', powerSlots: profile.avatar.powerSlots },
+      {
+        id: 'deck_2',
+        name: isEn ? 'Deck 2' : 'طقم 2',
+        powerSlots: profile.avatar.secondaryPowerSlots || profile.avatar.powerSlots,
+      },
+    ],
+    activeCombatDeckId:
+      profile.avatar.activeCombatDeckId || profile.avatar.combatDecks?.[0]?.id || 'deck_1',
+    luckySurvivesTriggered: 0,
+    eyeTargetInfo: null,
   });
 
   const activePowerSlots = hud.slotPowers || profile.avatar.powerSlots;
@@ -644,6 +752,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     paused ||
     isEditingTouchLayout ||
     showWorldMap ||
+    showTeleportDrawer ||
     showStorageModal ||
     showChatDrawer ||
     showCustomizer ||
@@ -687,6 +796,16 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     lastBannerRef.current = incoming;
     setRecentNotices((prev) => [incoming, ...prev.filter((n) => n !== incoming)].slice(0, 3));
   }, [hud.bannerText, koAnnouncement]);
+
+  // Trigger Zone-Aware Death Penalty / Dungeon Awaken / True Reset Modal
+  useEffect(() => {
+    const dp = hud.lastDeathPenalty;
+    if (!dp || dp.timestamp <= lastDeathPenaltyTsRef.current) return;
+    lastDeathPenaltyTsRef.current = dp.timestamp;
+    if (dp.statsLostTotal > 0 || dp.trueResetTriggered || dp.rule === 'dungeon_awaken') {
+      setDeathPenaltyModal(dp);
+    }
+  }, [hud.lastDeathPenalty]);
 
   // Clean up fullscreen/orientation lock on unmount
   useEffect(() => {
@@ -797,6 +916,12 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     simRef.current?.setClaimedTemples(profile.claimedTemples);
   }, [profile.claimedTemples]);
 
+  useEffect(() => {
+    if (profile.avatar.combatDecks && profile.avatar.combatDecks.length > 0) {
+      simRef.current?.syncCombatDecks(profile.avatar.combatDecks, profile.avatar.activeCombatDeckId);
+    }
+  }, [profile.avatar.combatDecks, profile.avatar.activeCombatDeckId]);
+
   // Sync incoming online fighters snapshots
   useEffect(() => {
     if (mode === 'pvp_online' && simRef.current && onlineFighters) {
@@ -812,6 +937,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     audioSynth.startAmbient(mode === 'dungeon_raid' ? 56 : mode === 'world_explore' ? 76 : 66);
 
     let activeWebGL: WebGLRenderer3D | null = null;
+    let hybridBooster: WebGLHybridAtmospherePass | null = null;
     let overlayCtx: CanvasRenderingContext2D | null = null;
     let swCtx: CanvasRenderingContext2D | null = null;
     let effectiveEngine: ResolvedRenderEngine = resolvedEngine;
@@ -843,11 +969,23 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       }
     }
 
-    if (effectiveEngine === 'canvas2d') {
+    if (effectiveEngine === 'canvas2d' || effectiveEngine === 'hybrid') {
       swCtx = canvas.getContext('2d', { alpha: false });
       if (!swCtx) return;
       rendererRef.current = new SoftwareRenderer3D();
       webglRendererRef.current = null;
+
+      if (effectiveEngine === 'hybrid' && overlayCanvasRef.current) {
+        try {
+          hybridBooster = new WebGLHybridAtmospherePass(overlayCanvasRef.current, () => {
+            if (!disposedLoop) {
+              hybridBooster = null;
+            }
+          });
+        } catch {
+          hybridBooster = null;
+        }
+      }
     }
 
     const sim = new CombatSimulation({
@@ -904,6 +1042,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
           setHud(simRef.current.getHudSnapshot());
         }
       },
+      onSelectCombatDeck: (deckIdOrIdx) => {
+        onSelectCombatDeck?.(deckIdOrIdx);
+      },
       onOpenNpcWork: (npcId) => {
         setNpcNotice('');
         setActiveBuildingId(null);
@@ -954,6 +1095,24 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       rivalChampion,
       localP2Avatar,
       onlineSelfId,
+      innateElement: profile.innateElement,
+      innateElements: profile.innateElements,
+      weakElement: profile.weakElement,
+      unlockedForbiddenElements: profile.unlockedForbiddenElements,
+      unlockedMentalSkills: profile.unlockedMentalSkills,
+      mentalSkillLevels: profile.mentalSkillLevels,
+      manaBreathingEnabled: profile.manaBreathingEnabled,
+      eyeOfTruthEnabled: profile.eyeOfTruthEnabled,
+      auraMasteryElement: profile.auraMasteryElement,
+      martialBodyLevels: profile.martialBodyLevels,
+      customMartialCombos: profile.customMartialCombos,
+      equippedMartialSlotIds: profile.equippedMartialSlotIds,
+      soulEnergy: profile.soulEnergy,
+      lastSparkWarning: profile.lastSparkWarning,
+      onSyncSoul,
+      onDeathPenalty,
+      onToggleManaBreathing,
+      onToggleEyeOfTruth,
       onOnlineStateSend,
       onOnlineHitSend,
       onOnlineVfxSend,
@@ -966,6 +1125,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     setMatchResult((prev) => (prev !== null ? null : prev));
     setPaused((prev) => (prev ? false : prev));
     setShowWorldMap((prev) => (prev ? false : prev));
+    setShowTeleportDrawer((prev) => (prev ? false : prev));
     setShowStorageModal((prev) => (prev ? false : prev));
     setShowChatDrawer((prev) => (prev ? false : prev));
     setShowQuickSwap((prev) => (prev ? false : prev));
@@ -1080,6 +1240,10 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
           setShowStorageModal(false);
           return;
         }
+        if (showTeleportDrawerRef.current) {
+          setShowTeleportDrawer(false);
+          return;
+        }
         if (showWorldMapRef.current) {
           setShowWorldMap(false);
           return;
@@ -1108,12 +1272,14 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         setPendingGate(null);
         setShowChatDrawer(false);
         setShowQuickSwap(false);
+        setShowTeleportDrawer(false);
         setShowStorageModal(false);
         setShowWorldMap((prev) => !prev);
         return;
       }
       if (
         showWorldMapRef.current ||
+        showTeleportDrawerRef.current ||
         showStorageModalRef.current ||
         showQuickSwapRef.current ||
         activeNpcIdRef.current ||
@@ -1191,6 +1357,24 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         activeWebGL.renderScene(payload, sim.camera, overlayCtx);
       } else if (swCtx) {
         rendererRef.current?.renderScene(swCtx, canvas.width, canvas.height, sim.camera, payload);
+        if (hybridBooster && hybridBooster.isAvailable()) {
+          const camAzimuth = Math.atan2(
+            sim.camera.pos.x - sim.camera.target.x,
+            sim.camera.pos.z - sim.camera.target.z
+          );
+          hybridBooster.renderPass({
+            width: canvas.clientWidth || canvas.width,
+            height: canvas.clientHeight || canvas.height,
+            time: payload.time,
+            worldTimeHour: payload.worldTimeHour ?? 9.5,
+            camYaw: camAzimuth,
+            quality: sim.quality,
+            horizonHex: payload.biomeSkyTint || payload.arena.skyMid || payload.arena.skyTop,
+            accentHex: payload.arena.floorTrim,
+            overdrive: Boolean(payload.fighters[0]?.overdriveActive),
+            bloomIntensity: displaySettingsRef.current?.bloomIntensity ?? 0.42,
+          });
+        }
       }
 
       hudTimer += dt;
@@ -1220,6 +1404,10 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       scheduledFrame?.cancel();
       ro.disconnect();
       sim.dispose();
+      if (hybridBooster) {
+        hybridBooster.dispose();
+        hybridBooster = null;
+      }
       if (activeWebGL) {
         activeWebGL.dispose();
         webglRendererRef.current = null;
@@ -1415,6 +1603,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100)));
   const manaPct = Math.max(0, Math.min(100, Math.round((hud.mana / Math.max(1, hud.maxMana)) * 100)));
   const staminaPct = Math.max(0, Math.min(100, Math.round((hud.stamina / Math.max(1, hud.maxStamina)) * 100)));
+  const soulPct = Math.max(0, Math.min(100, Math.round((hud.soul / Math.max(1, hud.maxSoul)) * 100)));
+  const innateElDef = MATRIX_ELEMENTS[hud.innateElement || 'fire'];
   const gadgetCount =
     (hud.consumables.stun_bomb || 0) +
     (hud.consumables.healing_ward || 0) +
@@ -1432,7 +1622,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const radarDotScale = hud.isOverworld ? 1.55 : Math.max(1, hud.arenaRadius / 32);
 
   const activeNpcDef = activeNpcId
-    ? OVERWORLD_MAP.worldNpcs?.find((n) => n.id === activeNpcId) || null
+    ? OVERWORLD_MAP.worldNpcs?.find((n) => n.id === activeNpcId) ||
+      findGeneratedCityNpcById(activeNpcId) ||
+      null
     : null;
   const activeNpcJobs = activeNpcDef
     ? NPC_JOB_LIST.filter((j) => j.npcId === activeNpcDef.id)
@@ -1477,11 +1669,17 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         className="absolute inset-0 w-full h-full block cursor-crosshair touch-none"
       />
 
-      {resolvedEngine === 'webgl' && (
+      {(resolvedEngine === 'webgl' || resolvedEngine === 'hybrid') && (
         <canvas
+          key={`ov_${resolvedEngine}`}
           ref={overlayCanvasRef}
           className="pointer-events-none absolute inset-0 w-full h-full z-[1]"
         />
+      )}
+
+      {/* Crimson Blood-Drain Cascade Heartbeat Pulse Overlay */}
+      {hud.bloodDrainingWarning && !matchResult && (
+        <div className="pointer-events-none absolute inset-0 z-[5] border-4 border-rose-500/75 shadow-[inset_0_0_65px_rgba(244,63,94,0.48)] animate-pulse" />
       )}
 
       {/* Engine Failover Notice & Dungeon Gate Block Toast */}
@@ -1548,30 +1746,86 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         >
           <div
             style={{ width: `${adaptive.playerCardWidthPx}px` }}
-            className={`pointer-events-auto bg-[#0B101D]/92 border border-[#E6B85C]/30 rounded-xl space-y-1 ${
-              isCompactLandscape ? 'px-2 py-1.5' : 'px-2.5 py-2'
-            }`}
+            className={`pointer-events-auto bg-[#0B101D]/92 border rounded-xl space-y-1 ${
+              hud.bloodDrainingWarning ? 'border-rose-500/80' : 'border-[#E6B85C]/30'
+            } ${isCompactLandscape ? 'px-2 py-1.5' : 'px-2.5 py-2'}`}
           >
             <div className="flex items-center justify-between text-[10px] sm:text-xs gap-1">
-              <span className="font-display font-bold text-[#F8FAFC] truncate">
-                {profile.avatar.name}
+              <span className="font-display font-bold text-[#F8FAFC] truncate flex items-center gap-1">
+                <span className="inline-flex items-center gap-0.5 shrink-0">
+                  {(hud.innateElements && hud.innateElements.length > 0
+                    ? hud.innateElements
+                    : [hud.innateElement]
+                  ).map((elId, eIdx) => {
+                    const elDef = MATRIX_ELEMENTS[elId] || innateElDef;
+                    return (
+                      <span
+                        key={`${elId}_${eIdx}`}
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: elDef.color }}
+                        title={isEn ? elDef.nameEn : elDef.nameAr}
+                      />
+                    );
+                  })}
+                </span>
+                {(hud.innateElements?.length || 1) > 1 && (
+                  <span className="text-[9px] font-mono-num text-[#E6B85C] shrink-0">
+                    ({hud.innateElements.length}/5)
+                  </span>
+                )}
+                <span className="truncate">{profile.avatar.name}</span>
               </span>
-              <span dir="ltr" className="inline-block font-mono-num text-[#E6B85C] font-semibold shrink-0">
+              <span dir="ltr" className="inline-block font-mono-num text-[#FB7185] font-semibold shrink-0">
                 {hud.hp}/{hud.maxHp}
               </span>
             </div>
             <div className="w-full h-1.5 sm:h-2 bg-[#162034] rounded-full overflow-hidden">
               <div
                 className={`h-full transition-all duration-150 ${
-                  hpPct > 35 ? 'bg-gradient-to-r from-[#10B981] to-[#34D399]' : 'bg-[#EF4444]'
+                  hud.bloodDrainingWarning
+                    ? 'bg-gradient-to-r from-[#DC2626] to-[#FB7185]'
+                    : hpPct > 35
+                    ? 'bg-gradient-to-r from-[#10B981] to-[#34D399]'
+                    : 'bg-[#EF4444]'
                 }`}
                 style={{ width: `${hpPct}%` }}
               />
             </div>
 
             <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-[#94A3B8] gap-1">
+              <span className={hud.paralysisSeconds > 0 ? 'text-[#C084FC] font-black' : hud.staminaExhausted ? 'text-[#EF4444] font-bold' : ''}>
+                {hud.paralysisSeconds > 0
+                  ? `${isEn ? 'PARALYZED' : 'شلل تام'} ${hud.paralysisSeconds.toFixed(1)}s`
+                  : hud.staminaExhausted
+                  ? isEn ? 'Exhausted!' : 'نفاد التحمل!'
+                  : isEn ? 'Stamina' : 'التحمل'}
+              </span>
+              <span
+                dir="ltr"
+                className={`inline-block font-mono-num shrink-0 ${
+                  hud.paralysisSeconds > 0 || hud.staminaExhausted ? 'text-[#EF4444]' : 'text-[#F59E0B]'
+                }`}
+              >
+                {hud.stamina}/{hud.maxStamina}
+              </span>
+            </div>
+            <div className="w-full h-1 bg-[#162034] rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-100 ${
+                  hud.paralysisSeconds > 0
+                    ? 'bg-[#A855F7]'
+                    : hud.staminaExhausted
+                    ? 'bg-[#EF4444]'
+                    : 'bg-gradient-to-r from-[#D97706] to-[#FBBF24]'
+                }`}
+                style={{ width: `${staminaPct}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-[#94A3B8] gap-1">
               <span className="truncate">
-                {isEn ? 'Mana' : 'مانا'} · {trEntity(language, slotPowers[0].id, slotPowers[0].name)}
+                {isEn ? 'Mana' : 'المانا'}
+                {hud.manaBreathingActive ? ' (10x)' : ''} · {trEntity(language, slotPowers[0].id, slotPowers[0].name)}
               </span>
               <span dir="ltr" className="inline-block font-mono-num text-[#38BDF8] shrink-0">
                 {hud.mana}/{hud.maxMana}
@@ -1581,26 +1835,46 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               <div className="h-full bg-[#38BDF8] transition-all duration-100" style={{ width: `${manaPct}%` }} />
             </div>
 
-            <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-[#94A3B8] gap-1">
-              <span className={hud.staminaExhausted ? 'text-[#EF4444] font-bold' : ''}>
-                {hud.staminaExhausted ? (isEn ? 'Exhausted!' : 'إرهاق ستامينا!') : isEn ? 'Stamina' : 'ستامينا'}
-              </span>
-              <span
-                dir="ltr"
-                className={`inline-block font-mono-num shrink-0 ${
-                  hud.staminaExhausted ? 'text-[#EF4444]' : 'text-[#F59E0B]'
-                }`}
-              >
-                {hud.stamina}/{hud.maxStamina}
+            {/* 4th Dynamic Uncapped Bar: Soul (الروح) */}
+            <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-[#C4B5FD] gap-1">
+              <span className="truncate">{isEn ? 'Soul' : 'الروح'}</span>
+              <span dir="ltr" className="inline-block font-mono-num text-[#C084FC] shrink-0">
+                {Number((hud.soul || 0).toFixed(2))}/{hud.maxSoul}
               </span>
             </div>
             <div className="w-full h-1 bg-[#162034] rounded-full overflow-hidden">
               <div
-                className={`h-full transition-all duration-100 ${
-                  hud.staminaExhausted ? 'bg-[#EF4444]' : 'bg-gradient-to-r from-[#D97706] to-[#FBBF24]'
-                }`}
-                style={{ width: `${staminaPct}%` }}
+                className="h-full bg-gradient-to-r from-[#7C3AED] to-[#C084FC] transition-all duration-150"
+                style={{ width: `${soulPct}%` }}
               />
+            </div>
+
+            {/* Zone Death Rule & Last Spark / Blood Fuel Tags */}
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] pt-0.5">
+              <span
+                className={`px-1.5 py-0.5 rounded font-bold ${
+                  hud.zoneDeathRule === 'safe_no_loss'
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : hud.zoneDeathRule === 'dungeon_awaken'
+                    ? 'bg-purple-500/15 text-purple-200'
+                    : hud.lastSparkWarning
+                    ? 'bg-rose-500/25 text-rose-200 border border-rose-400/50'
+                    : 'bg-amber-500/15 text-amber-200'
+                }`}
+              >
+                {hud.zoneDeathRule === 'safe_no_loss'
+                  ? isEn ? 'Safe Zone · 0% Loss' : 'منطقة آمنة · 0% خسارة'
+                  : hud.zoneDeathRule === 'dungeon_awaken'
+                  ? isEn ? 'Dungeon Oath · 0% Loss' : 'مغارة · عهد البعث 0%'
+                  : hud.lastSparkWarning
+                  ? isEn ? '⚠ LAST SPARK' : '⚠ الشرارة الأخيرة'
+                  : isEn ? 'Wilds · ½ Core Death' : 'برية · تنصيف عند الموت'}
+              </span>
+              {hud.bloodDrainingWarning && (
+                <span className="text-rose-300 font-black animate-pulse">
+                  {isEn ? 'BLOOD FUEL!' : 'استنزاف الدم!'}
+                </span>
+              )}
             </div>
 
             {(hud.combo >= 2 || hud.parryCount > 0 || hud.terrainNote || hud.sprintActive) && (
@@ -1889,6 +2163,17 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               })}
             </svg>
 
+            {/* Compact Medieval Sundial Time Counter directly below Minimap */}
+            <div className="w-full px-1.5 py-0.5 rounded-lg bg-[#070B14]/92 border border-[#E6B85C]/25 flex items-center justify-between gap-1 text-[9.5px] font-bold">
+              <span className="flex items-center gap-1 text-[#FDE68A] truncate">
+                <Clock className="w-2.5 h-2.5 text-[#E6B85C] shrink-0" />
+                <span className="truncate">{getMedievalWatchLabel(hud.worldTimeHour, isEn)}</span>
+              </span>
+              <span dir="ltr" className="font-mono-num text-[#94A3B8] shrink-0 tabular-nums">
+                ~{String(Math.floor(hud.worldTimeHour)).padStart(2, '0')}:00
+              </span>
+            </div>
+
             {hud.isOverworld && !isCompactLandscape && (
               <div className="flex flex-col gap-1 w-full">
                 <button
@@ -1899,6 +2184,19 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   <MapIcon className="w-3 h-3" />
                   <span>
                     {isEn ? 'Map' : 'خريطة'} [{formatKeyCodeLabel(keyBindings.map, language)}]
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTeleportDrawerNotice(null);
+                    setShowTeleportDrawer(true);
+                  }}
+                  className="w-full py-0.5 px-1.5 text-[9.5px] font-bold text-[#FDE68A] bg-[#21180A] hover:bg-[#31230E] border border-[#E6B85C]/40 rounded flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Compass className="w-2.5 h-2.5 shrink-0 text-[#E6B85C]" />
+                  <span>
+                    {isEn ? 'Teleport' : 'انتقال'} ({(hud.consumables.scroll_tp_random || 0) + (hud.consumables.scroll_tp_targeted || 0)})
                   </span>
                 </button>
                 <button
@@ -2011,7 +2309,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               <>
                 <span className="hidden sm:inline text-[#475569]">·</span>
                 <span className="hidden sm:inline font-mono-num text-[#94A3B8]">
-                  {hud.fps} FPS · {resolvedEngine === 'webgl' ? 'WebGL' : '2D'}
+                  {hud.fps} FPS · {resolvedEngine === 'hybrid' ? (isEn ? 'Dual' : 'مزدوج') : resolvedEngine === 'webgl' ? 'WebGL' : '2D'}
                 </span>
               </>
             )}
@@ -2030,6 +2328,57 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   />
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Eye of Truth (عين الحقيقة): Reveals target's 4 Bars & Innate Elemental Affinity */}
+          {hud.eyeOfTruthActive && hud.eyeTargetInfo && (
+            <div className="w-full max-w-[260px] bg-[#07181E]/95 border border-teal-400/55 rounded-lg px-2.5 py-1.5 space-y-1 text-[10px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-teal-200 flex items-center gap-1 truncate">
+                  <Eye className="w-3 h-3 text-teal-300 shrink-0" />
+                  <span className="truncate">{hud.eyeTargetInfo.name}</span>
+                </span>
+                <span
+                  className="px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0"
+                  style={{
+                    backgroundColor: `${MATRIX_ELEMENTS[hud.eyeTargetInfo.element].color}25`,
+                    color: MATRIX_ELEMENTS[hud.eyeTargetInfo.element].glowColor,
+                  }}
+                >
+                  {isEn
+                    ? MATRIX_ELEMENTS[hud.eyeTargetInfo.element].nameEn
+                    : MATRIX_ELEMENTS[hud.eyeTargetInfo.element].nameAr}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1 font-mono-num text-[9px] text-center tabular-nums">
+                <div className="bg-rose-950/60 rounded px-1 py-0.5 text-rose-200">
+                  {isEn ? 'B' : 'د'} {hud.eyeTargetInfo.blood}
+                </div>
+                <div className="bg-amber-950/60 rounded px-1 py-0.5 text-amber-200">
+                  {isEn ? 'S' : 'ت'} {hud.eyeTargetInfo.stamina}
+                </div>
+                <div className="bg-cyan-950/60 rounded px-1 py-0.5 text-cyan-200">
+                  {isEn ? 'M' : 'م'} {hud.eyeTargetInfo.mana}
+                </div>
+                <div className="bg-purple-950/60 rounded px-1 py-0.5 text-purple-200">
+                  {isEn ? 'So' : 'ر'} {hud.eyeTargetInfo.soul}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Total Paralysis Warning (3.0s) & Rear-Threat / Sensory Scan Alert */}
+          {hud.paralysisSeconds > 0 && (
+            <div className="bg-[#230E2D]/95 border border-purple-400/70 rounded-lg px-3 py-1 text-[11px] font-black text-purple-100 animate-pulse">
+              {isEn
+                ? `TOTAL PARALYSIS (${hud.paralysisSeconds.toFixed(1)}s) — Unlock Vitality Root!`
+                : `شلل تام (${hud.paralysisSeconds.toFixed(1)}ث) — فعّل جذر تعويض الحياة لتفادي الشلل!`}
+            </div>
+          )}
+          {(hud.rearThreatAlert || hud.sensoryNote) && (
+            <div className="bg-[#1B130B]/94 border border-amber-400/55 rounded-lg px-2.5 py-0.5 text-[10px] font-bold text-amber-200 truncate max-w-full">
+              {hud.sensoryNote || (isEn ? '⚠ Rear Threat Detected!' : '⚠ تحذير: خصم يقترب من الخلف!')}
             </div>
           )}
 
@@ -2642,6 +2991,22 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   {hud.transmuteCd > 0 ? `${hud.transmuteCd}s` : isEn ? 'Trans' : 'تحويل'}
                 </span>
               </button>
+              {hud.isOverworld && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTeleportDrawerNotice(null);
+                    setShowTeleportDrawer(true);
+                  }}
+                  aria-label={isEn ? 'Instant Teleport & Scrolls' : 'تفعيل الانتقال الآني واللفائف'}
+                  className={`${utilChipCls} border border-[#E6B85C]/55 bg-[#23190B]/95 text-[#FDE68A] flex flex-col items-center justify-center text-[9px] font-bold`}
+                >
+                  <Compass className="w-3.5 h-3.5 text-[#E6B85C]" />
+                  <span>{isEn ? 'Warp' : 'انتقال'}</span>
+                </button>
+              )}
               {hud.isOverworld && isCompactLandscape && (
                 <button
                   type="button"
@@ -2654,6 +3019,53 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 >
                   <MapIcon className="w-3.5 h-3.5" />
                   <span>{isEn ? 'Map' : 'خريطة'}</span>
+                </button>
+              )}
+              {hud.canManaBreathing && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    simRef.current?.toggleManaBreathing();
+                  }}
+                  className={`${utilChipCls} border flex flex-col items-center justify-center text-[9px] font-bold ${
+                    hud.manaBreathingActive
+                      ? 'bg-cyan-500 text-[#06101E] border-cyan-200'
+                      : 'bg-[#0B101D]/92 text-cyan-300 border-cyan-400/40'
+                  }`}
+                >
+                  <Wind className="w-3.5 h-3.5" />
+                  <span>10x</span>
+                </button>
+              )}
+              {hud.canEyeOfTruth && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    simRef.current?.toggleEyeOfTruth();
+                  }}
+                  className={`${utilChipCls} border flex flex-col items-center justify-center text-[9px] font-bold ${
+                    hud.eyeOfTruthActive
+                      ? 'bg-teal-400 text-[#06101E] border-teal-200'
+                      : 'bg-[#0B101D]/92 text-teal-300 border-teal-400/40'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Eye' : 'حقيقة'}</span>
+                </button>
+              )}
+              {hud.canForbiddenConvert && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    simRef.current?.triggerForbiddenConversion(forbiddenMode);
+                  }}
+                  className={`${utilChipCls} border border-rose-500/55 bg-[#240F17]/95 text-rose-200 flex flex-col items-center justify-center text-[9px] font-bold`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Conv' : 'تحويل'}</span>
                 </button>
               )}
             </div>
@@ -2713,7 +3125,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               hudConfig.mobilePreset === 'spread' || isArcLayout ? 'gap-2' : 'gap-1.5'
             }`}
           >
-            {/* Row 1: Quick Swap + 4 Labeled Skill Tiles */}
+            {/* Row 1: Quick Swap + 4 Labeled Skill Tiles (Zero extra stance buttons) */}
             <div className="flex items-center gap-1">
               {mode !== 'pvp_local' && (
                 <div
@@ -2737,8 +3149,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     }`}
                   >
                     <Layers className="w-3.5 h-3.5" />
-                    <span className="text-[9px] font-bold whitespace-nowrap">
-                      {isEn ? 'Deck' : 'طقم'} {hud.activeDeckIndex + 1}
+                    <span className="text-[9px] font-bold whitespace-nowrap max-w-[54px] truncate">
+                      {hud.combatDecks?.find((d) => d.id === hud.activeCombatDeckId)?.name ||
+                        `${isEn ? 'Deck' : 'طقم'} ${hud.activeDeckIndex + 1}`}
                     </span>
                   </button>
                   <button
@@ -2912,33 +3325,103 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 <span className="text-[9px] font-semibold">{isEn ? 'Guard' : 'صدّ'}</span>
               </button>
 
-              <button
-                type="button"
-                disabled={hud.heavyCd > 0}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  simRef.current?.triggerPlayer1Action('heavy');
-                }}
-                style={{ minHeight: `${adaptive.actionBtnSizePx}px` }}
-                className={`relative overflow-hidden min-w-[46px] sm:min-w-[58px] max-w-[62px] sm:max-w-[76px] px-1.5 ${isArcLayout ? 'rounded-2xl -translate-y-0.5' : 'rounded-xl'} border-2 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0 ${
-                  hud.heavyCd > 0
-                    ? 'bg-[#0A1120]/95 border-[#FBBF24]/55'
-                    : 'bg-[#16223A]/95 border-[#E6B85C]/65'
-                }`}
-              >
-                <Zap className={`w-4 h-4 text-[#E6B85C] ${hud.heavyCd > 0 ? 'opacity-25' : ''}`} />
-                <span className={`text-[9px] font-bold truncate w-full text-center ${hud.heavyCd > 0 ? 'opacity-25' : ''}`}>
-                  {trHeavySkill(language, weapon.id, weapon.heavySkillName)}
-                </span>
-                {hud.heavyCd > 0 && (
-                  <div className="absolute inset-0 bg-[#050914]/72 flex items-center justify-center pointer-events-none">
-                    <span dir="ltr" className="inline-block font-mono-num text-[11px] font-black text-[#FBBF24] leading-none whitespace-nowrap">
-                      {Number(hud.heavyCd.toFixed(1))}
-                      {isEn ? 's' : 'ث'}
+              {(() => {
+                const activeStance = hud.martialSlots[hud.activeStanceIndex] || hud.martialSlots[0];
+                const stanceLabel = activeStance
+                  ? isEn
+                    ? activeStance.nameEn
+                    : activeStance.nameAr
+                  : trHeavySkill(language, weapon.id, weapon.heavySkillName);
+                return (
+                  <button
+                    type="button"
+                    title={
+                      isEn
+                        ? `Tap: Stance Strike (${stanceLabel}) · Hold or Swipe: Switch Stance (1/2/3)`
+                        : `نقر: ضربة الوضعية (${stanceLabel}) · ضغط مطوّل أو سحب: تبديل الوضعية (1/2/3)`
+                    }
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const g = heavyGestureRef.current;
+                      if (g.timer !== null) window.clearTimeout(g.timer);
+                      g.switched = false;
+                      g.startX = e.clientX;
+                      g.startY = e.clientY;
+                      g.timer = window.setTimeout(() => {
+                        g.timer = null;
+                        if (!g.switched) {
+                          g.switched = true;
+                          simRef.current?.switchMovementStance();
+                        }
+                      }, 320);
+                    }}
+                    onPointerMove={(e) => {
+                      const g = heavyGestureRef.current;
+                      if (g.switched || g.timer === null) return;
+                      if (Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > 24) {
+                        window.clearTimeout(g.timer);
+                        g.timer = null;
+                        g.switched = true;
+                        simRef.current?.switchMovementStance();
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      const g = heavyGestureRef.current;
+                      if (g.timer !== null) {
+                        window.clearTimeout(g.timer);
+                        g.timer = null;
+                      }
+                      if (!g.switched && hud.heavyCd <= 0) {
+                        simRef.current?.triggerPlayer1Action('heavy');
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      const g = heavyGestureRef.current;
+                      if (g.timer !== null) {
+                        window.clearTimeout(g.timer);
+                        g.timer = null;
+                      }
+                    }}
+                    onPointerLeave={() => {
+                      const g = heavyGestureRef.current;
+                      if (g.timer !== null) {
+                        window.clearTimeout(g.timer);
+                        g.timer = null;
+                      }
+                    }}
+                    style={{ minHeight: `${adaptive.actionBtnSizePx}px` }}
+                    className={`relative overflow-hidden min-w-[46px] sm:min-w-[58px] max-w-[68px] sm:max-w-[82px] px-1.5 pb-1 ${isArcLayout ? 'rounded-2xl -translate-y-0.5' : 'rounded-xl'} border-2 text-[#F1F5F9] flex flex-col items-center justify-center gap-0.5 active:scale-95 shrink-0 ${
+                      hud.heavyCd > 0
+                        ? 'bg-[#0A1120]/95 border-[#FBBF24]/55'
+                        : 'bg-[#16223A]/95 border-[#E6B85C]/65'
+                    }`}
+                  >
+                    <Zap className={`w-4 h-4 text-[#E6B85C] ${hud.heavyCd > 0 ? 'opacity-25' : ''}`} />
+                    <span className={`text-[9px] font-bold truncate w-full text-center ${hud.heavyCd > 0 ? 'opacity-25' : ''}`}>
+                      {stanceLabel}
                     </span>
-                  </div>
-                )}
-              </button>
+                    <span className={`flex items-center gap-0.5 ${hud.heavyCd > 0 ? 'opacity-30' : ''}`}>
+                      {[0, 1, 2].map((sIdx) => (
+                        <span
+                          key={sIdx}
+                          className={`w-1 h-1 rounded-full ${
+                            sIdx === hud.activeStanceIndex ? 'bg-[#E6B85C]' : 'bg-white/30'
+                          }`}
+                        />
+                      ))}
+                    </span>
+                    {hud.heavyCd > 0 && (
+                      <div className="absolute inset-0 bg-[#050914]/72 flex items-center justify-center pointer-events-none">
+                        <span dir="ltr" className="inline-block font-mono-num text-[11px] font-black text-[#FBBF24] leading-none whitespace-nowrap">
+                          {Number(hud.heavyCd.toFixed(1))}
+                          {isEn ? 's' : 'ث'}
+                        </span>
+                      </div>
+                    )}
+                  </button>
+                );
+              })()}
 
               <button
                 type="button"
@@ -2984,9 +3467,12 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                         : 'bg-[#231B0E]/90 text-[#E6B85C] border-[#E6B85C]/45'
                     }`}
                   >
-                    <span className="flex items-center gap-1">
-                      <Layers className="w-3 h-3" />
-                      {isEn ? 'Deck' : 'طقم'} {hud.activeDeckIndex + 1}
+                    <span className="flex items-center gap-1 max-w-[78px] truncate">
+                      <Layers className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        {hud.combatDecks?.find((d) => d.id === hud.activeCombatDeckId)?.name ||
+                          `${isEn ? 'Deck' : 'طقم'} ${hud.activeDeckIndex + 1}`}
+                      </span>
                     </span>
                     <span className="font-mono-num opacity-80">[{formatKeyCodeLabel(keyBindings.swapDeck, language)}]</span>
                   </div>
@@ -3229,16 +3715,137 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             </div>
           </div>
 
+          {/* V0.008 Desktop Passive Stance Indicator + Mental Toggles Strip */}
+          {mode !== 'pvp_local' && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                simRef.current?.switchMovementStance();
+              }}
+              className="pointer-events-auto w-full max-w-6xl bg-[#090E1A]/88 border border-[#38BDF8]/25 rounded-xl px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]"
+            >
+              <div className="flex items-center gap-1.5 text-[#CBD5E1]">
+                {(() => {
+                  const activeStance = hud.martialSlots[hud.activeStanceIndex] || hud.martialSlots[0];
+                  return (
+                    <button
+                      type="button"
+                      onClick={openQuickSwap}
+                      title={
+                        isEn
+                          ? 'Press [5], Right-Click, or open Quick Swap [B] to switch Stance (reshapes Attack, Heavy & Movement)'
+                          : 'اضغط [5] أو الزر الأيمن أو افتح التبديل [B] لتغيير وضعية القتال (يغيّر الهجوم وضربة الوضعية والحركة)'
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-[#0D1322] hover:bg-[#142038] border border-[#E6B85C]/30 text-[#FDE68A] font-bold flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                    >
+                      <span className="font-mono-num text-[#94A3B8]">
+                        [{formatKeyCodeLabel(keyBindings.martialNode0, language)}]
+                      </span>
+                      <Move className="w-3.5 h-3.5 text-[#E6B85C]" />
+                      <span>
+                        {isEn
+                          ? `Stance ${hud.activeStanceIndex + 1}/3`
+                          : `وضعية ${hud.activeStanceIndex + 1}/3`}
+                      </span>
+                      {activeStance && (
+                        <span className="text-[#F8FAFC]">
+                          · {isEn ? activeStance.nameEn : activeStance.nameAr}
+                        </span>
+                      )}
+                      <span className="flex items-center gap-1">
+                        {[0, 1, 2].map((idx) => (
+                          <span
+                            key={idx}
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              idx === hud.activeStanceIndex ? 'bg-[#E6B85C]' : 'bg-white/25'
+                            }`}
+                          />
+                        ))}
+                      </span>
+                    </button>
+                  );
+                })()}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => simRef.current?.toggleManaBreathing()}
+                  className={`px-2.5 py-1 rounded-lg border font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    hud.manaBreathingActive
+                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                      : hud.canManaBreathing
+                      ? 'bg-[#0F172A] border-white/15 text-[#CBD5E1]'
+                      : 'bg-[#090D16] border-white/10 text-[#64748B]'
+                  }`}
+                >
+                  <Wind className="w-3 h-3" />
+                  <span>{isEn ? 'Mana Breath 10x' : 'تنفس المانا 10x'}</span>
+                  <span className="font-mono-num opacity-75">
+                    [{formatKeyCodeLabel(keyBindings.manaBreathing, language)}]
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => simRef.current?.toggleEyeOfTruth()}
+                  className={`px-2.5 py-1 rounded-lg border font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    hud.eyeOfTruthActive
+                      ? 'bg-teal-500/20 border-teal-400 text-teal-200'
+                      : hud.canEyeOfTruth
+                      ? 'bg-[#0F172A] border-white/15 text-[#CBD5E1]'
+                      : 'bg-[#090D16] border-white/10 text-[#64748B]'
+                  }`}
+                >
+                  <Eye className="w-3 h-3" />
+                  <span>{isEn ? 'Eye of Truth' : 'عين الحقيقة'}</span>
+                  <span className="font-mono-num opacity-75">
+                    [{formatKeyCodeLabel(keyBindings.eyeOfTruth, language)}]
+                  </span>
+                </button>
+
+                <div className="flex items-center rounded-lg border border-rose-500/45 bg-[#1B0D14] overflow-hidden">
+                  <select
+                    value={forbiddenMode}
+                    onChange={(e) => setForbiddenMode(e.target.value as ForbiddenConversionMode)}
+                    className="bg-transparent px-1.5 py-1 text-[10px] font-bold text-rose-200 focus:outline-none cursor-pointer"
+                  >
+                    <option value="blood_to_mana" className="bg-[#0B101D]">
+                      {isEn ? 'Blood→Mana' : 'دم⇄مانا'}
+                    </option>
+                    <option value="blood_to_stamina" className="bg-[#0B101D]">
+                      {isEn ? 'Blood→Stam' : 'دم⇄تحمل'}
+                    </option>
+                    <option value="mana_to_stamina" className="bg-[#0B101D]">
+                      {isEn ? 'Mana→Stam' : 'مانا⇄تحمل'}
+                    </option>
+                    <option value="soul_to_full_restore" className="bg-[#0B101D]">
+                      {isEn ? '1 Soul→Full' : '1 روح⇄استعادة'}
+                    </option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => simRef.current?.triggerForbiddenConversion(forbiddenMode)}
+                    className="px-2 py-1 bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 font-bold border-s border-rose-500/35 cursor-pointer whitespace-nowrap"
+                  >
+                    {isEn ? 'Convert' : 'تحويل محرم'} [{formatKeyCodeLabel(keyBindings.forbiddenConvert, language)}]
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {hudConfig.widgets.controlsHint && adaptive.showDesktopShortcutLine && (
             <p className="text-[11px] text-[#94A3B8] bg-[#0B101D]/88 px-3 py-0.5 rounded border border-white/5">
               {formatKeyCodeLabel(keyBindings.moveForward, language)}/{formatKeyCodeLabel(keyBindings.moveBackward, language)}/{formatKeyCodeLabel(keyBindings.moveLeft, language)}/{formatKeyCodeLabel(keyBindings.moveRight, language)}{' '}
               {isEn ? 'Move' : 'حركة'} · {formatKeyCodeLabel(keyBindings.jump, language)}{' '}
               {isEn ? 'Jump' : 'قفز'} · {formatKeyCodeLabel(keyBindings.lockOn, language)}{' '}
               {isEn ? 'Lock-On' : 'تثبيت'} · {formatKeyCodeLabel(keyBindings.swapDeck, language)}{' '}
-              {isEn ? 'Deck 1↔2' : 'طقم 1↔2'} · {formatKeyCodeLabel(keyBindings.quickSwap, language)}{' '}
-              {isEn ? 'Skill Swap' : 'تبديل مهارات'} · {formatKeyCodeLabel(keyBindings.manaInfusion, language)}{' '}
-              {isEn ? 'Mana Blade' : 'شحن النصل'} · {formatKeyCodeLabel(keyBindings.energyTransmute, language)}{' '}
-              {isEn ? 'Transmute' : 'تحويل طاقة'} · {isEn ? '1-4 Potions' : '1-4 الجرعات'}
+              {isEn ? 'Cycle Decks' : 'تبديل الأطقم'} · {formatKeyCodeLabel(keyBindings.quickSwap, language)}{' '}
+              {isEn ? 'Swap & Stances' : 'التبديل والوضعيات'} · {formatKeyCodeLabel(keyBindings.manaInfusion, language)}{' '}
+              {isEn ? 'Mana Blade' : 'شحن النصل'} · {formatKeyCodeLabel(keyBindings.martialNode0, language)}{' '}
+              {isEn ? 'Stance' : 'وضعية'}
             </p>
           )}
         </div>
@@ -3256,6 +3863,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
           currentChunkKey={hud.currentChunkKey}
           cartographyActive={hud.cartographyActive}
           inCombat
+          worldTimeHour={hud.worldTimeHour}
           onToggleCartography={(next) => {
             const target = next ?? !hud.cartographyActive;
             simRef.current?.setCartographyActive(target);
@@ -3264,11 +3872,271 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             simRef.current?.teleportPlayer(x, z, label);
             setShowWorldMap(false);
           }}
+          onPayGatekeeperToll={onPayGatekeeperToll}
+          onTargetedScrollTeleport={(x, z, label) =>
+            simRef.current?.teleportWithTargetedScroll(x, z, label) ?? false
+          }
           onAddMapPin={(pin) => onAddMapPin?.(pin)}
           onUpdateMapPin={(id, patch) => onUpdateMapPin?.(id, patch)}
           onDeleteMapPin={(id) => onDeleteMapPin?.(id)}
         />
       )}
+
+      {/* Mobile & HUD Quick Instant Teleport & Scrolls Drawer */}
+      {showTeleportDrawer && hud.isOverworld && !matchResult && (() => {
+        const randQty = hud.consumables.scroll_tp_random || 0;
+        const targQty = hud.consumables.scroll_tp_targeted || 0;
+        const unlockedWaystones = (OVERWORLD_MAP.worldWaystones || []).filter(
+          (ws) => ws.regionId === 'haven_village' || profile.discoveredRegions.includes(ws.regionId)
+        );
+        const unlockedPortsAndCapitals = ATLAS_CITIES.filter(
+          (c) =>
+            (c.tier === 'capital' || c.isPort || c.id === 'haven_sanctuary') &&
+            (c.id === 'haven_sanctuary' || profile.discoveredRegions.includes(c.regionId))
+        );
+        return (
+          <div
+            dir={isEn ? 'ltr' : 'rtl'}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowTeleportDrawer(false);
+            }}
+            className="absolute inset-0 z-40 bg-[#050812]/88 backdrop-blur-sm flex flex-col p-3 sm:p-5 overflow-y-auto overscroll-contain"
+          >
+            <div className="m-auto w-full max-w-xl isekai-panel rounded-2xl border border-[#E6B85C]/45 bg-[#080F1D] overflow-hidden shadow-2xl">
+              <div className="px-4 py-3 border-b border-white/10 bg-[#0C1426] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Compass className="w-5 h-5 text-[#E6B85C] shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm sm:text-base font-black text-[#F8FAFC] truncate">
+                      {isEn ? 'Instant Teleport & Spatial Scrolls' : 'الانتقال الآني ولفائف التنقل'}
+                    </h3>
+                    <p className="text-[11px] text-[#94A3B8] truncate font-mono-num">
+                      {isEn ? 'Gold:' : 'الذهب:'} {profile.gold}G ·{' '}
+                      {isEn ? `Random: ×${randQty} · Targeted: ×${targQty}` : `عشوائية: ×${randQty} · محدّدة: ×${targQty}`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTeleportDrawer(false)}
+                  className="p-2 rounded-lg bg-[#16223A] hover:bg-[#243658] text-[#CBD5E1] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {teleportDrawerNotice && (
+                <div
+                  className={`px-4 py-2 text-xs font-bold border-b ${
+                    teleportDrawerNotice.kind === 'warn'
+                      ? 'bg-[#2A1318] border-rose-500/40 text-rose-200'
+                      : 'bg-[#0D2821] border-emerald-500/40 text-emerald-200'
+                  }`}
+                >
+                  {teleportDrawerNotice.text}
+                </div>
+              )}
+
+              <div className="p-4 space-y-3.5 max-h-[75vh] overflow-y-auto">
+                {/* 1. Scrolls Tier Comparison & Instant Activation */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-xl bg-[#101829] border border-[#C084FC]/35 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display text-xs font-bold text-[#E9D5FF]">
+                        {isEn ? 'Random Warp Scroll' : 'لفافة انتقال عشوائي'}
+                      </span>
+                      <span className="font-mono-num text-xs font-bold text-[#C084FC]">×{randQty}</span>
+                    </div>
+                    <p className="text-[10.5px] text-[#94A3B8] leading-relaxed">
+                      {isEn
+                        ? 'Cheap wild escape (45G). Costs 18 Mana, warps 450–2200m onto dry land, 1.2s spatial dizziness.'
+                        : 'هروب رخيص (45 ذهب). يستهلك 18 مانا، ينقلك عشوائياً ليابسة (450–2200م) مع دوار 1.2ث.'}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={randQty <= 0}
+                      onClick={() => {
+                        const ok = simRef.current?.triggerConsumable('scroll_tp_random');
+                        if (ok) {
+                          setShowTeleportDrawer(false);
+                        } else {
+                          setTeleportDrawerNotice({
+                            text: isEn ? 'Need 1 Scroll & 18 Mana!' : 'تحتاج إلى لفافة و18 مانا!',
+                            kind: 'warn',
+                          });
+                        }
+                      }}
+                      className="w-full py-1.5 rounded-lg bg-[#2A1944] hover:bg-[#3A225C] disabled:opacity-40 border border-[#C084FC]/50 text-[#F3E8FF] text-xs font-bold cursor-pointer"
+                    >
+                      {isEn ? 'Activate Random Warp' : 'تفعيل الانتقال العشوائي'}
+                    </button>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-[#17130A] border border-[#E6B85C]/50 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display text-xs font-bold text-[#FEF3C7]">
+                        {isEn ? 'Imperial Targeted Scroll' : 'لفافة انتقال محدّد إمبراطورية'}
+                      </span>
+                      <span className="font-mono-num text-xs font-bold text-[#E6B85C]">×{targQty}</span>
+                    </div>
+                    <p className="text-[10.5px] text-[#CBD5E1] leading-relaxed">
+                      {isEn
+                        ? 'High-tier precision warp (480G). 0 Stagger, waives Gatekeeper tolls, grants 3s Shield & +20% Mana!'
+                        : 'لفافة فاخرة (480 ذهب). بلا دوار، تتجاوز رسوم الحراس، وتمنحك درع 3ث و+20% مانا!'}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={targQty <= 0}
+                      onClick={() => {
+                        const ok = simRef.current?.teleportWithTargetedScroll(
+                          0,
+                          14,
+                          isEn ? 'Haven Sanctuary' : 'قرية الملاذ الآمن'
+                        );
+                        if (ok) setShowTeleportDrawer(false);
+                      }}
+                      className="w-full py-1.5 rounded-lg bg-gradient-to-r from-[#E6B85C] to-[#F5D076] disabled:opacity-40 text-[#0A0F1A] text-xs font-extrabold cursor-pointer"
+                    >
+                      {isEn ? 'Precision Return to Haven' : 'عودة دقيقة فورية للملاذ الآمن'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 2. Guarded Waystones & Ports */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#F1F5F9]">
+                    <span className="flex items-center gap-1.5">
+                      <Shield className="w-3.5 h-3.5 text-[#E6B85C]" />
+                      <span>{isEn ? 'Guarded Waystones & Royal Ports' : 'بوابات الأحجار والموانئ المحروسة'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTeleportDrawer(false);
+                        setShowWorldMap(true);
+                      }}
+                      className="text-[11px] text-[#38BDF8] hover:underline cursor-pointer"
+                    >
+                      {isEn ? 'Open Continent Map' : 'فتح خريطة القارة'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {unlockedWaystones.map((ws) => {
+                      const isFree = ws.id === GATEKEEPER_FREE_WAYSTONE_ID;
+                      const toll = isFree ? 0 : computeGatekeeperTollGold(hud.playerX, hud.playerZ, ws.x, ws.z, 'waystone');
+                      const wsLabel = trEntity(language, ws.id, ws.name);
+                      return (
+                        <div
+                          key={`mob_ws_${ws.id}`}
+                          className="p-2 rounded-xl bg-[#0D1526] border border-white/10 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[#F8FAFC] truncate">{wsLabel}</div>
+                            <div className="text-[10px] font-mono-num text-[#94A3B8]">
+                              {isFree ? (isEn ? 'Free Sanctuary Gate' : 'بوابة مجانية') : `${toll}G ${isEn ? 'Toll' : 'رسوم حارس'}`}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!isFree && toll > 0 && onPayGatekeeperToll) {
+                                  const res = onPayGatekeeperToll(toll, wsLabel);
+                                  if (!res.ok) {
+                                    setTeleportDrawerNotice({ text: res.message, kind: 'warn' });
+                                    return;
+                                  }
+                                }
+                                simRef.current?.teleportPlayer(ws.x, ws.z, wsLabel);
+                                setShowTeleportDrawer(false);
+                              }}
+                              className="px-2 py-1 rounded bg-[#162542] hover:bg-[#223863] text-[#F1F5F9] text-[10px] font-bold cursor-pointer"
+                            >
+                              {isFree ? (isEn ? 'Go' : 'انتقال') : `${toll}G`}
+                            </button>
+                            {!isFree && targQty > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (simRef.current?.teleportWithTargetedScroll(ws.x, ws.z, wsLabel)) {
+                                    setShowTeleportDrawer(false);
+                                  }
+                                }}
+                                title={isEn ? 'Use Targeted Scroll (0G Toll)' : 'استخدام اللفافة المحدّدة (مجاناً)'}
+                                className="px-2 py-1 rounded bg-[#E6B85C] text-[#0A0F1A] text-[10px] font-extrabold cursor-pointer"
+                              >
+                                {isEn ? 'Scroll' : 'لفافة'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {unlockedPortsAndCapitals.slice(0, 6).map((city) => {
+                      if (city.id === 'haven_sanctuary') return null;
+                      const toll = computeGatekeeperTollGold(
+                        hud.playerX,
+                        hud.playerZ,
+                        city.x,
+                        city.z,
+                        city.tier === 'capital' ? 'capital' : 'port'
+                      );
+                      const cityName = isEn ? city.nameEn : city.nameAr;
+                      return (
+                        <div
+                          key={`mob_city_${city.id}`}
+                          className="p-2 rounded-xl bg-[#0D1526] border border-[#E6B85C]/25 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[#FEF3C7] truncate">{cityName}</div>
+                            <div className="text-[10px] font-mono-num text-[#94A3B8]">
+                              {city.isPort ? (isEn ? 'Port' : 'ميناء') : isEn ? 'Capital' : 'عاصمة'} · {toll}G
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (onPayGatekeeperToll) {
+                                  const res = onPayGatekeeperToll(toll, cityName);
+                                  if (!res.ok) {
+                                    setTeleportDrawerNotice({ text: res.message, kind: 'warn' });
+                                    return;
+                                  }
+                                }
+                                simRef.current?.teleportPlayer(city.x, city.z, cityName);
+                                setShowTeleportDrawer(false);
+                              }}
+                              className="px-2 py-1 rounded bg-[#162542] hover:bg-[#223863] text-[#F1F5F9] text-[10px] font-bold cursor-pointer"
+                            >
+                              {toll}G
+                            </button>
+                            {targQty > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (simRef.current?.teleportWithTargetedScroll(city.x, city.z, cityName)) {
+                                    setShowTeleportDrawer(false);
+                                  }
+                                }}
+                                className="px-2 py-1 rounded bg-[#E6B85C] text-[#0A0F1A] text-[10px] font-extrabold cursor-pointer"
+                              >
+                                {isEn ? 'Scroll' : 'لفافة'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Dual Storage Modal: Physical Bag (0 Mana) vs Spatial Storage Skill */}
       {showStorageModal && !matchResult && onTransferStorageItem && (
@@ -3463,70 +4331,90 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               </div>
             )}
 
-            {/* NPC Contracts */}
-            <div className="space-y-2.5">
-              <h3 className="font-display text-sm font-bold text-[#E6B85C]">
-                {isEn ? `Available Guild Contracts from ${npcDisplayName}` : `عقود العمل المتاحة لدى ${npcDisplayName}`}
-              </h3>
-              {activeNpcJobs.map((job) => {
-                const state = profile.activeNpcJobs[job.id];
-                const isAccepted = Boolean(state);
-                const isCompleted = Boolean(state?.completed);
-                const progress = state?.progress || 0;
-                const canComplete = isAccepted && !isCompleted && progress >= job.target;
-                return (
-                  <div
-                    key={job.id}
-                    className="p-4 rounded-xl bg-[#101829] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="space-y-1">
-                      <div className="font-display text-sm font-bold text-[#F1F5F9]">
-                        {trEntity(language, job.id, job.title)}
+            {/* NPC Contracts or Local Civic Service */}
+            {activeNpcJobs.length > 0 ? (
+              <div className="space-y-2.5">
+                <h3 className="font-display text-sm font-bold text-[#E6B85C]">
+                  {isEn ? `Available Guild Contracts from ${npcDisplayName}` : `عقود العمل المتاحة لدى ${npcDisplayName}`}
+                </h3>
+                {activeNpcJobs.map((job) => {
+                  const state = profile.activeNpcJobs[job.id];
+                  const isAccepted = Boolean(state);
+                  const isCompleted = Boolean(state?.completed);
+                  const progress = state?.progress || 0;
+                  const canComplete = isAccepted && !isCompleted && progress >= job.target;
+                  return (
+                    <div
+                      key={job.id}
+                      className="p-4 rounded-xl bg-[#101829] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="font-display text-sm font-bold text-[#F1F5F9]">
+                          {trEntity(language, job.id, job.title)}
+                        </div>
+                        <p className="text-xs text-[#94A3B8]">{trDesc(language, job.id, job.description)}</p>
+                        <div className="text-xs font-mono-num text-[#CBD5E1]">
+                          {isEn ? 'Progress' : 'التقدم'}: <strong className="text-[#38BDF8]">{progress}/{job.target}</strong> ·{' '}
+                          {isEn ? 'Reward' : 'المكافأة'}: +{job.rewardGold} {isEn ? 'Gold' : 'ذهب'} · +{job.rewardGems}{' '}
+                          {isEn ? 'Gems' : 'جوهرة'} · +{job.rewardGuildMarks} {isEn ? 'Guild Marks' : 'وسام نقابة'}
+                        </div>
                       </div>
-                      <p className="text-xs text-[#94A3B8]">{trDesc(language, job.id, job.description)}</p>
-                      <div className="text-xs font-mono-num text-[#CBD5E1]">
-                        {isEn ? 'Progress' : 'التقدم'}: <strong className="text-[#38BDF8]">{progress}/{job.target}</strong> ·{' '}
-                        {isEn ? 'Reward' : 'المكافأة'}: +{job.rewardGold} {isEn ? 'Gold' : 'ذهب'} · +{job.rewardGems}{' '}
-                        {isEn ? 'Gems' : 'جوهرة'} · +{job.rewardGuildMarks} {isEn ? 'Guild Marks' : 'وسام نقابة'}
+                      <div className="shrink-0">
+                        {isCompleted ? (
+                          <span className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#10B981] bg-[#132924] rounded-lg">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> {isEn ? 'Completed' : 'مكتمل'}
+                          </span>
+                        ) : canComplete ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = onCompleteNpcJob?.(job.id);
+                              if (res) showNpcToast(res.message);
+                            }}
+                            className="px-4 py-2 text-xs font-bold text-[#0A0F1A] bg-[#E6B85C] hover:bg-[#F5D076] rounded-lg cursor-pointer"
+                          >
+                            {isEn ? 'Claim Reward' : 'تسليم العقد والمكافأة'}
+                          </button>
+                        ) : isAccepted ? (
+                          <span className="px-3 py-1.5 text-xs font-semibold text-[#38BDF8] bg-[#102036] rounded-lg inline-block">
+                            {isEn ? 'Active Contract' : 'عقد نشط'}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = onAcceptNpcJob?.(job.id);
+                              if (res) showNpcToast(res.message);
+                            }}
+                            className="px-4 py-2 text-xs font-bold text-[#F1F5F9] bg-[#182640] hover:bg-[#23375C] border border-[#E6B85C]/30 rounded-lg cursor-pointer"
+                          >
+                            {isEn ? 'Accept Contract' : 'قبول العقد'}
+                          </button>
+                        )}
                       </div>
                     </div>
-                    <div className="shrink-0">
-                      {isCompleted ? (
-                        <span className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#10B981] bg-[#132924] rounded-lg">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> {isEn ? 'Completed' : 'مكتمل'}
-                        </span>
-                      ) : canComplete ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const res = onCompleteNpcJob?.(job.id);
-                            if (res) showNpcToast(res.message);
-                          }}
-                          className="px-4 py-2 text-xs font-bold text-[#0A0F1A] bg-[#E6B85C] hover:bg-[#F5D076] rounded-lg cursor-pointer"
-                        >
-                          {isEn ? 'Claim Reward' : 'تسليم العقد والمكافأة'}
-                        </button>
-                      ) : isAccepted ? (
-                        <span className="px-3 py-1.5 text-xs font-semibold text-[#38BDF8] bg-[#102036] rounded-lg inline-block">
-                          {isEn ? 'Active Contract' : 'عقد نشط'}
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const res = onAcceptNpcJob?.(job.id);
-                            if (res) showNpcToast(res.message);
-                          }}
-                          className="px-4 py-2 text-xs font-bold text-[#F1F5F9] bg-[#182640] hover:bg-[#23375C] border border-[#E6B85C]/30 rounded-lg cursor-pointer"
-                        >
-                          {isEn ? 'Accept Contract' : 'قبول العقد'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-[#101829] border border-white/10 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-bold text-[#E6B85C]">
+                    {isEn ? 'Regional City Watch & Guidance' : 'معلومات الحامية والمدينة المحلية'}
+                  </h3>
+                  {activeNpcDef.rankGrade && (
+                    <span className="px-2 py-0.5 rounded bg-[#0A0F1A] border border-[#E6B85C]/30 font-mono-num text-[11px] font-bold text-[#E6B85C]">
+                      {isEn ? `Rank ${activeNpcDef.rankGrade}` : `الرتبة ${activeNpcDef.rankGrade}`}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                  {isEn
+                    ? `${npcDisplayName} patrols this city quarter, shares regional rumors, and restores your vitality. You can also trade your gathered herbs, ores, and crystals with the regional guild below.`
+                    : `يمنحك ${npcDisplayName} بركة الشفاء الفورية وأخبار هذا الإقليم والحصن. كما يمكنك مقايضة الأعشاب والمعادن والبلورات التي جمعتها مقابل شارات النقابة في الأسفل مباشرة.`}
+                </p>
+              </div>
+            )}
 
             {/* Resource Trade & Guild Marks Exchange */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -3633,6 +4521,70 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* City Market & Bazaar Storefront (Scrolls & Provisions) */}
+            {onBuyConsumable && (
+              <div className="p-3.5 rounded-xl bg-[#0D1422] border border-[#E6B85C]/30 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-display font-bold text-[#FDE68A]">
+                    {isEn ? 'City Market & Teleport Scrolls Bazaar' : 'سوق المدينة وبازار اللفائف والمؤن'}
+                  </span>
+                  <span className="font-mono-num font-bold text-[#E6B85C]">
+                    {isEn ? 'Your Gold:' : 'ذهبك:'} {profile.gold}G
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                  {(
+                    [
+                      'scroll_tp_random',
+                      'scroll_tp_targeted',
+                      'elixir_heal',
+                      'scroll_energy',
+                      'treasure_compass',
+                    ] as ConsumableId[]
+                  ).map((itemId) => {
+                    const itemDef = CONSUMABLES[itemId];
+                    if (!itemDef) return null;
+                    const owned = profile.consumables[itemId] || 0;
+                    const canAfford = profile.gold >= itemDef.costGold;
+                    return (
+                      <button
+                        key={`bz_${itemId}`}
+                        type="button"
+                        disabled={!canAfford}
+                        onClick={() => {
+                          const res = onBuyConsumable(itemId, 1);
+                          if (res) showNpcToast(res.message);
+                        }}
+                        className={`p-2.5 rounded-lg border text-start flex flex-col justify-between gap-1.5 transition-colors cursor-pointer ${
+                          canAfford
+                            ? 'bg-[#121C32] hover:bg-[#1B2B4B] border-white/15'
+                            : 'bg-[#0A101D] border-white/5 opacity-55 cursor-not-allowed'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-bold text-[#F8FAFC] truncate">
+                            {trEntity(language, itemDef.id, itemDef.name)}
+                          </span>
+                          <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-[#080E1A] text-[#38BDF8] shrink-0">
+                            ×{owned}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-[#94A3B8] line-clamp-2 leading-snug">
+                          {trDesc(language, itemDef.id, itemDef.description)}
+                        </p>
+                        <div className="flex items-center justify-between text-[11px] font-mono-num font-bold pt-1 border-t border-white/10">
+                          <span className="text-[#E6B85C]">{itemDef.costGold}G</span>
+                          <span className={canAfford ? 'text-[#34D399]' : 'text-[#FCA5A5]'}>
+                            {isEn ? 'Buy 1' : 'شراء 1'}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             </div>
           </div>
         </div>
@@ -4152,14 +5104,26 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         </div>
       )}
 
-      {/* In-Combat Quick Skill Swapper Modal [B] — Deep Tactical Slow-Motion 4% + Solution 3 Limits + Dual Deck Editing */}
+      {/* In-Combat Quick Swap Modal [B] — 4–6 Decks + Bound Combat Stances + 4% Bullet-Time */}
       {showQuickSwap && !matchResult && (() => {
-        const editedDeckSlots =
-          quickSwapDeck === 1
-            ? (hud.secondarySlotPowers || profile.avatar.secondaryPowerSlots || profile.avatar.powerSlots)
-            : (hud.primarySlotPowers || profile.avatar.powerSlots);
+        const decks: CombatDeckSlot[] =
+          hud.combatDecks && hud.combatDecks.length > 0
+            ? hud.combatDecks
+            : profile.avatar.combatDecks && profile.avatar.combatDecks.length > 0
+              ? profile.avatar.combatDecks
+              : [
+                  { id: 'deck_1', name: isEn ? 'Deck 1' : 'طقم 1', powerSlots: profile.avatar.powerSlots },
+                  {
+                    id: 'deck_2',
+                    name: isEn ? 'Deck 2' : 'طقم 2',
+                    powerSlots: profile.avatar.secondaryPowerSlots || profile.avatar.powerSlots,
+                  },
+                ];
+        const editedDeckObj = decks.find((d) => d.id === quickSwapDeck) || decks[0];
+        const editedDeckSlots = editedDeckObj.powerSlots;
         const editedSlotPowers = editedDeckSlots.map((pid) => resolvePowerDef(pid, profile.customSkills));
-        const isEditingActiveDeck = quickSwapDeck === hud.activeDeckIndex;
+        const liveActiveDeckId = hud.activeCombatDeckId || decks[0]?.id;
+        const isEditingActiveDeck = editedDeckObj.id === liveActiveDeckId;
         return (
         <div
           onPointerDown={(e) => e.stopPropagation()}
@@ -4175,7 +5139,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-display text-sm sm:text-lg font-extrabold text-[#F8FAFC] truncate">
-                      {isEn ? 'Tactical Skill Swap' : 'التبديل التكتيكي للمهارات'}
+                      {isEn ? 'Tactical Decks, Stances & Swap' : 'التبديل والأطقم ووضعيات القتال'}
                     </h2>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold font-mono-num bg-[#0F2438] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0">
                       <Clock className="w-3 h-3" />
@@ -4202,8 +5166,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   </div>
                   <p className="landscape-modal-subtitle text-[11px] text-[#94A3B8] truncate">
                     {isEn
-                      ? '96% bullet-time slow motion without pausing combat — swapped slots retain 1.5s+ cooldown and spend 1 charge (refilled per wave).'
-                      : 'تباطؤ 96% دون إيقاف القتال — يحتفظ التبديل بفترة الانتظار (1.5ث+) وتُستهلك شحنة واحدة (تُشحن بالموجات).'}
+                      ? 'Switch among up to 6 combat decks, bind Combat Stances (reshapes Attack & Heavy Strike), and swap skill slots.'
+                      : 'بدّل بين حتى 6 أطقم قتالية، اختر وضعية القتال (تغيّر الهجوم وضربة الوضعية)، وعدّل الخانات التكتيكية.'}
                   </p>
                 </div>
               </div>
@@ -4223,57 +5187,119 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               </div>
             )}
 
-            {/* Dual Skill Deck Selector Bar */}
-            <div className="px-3 py-2 bg-[#080D18] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-1.5">
-                {([0, 1] as const).map((dIdx) => {
-                  const selected = quickSwapDeck === dIdx;
-                  const liveActive = hud.activeDeckIndex === dIdx;
-                  return (
-                    <button
-                      key={`qs_deck_${dIdx}`}
-                      type="button"
-                      onClick={() => setQuickSwapDeck(dIdx)}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold border flex items-center gap-1.5 cursor-pointer transition-colors ${
-                        selected
-                          ? dIdx === 1
+            {/* Multi-Deck Selector Bar (2-6 Decks + Add New Deck) */}
+            <div className="px-3 py-2 bg-[#080D18] border-b border-white/10 space-y-2 shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {decks.map((d) => {
+                    const selected = editedDeckObj.id === d.id;
+                    const liveActive = liveActiveDeckId === d.id;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setQuickSwapDeck(d.id)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                          selected
                             ? 'bg-[#102944] text-[#38BDF8] border-[#38BDF8]'
-                            : 'bg-[#292011] text-[#E6B85C] border-[#E6B85C]'
-                          : 'bg-[#0E1629] text-[#94A3B8] border-white/10 hover:text-[#F8FAFC]'
-                      }`}
+                            : 'bg-[#0E1629] text-[#94A3B8] border-white/10 hover:text-[#F8FAFC]'
+                        }`}
+                      >
+                        <Layers className="w-3.5 h-3.5 shrink-0" />
+                        <span>{d.name}</span>
+                        {liveActive && (
+                          <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-[#34D399] text-[9px]">
+                            {isEn ? 'Active' : 'نشط'}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {onCreateCombatDeck && decks.length < 6 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = onCreateCombatDeck();
+                        setQuickSwapNotice({ text: res.message, kind: res.ok ? 'ok' : 'warn' });
+                        if (res.ok && res.deckId) {
+                          setQuickSwapDeck(res.deckId);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-dashed border-[#E6B85C]/50 bg-[#E6B85C]/10 hover:bg-[#E6B85C]/20 text-[#FDE047] text-xs font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
-                      <Layers className="w-3.5 h-3.5" />
-                      <span>
-                        {isEn ? 'Deck' : 'طقم'} {dIdx + 1}
-                      </span>
-                      {liveActive && (
-                        <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-[#34D399] text-[9px]">
-                          {isEn ? 'Active' : 'نشط الآن'}
-                        </span>
-                      )}
+                      <Plus className="w-3 h-3" />
+                      <span>{isEn ? 'New Deck' : 'طقم جديد'}</span>
                     </button>
-                  );
-                })}
+                  )}
+                </div>
+
+                {!isEditingActiveDeck && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      simRef.current?.setCombatDeck(editedDeckObj.id);
+                      const snap = simRef.current?.getHudSnapshot();
+                      if (snap) setHud(snap);
+                      setQuickSwapNotice({
+                        text: isEn
+                          ? `Activated "${editedDeckObj.name}" for live combat!`
+                          : `تم تفعيل «${editedDeckObj.name}» للقتال فوراً!`,
+                        kind: 'ok',
+                      });
+                    }}
+                    className="px-3 py-1 rounded-lg bg-[#132924] hover:bg-[#193A32] border border-[#10B981]/50 text-[#34D399] text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    {isEn ? `Activate "${editedDeckObj.name}"` : `تفعيل «${editedDeckObj.name}»`} [
+                    {formatKeyCodeLabel(keyBindings.swapDeck, language)}]
+                  </button>
+                )}
               </div>
 
-              {!isEditingActiveDeck && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    simRef.current?.setCombatDeck(quickSwapDeck);
-                    setQuickSwapNotice({
-                      text: isEn
-                        ? `Activated Skill Deck ${quickSwapDeck + 1} for live combat!`
-                        : `تم تفعيل طقم المهارات ${quickSwapDeck + 1} للقتال مباشرة!`,
-                      kind: 'ok',
-                    });
-                  }}
-                  className="px-3 py-1 rounded-lg bg-[#132924] hover:bg-[#193A32] border border-[#10B981]/50 text-[#34D399] text-[11px] font-bold cursor-pointer"
-                >
-                  {isEn ? `Activate Deck ${quickSwapDeck + 1} Now` : `تفعيل طقم ${quickSwapDeck + 1} فوراً`} [
-                  {formatKeyCodeLabel(keyBindings.swapDeck, language)}]
-                </button>
-              )}
+              {/* Combat Stance Selector inside Quick Swap (1/2/3) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                <span className="text-[11px] font-bold text-[#E6B85C] flex items-center gap-1.5">
+                  <Move className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Combat Stance (Reshapes Attack & Heavy):' : 'وضعية القتال (تغيّر الهجوم وضربة الوضعية):'}</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hud.martialSlots.map((stance, sIdx) => {
+                    const idx012 = (sIdx === 0 || sIdx === 1 || sIdx === 2 ? sIdx : 0) as 0 | 1 | 2;
+                    const isCurrentStance = hud.activeStanceIndex === idx012;
+                    const isDeckBound = editedDeckObj.stanceId === stance.id;
+                    return (
+                      <button
+                        key={`${stance.id}_${idx012}`}
+                        type="button"
+                        onClick={() => {
+                          simRef.current?.switchMovementStance(idx012);
+                          simRef.current?.setCombatDeckStance(editedDeckObj.id, stance.id);
+                          onSetCombatDeckStance?.(editedDeckObj.id, stance.id);
+                          const snap = simRef.current?.getHudSnapshot();
+                          if (snap) setHud(snap);
+                          setQuickSwapNotice({
+                            text: isEn
+                              ? `Stance switched & bound to "${editedDeckObj.name}": ${stance.nameEn}`
+                              : `تم تفعيل وربط وضعية «${stance.nameAr}» بـ ${editedDeckObj.name}`,
+                            kind: 'ok',
+                          });
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                          isCurrentStance
+                            ? 'bg-[#292011] border-[#E6B85C] text-[#FDE047]'
+                            : isDeckBound
+                              ? 'bg-[#112438] border-[#38BDF8]/60 text-[#38BDF8]'
+                              : 'bg-[#0E1629] border-white/10 text-[#CBD5E1] hover:text-white'
+                        }`}
+                      >
+                        <span>
+                          {idx012 + 1}. {isEn ? stance.nameEn : stance.nameAr}
+                        </span>
+                        {isDeckBound && <Check className="w-3 h-3 text-emerald-300" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <div className="landscape-modal-tabs grid grid-cols-4 gap-1.5 px-3 py-2.5 bg-[#090E1B] border-b border-white/10 shrink-0">
@@ -4348,7 +5374,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                         });
                         return;
                       }
-                      const swapRes = simRef.current?.swapSkillSlot(quickSwapSlot, pid, quickSwapDeck);
+                      const swapRes = simRef.current?.swapSkillSlot(quickSwapSlot, pid, editedDeckObj.id);
                       if (swapRes && !swapRes.ok) {
                         setQuickSwapNotice({
                           text:
@@ -4358,7 +5384,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                         });
                         return;
                       }
-                      onSwapCombatSkillSlot?.(quickSwapSlot, pid, quickSwapDeck);
+                      onSwapCombatSkillSlot?.(quickSwapSlot, pid, editedDeckObj.id);
                       const snap = simRef.current?.getHudSnapshot();
                       if (snap) setHud(snap);
                       const inheritedSec = isEditingActiveDeck
@@ -4367,11 +5393,11 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                       setQuickSwapNotice({
                         text: isEditingActiveDeck
                           ? isEn
-                            ? `Deck ${quickSwapDeck + 1} · Slot ${quickSwapSlot + 1}: "${pwName}" (CD ${inheritedSec}s).`
-                            : `طقم ${quickSwapDeck + 1} · خانة ${quickSwapSlot + 1}: «${pwName}» (انتظار ${inheritedSec}ث).`
+                            ? `${editedDeckObj.name} · Slot ${quickSwapSlot + 1}: "${pwName}" (CD ${inheritedSec}s).`
+                            : `${editedDeckObj.name} · خانة ${quickSwapSlot + 1}: «${pwName}» (انتظار ${inheritedSec}ث).`
                           : isEn
-                            ? `Updated Deck ${quickSwapDeck + 1} · Slot ${quickSwapSlot + 1} to "${pwName}"!`
-                            : `تم تحديث طقم ${quickSwapDeck + 1} · خانة ${quickSwapSlot + 1} إلى «${pwName}»!`,
+                            ? `Updated ${editedDeckObj.name} · Slot ${quickSwapSlot + 1} to "${pwName}"!`
+                            : `تم تحديث ${editedDeckObj.name} · خانة ${quickSwapSlot + 1} إلى «${pwName}»!`,
                         kind: 'ok',
                       });
                     }}
@@ -4432,8 +5458,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             <div className="landscape-modal-footer px-4 py-2.5 border-t border-white/10 bg-[#0A101D] flex items-center justify-between gap-2 shrink-0">
               <span className="text-[11px] text-[#94A3B8] truncate">
                 {isEn
-                  ? `Key ${formatKeyCodeLabel(keyBindings.swapDeck, language)} switches decks instantly without opening the menu`
-                  : `زر ${formatKeyCodeLabel(keyBindings.swapDeck, language)} يبدّل الطقم فوراً بدون فتح القائمة`}
+                  ? `Key ${formatKeyCodeLabel(keyBindings.swapDeck, language)} cycles decks · [5] cycles stances`
+                  : `زر ${formatKeyCodeLabel(keyBindings.swapDeck, language)} يبدّل الأطقم · [5] يبدّل الوضعية`}
               </span>
               <button
                 type="button"
@@ -4477,6 +5503,61 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
           }}
           onClose={() => setPendingGate(null)}
         />
+      )}
+
+      {/* Zone-Aware Death Penalty / Half-Core / True Reset Alert Modal */}
+      {deathPenaltyModal && (
+        <div
+          dir={isEn ? 'ltr' : 'rtl'}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute inset-0 z-50 bg-[#050811]/88 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md isekai-panel rounded-2xl border border-rose-500/55 p-5 space-y-3.5 shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-base sm:text-lg font-black text-white">
+                {deathPenaltyModal.trueResetTriggered
+                  ? isEn ? 'TRUE RESET — Back From Zero' : 'العودة من الصفر — سقطت الشرارة الأخيرة!'
+                  : deathPenaltyModal.rule === 'dungeon_awaken'
+                  ? isEn ? 'Dungeon Oath — Awakened Unharmed' : 'عهد المغارة — الاستيقاظ بدون خسارة'
+                  : isEn ? 'Wilds Defeat — Core Attributes Halved' : 'عقوبة البرية — تنصيف السمات المكتسبة'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeathPenaltyModal(null)}
+                className="p-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-[#CBD5E1] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#CBD5E1] leading-relaxed">
+              {deathPenaltyModal.trueResetTriggered
+                ? isEn
+                  ? 'You fell while already at minimum floor (1). Your attributes, gold, and progression have reset to zero — awaken anew!'
+                  : 'تمت هزيمتك وأنت في «الشرارة الأخيرة» (جميع سماتك عند 1). تمت العودة من الصفر لإعادة بناء أسطورتك من البداية!'
+                : deathPenaltyModal.rule === 'dungeon_awaken'
+                ? isEn
+                  ? 'By the Dungeon Oath, fallen challengers awaken inside the entrance with 0% stat loss until cleared.'
+                  : 'داخل المغارات، تستيقظ عند المدخل بـ 0% خسارة للسمات مهما متّ حتى تُنهي المغارة!'
+                : isEn
+                  ? `Gained attribute points above base (1) were halved (-${deathPenaltyModal.statsLostTotal} total points, -${deathPenaltyModal.goldLost}G).`
+                  : `تم تنصيف جميع نقاط السمات المكتسبة فوق الأساس (-${deathPenaltyModal.statsLostTotal} نقطة سمات و -${deathPenaltyModal.goldLost} ذهب).`}
+            </p>
+            {deathPenaltyModal.lastSparkActive && !deathPenaltyModal.trueResetTriggered && (
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/50 text-xs font-bold text-rose-200">
+                {isEn
+                  ? '⚠ LAST SPARK WARNING: All stats reached 1. One more wilds death resets your hero to zero!'
+                  : '⚠ تحذير الشرارة الأخيرة: وصلت جميع سماتك للحد الأدنى (1). الموت القادم في البرية سيُعيدك من الصفر!'}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setDeathPenaltyModal(null)}
+              className="w-full py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-black cursor-pointer"
+            >
+              {isEn ? 'Acknowledge' : 'مفهوم — متابعة'}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* HUD, Keybindings, Quality, Display & Dual-Engine Customizer Modal */}

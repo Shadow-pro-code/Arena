@@ -151,7 +151,7 @@ export function detectWebGLCapability(forceRefresh = false): WebGLCapabilityRepo
       hardwareTier,
       rendererName,
       maxTextureSize,
-      recommendedEngine: isSoftwareGl ? 'canvas2d' : 'webgl',
+      recommendedEngine: isSoftwareGl ? 'canvas2d' : 'hybrid',
     };
     return cachedReport;
   } catch {
@@ -171,9 +171,10 @@ export function detectWebGLCapability(forceRefresh = false): WebGLCapabilityRepo
   }
 }
 
-export function resolveRenderEngine(mode: 'auto' | 'canvas2d' | 'webgl'): ResolvedRenderEngine {
+export function resolveRenderEngine(mode: 'auto' | 'hybrid' | 'canvas2d' | 'webgl'): ResolvedRenderEngine {
   const cap = detectWebGLCapability();
   if (mode === 'canvas2d') return 'canvas2d';
   if (mode === 'webgl') return cap.supported ? 'webgl' : 'canvas2d';
+  if (mode === 'hybrid') return cap.supported ? 'hybrid' : 'canvas2d';
   return cap.recommendedEngine;
 }

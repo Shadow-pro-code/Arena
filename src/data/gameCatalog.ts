@@ -48,6 +48,7 @@ import type {
   WorldEventZoneDef,
 } from '../types/game';
 import { BUNDLED_IMAGES } from './bundledAssets';
+import { computeFourBarCapacity } from '../engine/energyCascadeEngine';
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   vanguard_sword: {
@@ -1515,6 +1516,20 @@ export const CONSUMABLES: Record<ConsumableId, ConsumableDef> = {
     costGold: 95,
     color: '#A78BFA',
   },
+  scroll_tp_random: {
+    id: 'scroll_tp_random',
+    name: 'لفيفة الانتقال الآني العشوائي',
+    description: 'لفيفة شائعة رخيصة تنقلك عشوائياً لمسافة 450م–2200م على اليابسة وتستهلك 18 مانا وتسبب ارتباكاً قصيراً (1.2ث).',
+    costGold: 45,
+    color: '#A855F7',
+  },
+  scroll_tp_targeted: {
+    id: 'scroll_tp_targeted',
+    name: 'لفيفة الانتقال الآني المحدد الإمبراطورية',
+    description: 'لفيفة نخبوية فاخرة تنقلك بدقة إلى أي مدينة أو حجر انتقال أو علامة مع إعفاء رسوم الحارس ودرع ذهبي 3ث و+20% مانا.',
+    costGold: 480,
+    color: '#E6B85C',
+  },
 };
 
 export const CONSUMABLE_LIST: ConsumableDef[] = Object.values(CONSUMABLES);
@@ -2293,20 +2308,20 @@ export const NPC_JOB_LIST: NpcJobDef[] = Object.values(NPC_JOBS);
 // Build Rich Overworld Scenery & Nodes for the 1400m (radius: 700m, 100x area!) Continent
 function generateOverworldScenery(): SceneryPropDef[] {
   const props: SceneryPropDef[] = [
-    // Haven Sanctuary Expanded Capital (0,0, safeRadius: 78m) - Enterable Buildings + Residential Quarter
+    // Haven Sanctuary Expanded Capital (0,0, safeRadius: 78m) - Enterable Guild Manors + Walled Quarter
     { id: 'fountain_main', kind: 'fountain', x: 0, z: 0, scale: 1.55 },
-    { id: 'house_nw', kind: 'cottage', x: -28, z: -20, scale: 1.35, rotY: 0.75, color: '#D8CFC2', accentColor: '#991B1B', buildingId: 'bld_haven_smith', interiorKind: 'blacksmith', cityId: 'haven_sanctuary' },
-    { id: 'house_ne', kind: 'cottage', x: 28, z: -20, scale: 1.3, rotY: -0.75, color: '#D8CFC2', accentColor: '#1D4E7A', buildingId: 'bld_haven_shop', interiorKind: 'bag_shop', cityId: 'haven_sanctuary' },
-    { id: 'house_sw', kind: 'cottage', x: -28, z: 22, scale: 1.25, rotY: 2.35, color: '#CBBFA9', accentColor: '#B45309', buildingId: 'bld_haven_inn', interiorKind: 'inn', cityId: 'haven_sanctuary' },
-    { id: 'house_se', kind: 'cottage', x: 28, z: 22, scale: 1.25, rotY: -2.35, color: '#D8CFC2', accentColor: '#0F6A52', buildingId: 'bld_haven_arcane', interiorKind: 'arcane_tower', cityId: 'haven_sanctuary' },
-    { id: 'house_guild', kind: 'cottage', x: 0, z: -36, scale: 1.55, rotY: 0, color: '#E2D9C8', accentColor: '#C9841A', buildingId: 'bld_haven_guild', interiorKind: 'guild_hall', cityId: 'haven_sanctuary' },
-    // Outer Haven residential homes & park avenues
-    { id: 'haven_cottage_w1', kind: 'cottage', x: -46, z: -8, scale: 1.05, rotY: 1.5, color: '#CBD5E1', accentColor: '#475569', cityId: 'haven_sanctuary' },
-    { id: 'haven_cottage_e1', kind: 'cottage', x: 46, z: -8, scale: 1.05, rotY: -1.5, color: '#D8CFC2', accentColor: '#3F6212', cityId: 'haven_sanctuary' },
-    { id: 'haven_cottage_sw2', kind: 'cottage', x: -42, z: 42, scale: 1.08, rotY: 2.4, color: '#CBBFA9', accentColor: '#92400E', cityId: 'haven_sanctuary' },
-    { id: 'haven_cottage_se2', kind: 'cottage', x: 42, z: 42, scale: 1.08, rotY: -2.4, color: '#CBD5E1', accentColor: '#0369A1', cityId: 'haven_sanctuary' },
-    { id: 'haven_cottage_nw2', kind: 'cottage', x: -42, z: -42, scale: 1.02, rotY: 0.8, color: '#D6D3D1', accentColor: '#7C2D12', cityId: 'haven_sanctuary' },
-    { id: 'haven_cottage_ne2', kind: 'cottage', x: 42, z: -42, scale: 1.02, rotY: -0.8, color: '#E2D9C8', accentColor: '#0F766E', cityId: 'haven_sanctuary' },
+    { id: 'house_nw', kind: 'guild_manor', x: -28, z: -20, scale: 1.32, rotY: 0.75, color: '#D8CFC2', accentColor: '#991B1B', buildingId: 'bld_haven_smith', interiorKind: 'blacksmith', cityId: 'haven_sanctuary' },
+    { id: 'house_ne', kind: 'guild_manor', x: 28, z: -20, scale: 1.28, rotY: -0.75, color: '#D8CFC2', accentColor: '#1D4E7A', buildingId: 'bld_haven_shop', interiorKind: 'bag_shop', cityId: 'haven_sanctuary' },
+    { id: 'house_sw', kind: 'guild_manor', x: -28, z: 22, scale: 1.25, rotY: 2.35, color: '#CBBFA9', accentColor: '#B45309', buildingId: 'bld_haven_inn', interiorKind: 'inn', cityId: 'haven_sanctuary' },
+    { id: 'house_se', kind: 'guild_manor', x: 28, z: 22, scale: 1.25, rotY: -2.35, color: '#D8CFC2', accentColor: '#0F6A52', buildingId: 'bld_haven_arcane', interiorKind: 'arcane_tower', cityId: 'haven_sanctuary' },
+    { id: 'house_guild', kind: 'guild_manor', x: 0, z: -36, scale: 1.48, rotY: 0, color: '#E2D9C8', accentColor: '#C9841A', buildingId: 'bld_haven_guild', interiorKind: 'guild_hall', cityId: 'haven_sanctuary' },
+    // Outer Haven residential manors & avenues
+    { id: 'haven_cottage_w1', kind: 'guild_manor', x: -46, z: -8, scale: 1.02, rotY: 1.5, color: '#CBD5E1', accentColor: '#475569', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_e1', kind: 'guild_manor', x: 46, z: -8, scale: 1.02, rotY: -1.5, color: '#D8CFC2', accentColor: '#3F6212', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_sw2', kind: 'guild_manor', x: -42, z: 42, scale: 1.05, rotY: 2.4, color: '#CBBFA9', accentColor: '#92400E', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_se2', kind: 'guild_manor', x: 42, z: 42, scale: 1.05, rotY: -2.4, color: '#CBD5E1', accentColor: '#0369A1', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_nw2', kind: 'guild_manor', x: -42, z: -42, scale: 1.02, rotY: 0.8, color: '#D6D3D1', accentColor: '#7C2D12', cityId: 'haven_sanctuary' },
+    { id: 'haven_cottage_ne2', kind: 'guild_manor', x: 42, z: -42, scale: 1.02, rotY: -0.8, color: '#E2D9C8', accentColor: '#0F766E', cityId: 'haven_sanctuary' },
     { id: 'haven_park_tree_1', kind: 'oak_tree', x: -16, z: -46, scale: 1.2 },
     { id: 'haven_park_tree_2', kind: 'oak_tree', x: 16, z: -46, scale: 1.2 },
     { id: 'haven_park_tree_3', kind: 'pine_tree', x: -50, z: 18, scale: 1.25 },
@@ -2317,18 +2332,18 @@ function generateOverworldScenery(): SceneryPropDef[] {
     { id: 'camp_bronn', kind: 'campfire', x: -19, z: 12, scale: 1.15 },
 
     // City 2: Crystal Harbor (45, 310)
-    { id: 'harbor_exchange', kind: 'cottage', x: 45, z: 304, scale: 1.32, rotY: 0, color: '#CBD5E1', accentColor: '#0284C7', buildingId: 'bld_harbor_exchange', interiorKind: 'bag_shop', cityId: 'crystal_harbor' },
-    { id: 'harbor_inn', kind: 'cottage', x: 62, z: 316, scale: 1.28, rotY: -1.1, color: '#E2E8F0', accentColor: '#D97706', buildingId: 'bld_harbor_inn', interiorKind: 'inn', cityId: 'crystal_harbor' },
+    { id: 'harbor_exchange', kind: 'guild_manor', x: 45, z: 304, scale: 1.28, rotY: 0, color: '#CBD5E1', accentColor: '#0284C7', buildingId: 'bld_harbor_exchange', interiorKind: 'bag_shop', cityId: 'crystal_harbor' },
+    { id: 'harbor_inn', kind: 'guild_manor', x: 62, z: 316, scale: 1.25, rotY: -1.1, color: '#E2E8F0', accentColor: '#D97706', buildingId: 'bld_harbor_inn', interiorKind: 'inn', cityId: 'crystal_harbor' },
     { id: 'harbor_fountain', kind: 'fountain', x: 52, z: 314, scale: 1.05 },
     { id: 'harbor_torch_w', kind: 'torch_stand', x: 35, z: 308, scale: 1.05, accentColor: '#38BDF8' },
 
     // City 3: Ironforge Bastion (-335, 38)
-    { id: 'ironforge_smithy', kind: 'cottage', x: -345, z: 30, scale: 1.38, rotY: 0.7, color: '#78716C', accentColor: '#EA580C', buildingId: 'bld_ironforge_smithy', interiorKind: 'blacksmith', cityId: 'ironforge_bastion' },
+    { id: 'ironforge_smithy', kind: 'guild_manor', x: -345, z: 30, scale: 1.32, rotY: 0.7, color: '#78716C', accentColor: '#EA580C', buildingId: 'bld_ironforge_smithy', interiorKind: 'blacksmith', cityId: 'ironforge_bastion' },
     { id: 'ironforge_camp', kind: 'campfire', x: -332, z: 40, scale: 1.25 },
     { id: 'ironforge_torch', kind: 'torch_stand', x: -322, z: 32, scale: 1.1, accentColor: '#F97316' },
 
     // City 4: Frostwatch Citadel (-245, -390)
-    { id: 'frostwatch_hall', kind: 'cottage', x: -252, z: -382, scale: 1.38, rotY: 0.4, color: '#CBD5E1', accentColor: '#0369A1', buildingId: 'bld_frostwatch_hall', interiorKind: 'guild_hall', cityId: 'frostwatch_citadel' },
+    { id: 'frostwatch_hall', kind: 'guild_manor', x: -252, z: -382, scale: 1.32, rotY: 0.4, color: '#CBD5E1', accentColor: '#0369A1', buildingId: 'bld_frostwatch_hall', interiorKind: 'guild_hall', cityId: 'frostwatch_citadel' },
     { id: 'frostwatch_camp', kind: 'campfire', x: -240, z: -392, scale: 1.2 },
     { id: 'frostwatch_torch', kind: 'torch_stand', x: -232, z: -385, scale: 1.1, accentColor: '#7DD3FC' },
   ];
@@ -2534,15 +2549,15 @@ const OVERWORLD_NODES: OverworldNodeDef[] = [
   { id: 'node_crys_6', kind: 'crystal', label: 'بلورة الصقيع', x: -260, z: -410, regionId: 'frost_peaks', color: '#7DD3FC' },
 ];
 
-// Main Open-World Exploration Map (100x Chunked World Streaming! radius: 7000m -> diameter: 14,000m!)
+// Main Open-World Exploration Map (Canonical Master World Atlas: radius 10,000m -> diameter 20,000m!)
 export const OVERWORLD_MAP: ArenaDef = {
   id: 'etheria_overworld',
-  name: 'قارة إيثيريا العظمى (بث قطاعات 14,000م)',
-  subtitle: 'عالم إيسيكاي متدفق 100 ضعف (قطر 14,000م): تحميل ذكي للقطاعات، 9 أقاليم، 5 شخصيات مسالمة، ونقاط انتقال سريعة',
+  name: 'عالم إيثيريا الأعظم (خريطة الأطلس الثابت 20,000م)',
+  subtitle: 'قارتان وشبه قارة ومحيط وبحران داخليان ومضيق وبحر مغلق شرقي، 7 أنهار، 5 غابات، بركانان، إمبراطورية و3 ممالك و100 مدينة',
   description:
-    'خريطة الاستكشاف الأساسية ببث القطاعات (Chunked World Loading) بقطر 14,000 متر! تحمّل المناطق عند الاقتراب فقط لحماية الأجهزة الضعيفة، وتضم قرية الملاذ و5 شخصيات مسالمة وأقاليم وغابات وكنوزاً لا تنتهي.',
+    'خريطة الاستكشاف الثابتة بقطر 20,000 متر (40% يابسة و60% مياه): تضم شبه القارة الوسطى (الأقاليم الـ 9) وقارتي الشرق والغرب، 7 أنهار متدفقة وجسورها، غابتي الإلف والجنيات، بركانين، إمبراطورية و3 ممالك و100 مدينة ثابتة.',
   imagePath: BUNDLED_IMAGES.worldEtheria,
-  radius: 7000.0,
+  radius: 10000.0,
   isOverworld: true,
   skyTop: '#071124',
   skyMid: '#18365C',
@@ -3093,6 +3108,133 @@ export const OVERWORLD_MAP: ArenaDef = {
       lines: [
         'أربط تجارة مدينة الملاذ ببوابة المرج الشمالية وطرق الميناء الجنوبي.',
         'كن حذراً في الليل خارج الأسوار فالوحوش تزداد ضراوة!',
+      ],
+    },
+    {
+      id: 'npc_woman_nadia',
+      name: 'السيدة نادية',
+      title: 'تاجرة حرير السوق المركزي',
+      role: 'woman',
+      serviceLabel: 'سوق القماش والتوابل والأخبار',
+      x: 11.5,
+      z: -7.5,
+      yaw: -0.7,
+      robeColor: '#9D174D',
+      accentColor: '#F472B6',
+      jobIds: ['job_herbs'],
+      worldSchedule: 'citizen',
+      lines: [
+        'أسواق الملاذ تعج بالزوار في النهار، ونعود لمنازلنا فور حلول الغسق.',
+        'تجد في السوق لفائف الانتقال الآني العشوائية والمحددة لمن يريد اختصار الطرق الطويلة!',
+      ],
+    },
+    {
+      id: 'npc_woman_layla',
+      name: 'أمينة الحديقة ياسمين',
+      title: 'راعية زهور الساحة الكبرى',
+      role: 'woman',
+      serviceLabel: 'أعشاب الشفاء والأسرة',
+      x: -10.5,
+      z: 14.5,
+      yaw: 0.4,
+      robeColor: '#0F766E',
+      accentColor: '#34D399',
+      jobIds: [],
+      worldSchedule: 'citizen',
+      lines: [
+        'الأطفال يلعبون حول النافورة طوال الضحى والظهيرة تحت أعين الحراس.',
+        'انظر لعدّاد الوقت أسفل الخريطة كي لا يفاجئك الظلام خارج الأسوار!',
+      ],
+    },
+    {
+      id: 'npc_child_zayd',
+      name: 'الفتى زيد',
+      title: 'صبي مغامر صغير',
+      role: 'child',
+      serviceLabel: 'حكايات الساحة والكنوز',
+      x: 5.5,
+      z: 11.0,
+      yaw: -1.1,
+      robeColor: '#0284C7',
+      accentColor: '#FBBF24',
+      jobIds: [],
+      worldSchedule: 'citizen',
+      lines: [
+        'عندما أكبر سأجمع 480 قطعة ذهب لشراء لفيفة الانتقال المحدد الإمبراطورية!',
+        'أحذر استخدام اللفيفة العشوائية في الغابة فقد ترميك وسط الوحوش!',
+      ],
+    },
+    {
+      id: 'npc_child_hana',
+      name: 'الطفلة هنا',
+      title: 'بائعة شرائط السوق',
+      role: 'child',
+      serviceLabel: 'ملاعبة وسوق الساحة',
+      x: -5.5,
+      z: 12.0,
+      yaw: 0.9,
+      robeColor: '#BE185D',
+      accentColor: '#FDE047',
+      jobIds: [],
+      worldSchedule: 'citizen',
+      lines: [
+        'النافورة تتلألأ ليلاً حين يغيب الشفق وتشتعل المشاعل الذهبية!',
+        'والدتي تشتري الجرعات من تاجر البازار كل صباح.',
+      ],
+    },
+    {
+      id: 'npc_gatekeeper_meadow',
+      name: 'حارس البوابة راشد',
+      title: 'قيّم حجر المرج الشمالي',
+      role: 'gatekeeper',
+      serviceLabel: 'حراسة حجر الانتقال (رسوم ذهب)',
+      x: 4.2,
+      z: -135.0,
+      yaw: -1.5,
+      robeColor: '#1E293B',
+      accentColor: '#38BDF8',
+      jobIds: [],
+      worldSchedule: 'guard',
+      rankGrade: 'A',
+      lines: [
+        'كل بوابة انتقال إقليمية خارج الملاذ محروسة وتفرض رسوم مرور ذهبية لصيانة الأختام.',
+        'إن كنت تملك لفيفة انتقال محدد إمبراطورية فيمكنك العبور فوراً دون دفع رسوم البوابة!',
+      ],
+    },
+    {
+      id: 'npc_gatekeeper_lake',
+      name: 'حارس البوابة سادن',
+      title: 'قيّم بوابة بحيرة الكريستال',
+      role: 'gatekeeper',
+      serviceLabel: 'حراسة حجر الانتقال (رسوم ذهب)',
+      x: 44.2,
+      z: 295.0,
+      yaw: -1.5,
+      robeColor: '#0F172A',
+      accentColor: '#0EA5E9',
+      jobIds: [],
+      worldSchedule: 'guard',
+      rankGrade: 'A',
+      lines: [
+        'المرور عبر أحجار الانتقال الثانوية يتطلب الذهب لتأمين الطريق، أما العودة للملاذ فمجانية.',
+      ],
+    },
+    {
+      id: 'npc_gatekeeper_ruins',
+      name: 'الحارسة فلك',
+      title: 'حافظة بوابة الأطلال الشرقية',
+      role: 'gatekeeper',
+      serviceLabel: 'حراسة حجر الانتقال (رسوم ذهب)',
+      x: 354.2,
+      z: -32.0,
+      yaw: -1.5,
+      robeColor: '#1E1B4B',
+      accentColor: '#E6B85C',
+      jobIds: [],
+      worldSchedule: 'guard',
+      rankGrade: 'S',
+      lines: [
+        'هذه البوابة الإقليمية محمية ليلاً ونهاراً — جهّز الذهب أو لفيفة الانتقال المحدد.',
       ],
     },
   ],
@@ -3954,7 +4096,7 @@ export const STAT_BREAKPOINTS_INFO: {
   { key: 'def', label: 'الدفاع (DEF)', formulaDesc: '+1.6% درع + نافذة صدّ مثالي أطول', exampleBonus: 'يعكس الصدّ المثالي دون ضرر' },
   { key: 'dex', label: 'البراعة (DEX)', formulaDesc: '+2.2% سرعة ضرب + +1.1 تعافي ستامينا/ث', exampleBonus: 'إنهاء كومبو أسرع وتعب أقل' },
   { key: 'spr', label: 'الروح (SPR)', formulaDesc: '+6 مانا قصوى + +1.35 مانا/ث', exampleBonus: 'إلقاء مهارات متواصل بلا توقف' },
-  { key: 'lck', label: 'الحظ (LCK)', formulaDesc: '+1.35% حاسمة + مضاعف ضرر حرج + موارد مضاعفة', exampleBonus: 'ضربات حاسمة مدمرة وغنائم أغنى' },
+  { key: 'lck', label: 'الحظ (LCK)', formulaDesc: '+1.35% حاسمة + نجاة 1 HP + مكافأة صناديق + خصم تفكيك + نجاح الطقوس', exampleBonus: 'صمود مميت وموارد نادرة ونجاح الطقوس' },
 ];
 
 export function computeFighterDerivedStats(
@@ -3962,7 +4104,13 @@ export function computeFighterDerivedStats(
   weaponLevel = 1,
   equippedGear?: Partial<Record<GearSlot, GearId | null>>,
   gearLevels?: Partial<Record<GearId, number>>,
-  unlockedNetworkNodes?: string[]
+  unlockedNetworkNodes?: string[],
+  v8Options?: {
+    bodyLevels?: Partial<Record<import('../types/game').BodyPartId, number>>;
+    unlockedMentalSkills?: import('../types/game').MentalSkillId[];
+    mentalSkillLevels?: Partial<Record<import('../types/game').MentalSkillId, number>>;
+    manaBreathingActive?: boolean;
+  }
 ) {
   const weapon = WEAPONS[avatar.weaponId] || WEAPONS.vanguard_sword;
   const st = avatar.stats;
@@ -4052,8 +4200,26 @@ export function computeFighterDerivedStats(
 
   const netBonus = unlockedNetworkNodes ? computeSkillNetworkBonuses(unlockedNetworkNodes) : null;
   const levelMult = 1 + (weaponLevel - 1) * 0.16;
-  const maxHp = Math.round(140 + (st.vit || 1) * 18 + (st.def || 1) * 4 + buildHpBonus + gearHp + setHpBonus);
+
+  // V0.008 Uncapped 4-Bar Capacity Engine (Blood, Stamina, Mana, Soul)
+  const fourBars = computeFourBarCapacity({
+    stats: st,
+    bodyLevels: v8Options?.bodyLevels,
+    unlockedMentalSkills: v8Options?.unlockedMentalSkills,
+    mentalSkillLevels: v8Options?.mentalSkillLevels,
+    manaBreathingActive: v8Options?.manaBreathingActive,
+    armorHpBonus: buildHpBonus + gearHp + setHpBonus,
+    bonusMana: setManaBonus + (netBonus ? netBonus.bonusEnergy : 0),
+    staminaRegenMult: setStaminaRegenMult,
+    manaRegenMult: setManaRegenMult + (weapon.role === 'support' ? 0.25 : 0),
+  });
+
+  const maxHp = fourBars.maxBlood;
   const magicBonus = weapon.role === 'magic' || weapon.role === 'support' ? (st.int || 1) * 1.9 : (st.int || 1) * 0.6;
+  const mentalSkillIds = v8Options?.unlockedMentalSkills || [];
+  const mentalManipulationBonus = mentalSkillIds.includes('mana_manipulation') ? 0.18 : 0;
+  const thoughtAccelLv = v8Options?.mentalSkillLevels?.thought_acceleration || (mentalSkillIds.includes('thought_acceleration') ? 1 : 0);
+
   const attackDamage = Math.round(
     (weapon.damage * levelMult + (st.str || 1) * 2.2 + magicBonus + buildDamageBonus + gearDmg) * setDmgMult
   );
@@ -4063,39 +4229,48 @@ export function computeFighterDerivedStats(
   const moveSpeed = Number(
     ((6.3 + (st.agi || 1) * 0.2 + (st.dex || 1) * 0.06 + buildSpeedBonus + gearSpeed) * setSpeedMult).toFixed(2)
   );
-  const critChance = Math.min(82, Math.round(weapon.critBonus + (st.agi || 1) * 0.9 + (st.lck || 1) * 1.35 + gearCrit + setCritBonus));
-  const critMult = Number((1.6 + Math.min(0.65, (st.lck || 1) * 0.025)).toFixed(2));
-  const powerScale = Number(((1 + (st.int || 1) * 0.075 + (st.spr || 1) * 0.025 + gearPwrScale) * setDmgMult).toFixed(2));
+  const rawCrit = weapon.critBonus + (st.agi || 1) * 0.9 + (st.lck || 1) * 1.35 + gearCrit + setCritBonus;
+  const critChance = Math.round((rawCrit / (rawCrit + 45)) * 96);
+  const critMult = Number((1.6 + (st.lck || 1) * 0.025).toFixed(2));
+  const powerScale = Number(((1 + (st.int || 1) * 0.075 + (st.spr || 1) * 0.025 + gearPwrScale + mentalManipulationBonus) * setDmgMult).toFixed(2));
 
-  // Dual-Resource Economy: Stamina (Physical maneuvers) + Mana (Skills/Spells)
-  const maxStamina = Math.round(90 + (st.vit || 1) * 5 + (st.agi || 1) * 2 + (avatar.build === 'heavy' ? 10 : 0));
-  const staminaRegen = Number(
-    ((7.2 + (st.vit || 1) * 0.6 + (st.dex || 1) * 0.45) * setStaminaRegenMult).toFixed(1)
-  );
-  const maxMana = Math.round(95 + (st.spr || 1) * 6 + (st.int || 1) * 2 + setManaBonus + (netBonus ? netBonus.bonusEnergy : 0));
-  const manaRegen = Number(
-    ((3.4 + (st.spr || 1) * 0.55 + (st.int || 1) * 0.35 + (weapon.role === 'support' ? 1.5 : 0)) * setManaRegenMult).toFixed(1)
-  );
+  const maxStamina = fourBars.maxStamina;
+  const staminaRegen = fourBars.staminaRegenPerSec;
+  const maxMana = fourBars.maxMana;
+  const manaRegen = fourBars.manaRegenPerSec;
 
-  const armorReduction = Math.min(
-    0.66,
-    0.04 + (st.def || 1) * 0.016 + (st.vit || 1) * 0.005 + (avatar.build === 'heavy' ? 0.05 : 0) + (weapon.armorBonus || 0) + gearArmor + setArmorBonus
-  );
-  const attackSpeedMult = Number((1 + Math.min(0.55, (st.dex || 1) * 0.022)).toFixed(2));
-  const cooldownReduction = Number(Math.min(0.36, (st.dex || 1) * 0.015).toFixed(2));
+  const rawArmor = 0.04 + (st.def || 1) * 0.016 + (st.vit || 1) * 0.005 + (avatar.build === 'heavy' ? 0.05 : 0) + (weapon.armorBonus || 0) + gearArmor + setArmorBonus;
+  const armorReduction = Number(((rawArmor / (rawArmor + 0.55)) * 0.85).toFixed(3));
+  const rawDexSpeed = (st.dex || 1) * 0.022 + thoughtAccelLv * 0.04;
+  const attackSpeedMult = Number((1 + (rawDexSpeed <= 0.65 ? rawDexSpeed : 0.65 + (rawDexSpeed - 0.65) * 0.28)).toFixed(2));
+  const rawCdr = (st.dex || 1) * 0.015 + thoughtAccelLv * 0.05;
+  const cooldownReduction = Number(((rawCdr / (rawCdr + 0.55)) * 0.72).toFixed(2));
   const lootMultiplier = Number((1 + (st.lck || 1) * 0.035).toFixed(2));
 
-  // Tangible Physical & Tactical Stat Perks
+  // Tangible Physical & Tactical Stat Perks (uncapped diminishing curves)
   const knockbackMult = Number((1 + (st.str || 1) * 0.018).toFixed(2));
-  const jumpHeightMult = Number((1 + Math.min(0.38, (st.agi || 1) * 0.022)).toFixed(2));
-  const dodgeDistMult = Number((1 + Math.min(0.45, (st.agi || 1) * 0.025) + setDodgeBonus).toFixed(2));
-  const parryWindowSec = Number(Math.min(0.46, 0.22 + (st.def || 1) * 0.009 + setParryBonus).toFixed(2));
-  const powerRadiusMult = Number(((1 + Math.min(0.4, (st.int || 1) * 0.016)) * setRadiusMult).toFixed(2));
-  const outOfCombatHpRegen = Number(((st.vit || 1) * 0.55).toFixed(1));
+  const rawJump = (st.agi || 1) * 0.022;
+  const jumpHeightMult = Number((1 + (rawJump / (rawJump + 0.45)) * 0.65).toFixed(2));
+  const rawDodge = (st.agi || 1) * 0.025 + setDodgeBonus;
+  const dodgeDistMult = Number((1 + (rawDodge / (rawDodge + 0.5)) * 0.85).toFixed(2));
+  const rawParry = (st.def || 1) * 0.009 + setParryBonus;
+  const parryWindowSec = Number((0.22 + (rawParry / (rawParry + 0.35)) * 0.38).toFixed(2));
+  const rawPowRad = (st.int || 1) * 0.016 + mentalManipulationBonus;
+  const powerRadiusMult = Number(((1 + (rawPowRad <= 0.4 ? rawPowRad : 0.4 + (rawPowRad - 0.4) * 0.35)) * setRadiusMult).toFixed(2));
+  const outOfCombatHpRegen = fourBars.bloodRegenPerSec;
   const resourceYieldMult = Number((1 + (st.lck || 1) * 0.04).toFixed(2));
+
+  const lck = Math.max(1, st.lck || 1);
+  const luckySurviveChance = Number(Math.min(55, 4 + lck * 1.15).toFixed(1));
+  const chestBonusPct = Math.round(Math.min(180, lck * 4.5));
+  const dismantleDiscountPct = Math.round(Math.min(45, lck * 1.4));
+  const blueprintStabilityBonus = Number(Math.min(35, lck * 1.1).toFixed(1));
+  const ritualSuccessBonusPct = Number(Math.min(28, lck * 0.9).toFixed(1));
 
   return {
     maxHp,
+    maxBlood: fourBars.maxBlood,
+    bloodRegenPerSec: fourBars.bloodRegenPerSec,
     attackDamage,
     heavyDamage,
     moveSpeed,
@@ -4106,6 +4281,8 @@ export function computeFighterDerivedStats(
     staminaRegen,
     maxMana,
     manaRegen,
+    maxSoul: fourBars.maxSoul,
+    soulRegenPerSec: fourBars.soulRegenPerSec,
     maxEnergy: maxMana,
     energyRegen: manaRegen,
     armorReduction,
@@ -4119,6 +4296,11 @@ export function computeFighterDerivedStats(
     powerRadiusMult,
     outOfCombatHpRegen,
     resourceYieldMult,
+    luckySurviveChance,
+    chestBonusPct,
+    dismantleDiscountPct,
+    blueprintStabilityBonus,
+    ritualSuccessBonusPct,
     setLifestealPct,
     activeSetBonuses,
   };

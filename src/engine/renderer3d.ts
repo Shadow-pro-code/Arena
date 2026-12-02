@@ -13,8 +13,11 @@ import type {
   WorldFastTravelDef,
   WorldNpcDef,
   WorldPortalDef,
+  BodyPartId,
+  MatrixElementId,
 } from '../types/game';
 import { MONSTERS, WEAPONS } from '../data/gameCatalog';
+import { MATRIX_ELEMENTS } from '../data/elementsMatrix';
 import { WORLD_BUILDINGS, WORLD_TEMPLES } from '../data/worldLaws';
 import {
   renderUnifiedFighterMesh,
@@ -63,6 +66,13 @@ export interface RenderFighter {
   vy?: number;
   squash?: number;
   isAirborne?: boolean;
+  // V0.008 Martial & Aura visuals
+  martialPart?: BodyPartId;
+  martialSpin360?: boolean;
+  martialPhase?: 'startup' | 'active' | 'recovery' | 'idle';
+  martialTimer?: number;
+  auraColor?: string;
+  paralysisTimer?: number;
 }
 
 export interface RenderMonster {
@@ -85,6 +95,19 @@ export interface RenderMonster {
   shockedTimer?: number;
   enraged?: boolean;
   isBoss: boolean;
+  // V0.008 Eye of Truth telemetry
+  innateElement?: MatrixElementId;
+  stamina?: number;
+  maxStamina?: number;
+  mana?: number;
+  maxMana?: number;
+  soul?: number;
+  maxSoul?: number;
+  speciesId?: string;
+  speciesRank?: string;
+  scaleMult?: number;
+  customBodyColor?: string;
+  customAccentColor?: string;
 }
 
 export interface RenderProjectile {
@@ -204,6 +227,7 @@ export interface RenderScenePayload {
   showFloatingDamage?: boolean;
   displaySettings?: DisplaySettings;
   lockedTargetPos?: { x: number; y: number; z: number; radius: number } | null;
+  eyeOfTruthActive?: boolean;
 }
 
 interface PolyOpts {
@@ -264,6 +288,99 @@ function hexWithAlpha(hex: string, alpha: number): string {
   if (rgbaTintCache.size > 1024) rgbaTintCache.clear();
   rgbaTintCache.set(key, cached);
   return cached;
+}
+
+function blendHex(hexA: string, hexB: string, t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  const a = parseHex(hexA);
+  const b = parseHex(hexB);
+  const r = Math.round(a[0] + (b[0] - a[0]) * clamped);
+  const g = Math.round(a[1] + (b[1] - a[1]) * clamped);
+  const bl = Math.round(a[2] + (b[2] - a[2]) * clamped);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${bl.toString(16).padStart(2, '0')}`;
+}
+
+function computeDiurnalPalette(hourRaw: number, isOverworld: boolean): {
+  topTint: string;
+  horizonTint: string;
+  fogTint: string;
+  tintBlend: number;
+  lightScale: number;
+  sunAlpha: number;
+  moonAlpha: number;
+  starAlpha: number;
+  sunHeightRatio: number;
+} {
+  if (!isOverworld) {
+    return {
+      topTint: '#16243D',
+      horizonTint: '#38BDF8',
+      fogTint: '#1C2230',
+      tintBlend: 0,
+      lightScale: 1.0,
+      sunAlpha: 0.9,
+      moonAlpha: 0.4,
+      starAlpha: 0.25,
+      sunHeightRatio: 0.21,
+    };
+  }
+  const h = ((hourRaw % 24) + 24) % 24;
+  // Smooth transitions across Night (20-5), Dawn (5-8), Day (8-17.5), Dusk (17.5-20)
+  if (h >= 5 && h < 8) {
+    const t = (h - 5) / 3;
+    return {
+      topTint: blendHex('#080F24', '#1E3A6D', t),
+      horizonTint: blendHex('#FB923C', '#FDE68A', t),
+      fogTint: blendHex('#311B3D', '#7C5A58', t),
+      tintBlend: 0.58 - t * 0.24,
+      lightScale: 0.78 + t * 0.22,
+      sunAlpha: 0.5 + t * 0.48,
+      moonAlpha: Math.max(0, 0.45 * (1 - t)),
+      starAlpha: Math.max(0.08, 0.55 * (1 - t)),
+      sunHeightRatio: 0.36 - t * 0.14,
+    };
+  }
+  if (h >= 8 && h < 17.5) {
+    const noonDist = Math.abs(h - 12.75) / 4.75;
+    return {
+      topTint: '#133C73',
+      horizonTint: '#7DD3FC',
+      fogTint: '#2E4C6D',
+      tintBlend: 0.24,
+      lightScale: 1.04 - noonDist * 0.08,
+      sunAlpha: 1.0,
+      moonAlpha: 0.0,
+      starAlpha: 0.02,
+      sunHeightRatio: 0.14 + noonDist * 0.1,
+    };
+  }
+  if (h >= 17.5 && h < 20) {
+    const t = (h - 17.5) / 2.5;
+    return {
+      topTint: blendHex('#1E295E', '#070B19', t),
+      horizonTint: blendHex('#F97316', '#9D174D', t),
+      fogTint: blendHex('#6D3143', '#16142B', t),
+      tintBlend: 0.52 + t * 0.24,
+      lightScale: 0.94 - t * 0.24,
+      sunAlpha: Math.max(0, 0.95 * (1 - t)),
+      moonAlpha: t * 0.78,
+      starAlpha: 0.15 + t * 0.65,
+      sunHeightRatio: 0.26 + t * 0.14,
+    };
+  }
+  // Night (20..24 or 0..5)
+  const nightDepth = h >= 20 ? (h - 20) / 4 : 1 - h / 5;
+  return {
+    topTint: '#040814',
+    horizonTint: '#172554',
+    fogTint: '#0A1124',
+    tintBlend: 0.82,
+    lightScale: 0.72 + (1 - nightDepth) * 0.04,
+    sunAlpha: 0.0,
+    moonAlpha: 0.92,
+    starAlpha: 0.88,
+    sunHeightRatio: 0.16,
+  };
 }
 
 function shadeColorFast(
@@ -417,6 +534,7 @@ export class SoftwareRenderer3D {
   private near = 0.45;
   private fogColor = '#1C2230';
   private isOverworld = false;
+  private diurnalLightScale = 1.0;
   private activeQuality: GraphicsQuality = 'balanced';
   private rimTintR = 90;
   private rimTintG = 165;
@@ -783,7 +901,7 @@ export class SoftwareRenderer3D {
       const ndoth = Math.max(0, nx * HALF_X + ny * HALF_Y + nz * HALF_Z);
       const specPow = ndoth * ndoth * ndoth * ndoth;
       const specAmt = opts?.specular ? specPow * opts.specular : this.activeQuality === 'impossible' ? specPow * 0.14 : 0;
-      const intensity = 0.45 + ndotl * 0.64 + hemi * 0.18;
+      const intensity = (0.45 + ndotl * 0.64 + hemi * 0.18) * this.diurnalLightScale;
       fill = shadeColorFast(
         color,
         intensity,
@@ -1495,12 +1613,20 @@ export class SoftwareRenderer3D {
     camYaw: number,
     quality: GraphicsQuality = 'balanced',
     time = 0,
-    biomeSkyTint?: string
+    biomeSkyTint?: string,
+    worldTimeHour = 12
   ) {
+    const diurnal = computeDiurnalPalette(worldTimeHour, Boolean(arena.isOverworld));
+    const hourQuant = Math.round(worldTimeHour * 6); // Smooth 10-min step cache updates
     // Quantize camera yaw gently (~2 deg steps) so offscreen mountain/sky layer caches across ~90% of frames!
     const yawQuant = Math.round(camYaw * 28);
-    const key = `${this.width}x${this.height}|${arena.id}|${biomeSkyTint || ''}|${quality}|${yawQuant}`;
+    const key = `${this.width}x${this.height}|${arena.id}|${biomeSkyTint || ''}|${quality}|${yawQuant}|${hourQuant}`;
     const sCtx = this.ensureSkyCanvas(this.width, this.height);
+
+    const skyTopCol = diurnal.tintBlend > 0 ? blendHex(arena.skyTop, diurnal.topTint, diurnal.tintBlend) : arena.skyTop;
+    const baseMid = biomeSkyTint || arena.skyMid;
+    const skyMidCol = diurnal.tintBlend > 0 ? blendHex(baseMid, diurnal.topTint, diurnal.tintBlend * 0.65) : baseMid;
+    const skyHorCol = diurnal.tintBlend > 0 ? blendHex(arena.skyHorizon, diurnal.horizonTint, diurnal.tintBlend) : arena.skyHorizon;
 
     if (sCtx && this.skyCanvas) {
       if (this.skyCacheKey !== key) {
@@ -1508,39 +1634,44 @@ export class SoftwareRenderer3D {
         const w = this.width;
         const h = this.height;
         const grad = sCtx.createLinearGradient(0, 0, 0, h);
-        grad.addColorStop(0, arena.skyTop);
-        grad.addColorStop(0.44, biomeSkyTint || arena.skyMid);
-        grad.addColorStop(0.75, arena.skyHorizon);
-        grad.addColorStop(1, arena.skyTop);
+        grad.addColorStop(0, skyTopCol);
+        grad.addColorStop(0.44, skyMidCol);
+        grad.addColorStop(0.75, skyHorCol);
+        grad.addColorStop(1, skyTopCol);
         sCtx.fillStyle = grad;
         sCtx.fillRect(0, 0, w, h);
 
         if (quality !== 'eco') {
           const sunX = w * (0.72 - ((camYaw * 0.08) % 0.4));
-          const sunY = h * 0.21;
+          const sunY = h * diurnal.sunHeightRatio;
           const orbR = Math.min(w, h) * 0.095;
-          const haloR = orbR * (quality === 'impossible' ? 4.8 : 3.8);
-          const halo = sCtx.createRadialGradient(sunX, sunY, orbR * 0.18, sunX, sunY, haloR);
-          halo.addColorStop(0, hexWithAlpha(arena.floorTrim, 0.65));
-          halo.addColorStop(0.45, hexWithAlpha(arena.floorTrim, 0.18));
-          halo.addColorStop(1, 'rgba(0,0,0,0)');
-          sCtx.fillStyle = halo;
-          sCtx.beginPath();
-          sCtx.arc(sunX, sunY, haloR, 0, Math.PI * 2);
-          sCtx.fill();
+          if (diurnal.sunAlpha > 0.03) {
+            const haloR = orbR * (quality === 'impossible' ? 4.8 : 3.8);
+            const halo = sCtx.createRadialGradient(sunX, sunY, orbR * 0.18, sunX, sunY, haloR);
+            halo.addColorStop(0, hexWithAlpha(diurnal.horizonTint || arena.floorTrim, 0.72 * diurnal.sunAlpha));
+            halo.addColorStop(0.45, hexWithAlpha(diurnal.horizonTint || arena.floorTrim, 0.22 * diurnal.sunAlpha));
+            halo.addColorStop(1, 'rgba(0,0,0,0)');
+            sCtx.fillStyle = halo;
+            sCtx.beginPath();
+            sCtx.arc(sunX, sunY, haloR, 0, Math.PI * 2);
+            sCtx.fill();
 
-          sCtx.fillStyle = hexWithAlpha(arena.pillarAccent, 0.88);
-          sCtx.beginPath();
-          sCtx.arc(sunX, sunY, orbR * 0.54, 0, Math.PI * 2);
-          sCtx.fill();
+            sCtx.globalAlpha = diurnal.sunAlpha;
+            sCtx.fillStyle = diurnal.horizonTint || arena.pillarAccent;
+            sCtx.beginPath();
+            sCtx.arc(sunX, sunY, orbR * 0.54, 0, Math.PI * 2);
+            sCtx.fill();
+            sCtx.globalAlpha = 1;
+          }
 
-          if (quality === 'mythic' || quality === 'impossible') {
+          if (diurnal.moonAlpha > 0.04 || quality === 'mythic' || quality === 'impossible') {
             const moonX = w * (0.24 + ((camYaw * 0.06) % 0.25));
             const moonY = h * 0.16;
-            sCtx.globalAlpha = 0.72;
-            sCtx.fillStyle = '#BAE6FD';
+            const mAlpha = Math.max(diurnal.moonAlpha, quality === 'mythic' || quality === 'impossible' ? 0.5 : 0);
+            sCtx.globalAlpha = mAlpha;
+            sCtx.fillStyle = '#E0F2FE';
             sCtx.beginPath();
-            sCtx.arc(moonX, moonY, orbR * 0.34, 0, Math.PI * 2);
+            sCtx.arc(moonX, moonY, orbR * 0.36, 0, Math.PI * 2);
             sCtx.fill();
             sCtx.globalAlpha = 1;
           }
@@ -1549,7 +1680,7 @@ export class SoftwareRenderer3D {
         const horizonY = h * 0.45;
         const parallax = ((camYaw % (Math.PI * 2)) / (Math.PI * 2)) * w;
         const peaks = 14;
-        sCtx.fillStyle = 'rgba(8, 12, 20, 0.34)';
+        sCtx.fillStyle = diurnal.starAlpha > 0.5 ? 'rgba(5, 8, 18, 0.52)' : 'rgba(8, 12, 20, 0.34)';
         sCtx.beginPath();
         sCtx.moveTo(0, h);
         for (let i = -2; i <= peaks + 2; i++) {
@@ -1562,7 +1693,7 @@ export class SoftwareRenderer3D {
         sCtx.fill();
 
         if (quality !== 'eco') {
-          sCtx.fillStyle = 'rgba(12, 16, 26, 0.48)';
+          sCtx.fillStyle = diurnal.starAlpha > 0.5 ? 'rgba(8, 12, 24, 0.65)' : 'rgba(12, 16, 26, 0.48)';
           sCtx.beginPath();
           sCtx.moveTo(0, h);
           for (let i = -2; i <= peaks + 2; i++) {
@@ -1577,26 +1708,30 @@ export class SoftwareRenderer3D {
       }
       ctx.drawImage(this.skyCanvas, 0, 0);
     } else {
-      ctx.fillStyle = arena.skyMid;
+      ctx.fillStyle = skyMidCol;
       ctx.fillRect(0, 0, this.width, this.height);
     }
 
-    // Dynamic lightweight star shimmer & aurora ribbons on High+
-    if (quality === 'high' || quality === 'ultra' || quality === 'mythic' || quality === 'impossible') {
+    // Dynamic lightweight star shimmer & aurora ribbons (stronger at night & dawn/dusk)
+    const nightStarFactor = Math.max(diurnal.starAlpha, quality === 'high' || quality === 'ultra' || quality === 'mythic' || quality === 'impossible' ? 0.35 : 0);
+    if (nightStarFactor > 0.08) {
       ctx.fillStyle = '#E2E8F0';
-      const starCount = quality === 'impossible' ? 54 : quality === 'mythic' ? 40 : quality === 'ultra' ? 26 : 16;
+      const starCount =
+        diurnal.starAlpha > 0.6
+          ? quality === 'eco' ? 24 : 58
+          : quality === 'impossible' ? 54 : quality === 'mythic' ? 40 : quality === 'ultra' ? 26 : 16;
       for (let i = 0; i < starCount; i++) {
         const sx = ((i * 173 + camYaw * 90) % this.width + this.width) % this.width;
         const sy = (i * 67) % (this.height * 0.34);
-        ctx.globalAlpha = 0.22 + 0.3 * Math.sin(time * 2.2 + i);
+        ctx.globalAlpha = Math.min(0.92, (0.22 + 0.3 * Math.sin(time * 2.2 + i)) * (0.4 + nightStarFactor * 0.9));
         const sz = i % 5 === 0 ? 2.4 : 1.7;
         ctx.fillRect(sx, sy, sz, sz);
       }
 
-      if (quality === 'ultra' || quality === 'mythic' || quality === 'impossible') {
+      if (quality === 'ultra' || quality === 'mythic' || quality === 'impossible' || diurnal.starAlpha > 0.65) {
         const auroraY = this.height * 0.22;
-        ctx.globalAlpha = quality === 'impossible' ? 0.24 : 0.16;
-        ctx.fillStyle = arena.pillarAccent;
+        ctx.globalAlpha = quality === 'impossible' ? 0.24 : 0.14;
+        ctx.fillStyle = diurnal.starAlpha > 0.6 ? '#38BDF8' : arena.pillarAccent;
         ctx.beginPath();
         ctx.moveTo(0, auroraY);
         const stepX = Math.max(48, Math.floor(this.width / 10));
@@ -1835,15 +1970,17 @@ export class SoftwareRenderer3D {
         ctx.globalAlpha =
           tz.kind === 'water_lake'
             ? 0.48
-            : tz.kind === 'meadow'
-              ? 0.22
-              : tz.kind === 'ash_land'
-                ? 0.26
-                : tz.kind === 'magma_pool'
-                  ? pulse + 0.16
-                  : pulse;
+            : tz.kind === 'stone_plaza'
+              ? 0.54
+              : tz.kind === 'meadow'
+                ? 0.22
+                : tz.kind === 'ash_land'
+                  ? 0.26
+                  : tz.kind === 'magma_pool'
+                    ? pulse + 0.16
+                    : pulse;
         ctx.fill();
-        ctx.globalAlpha = tz.kind === 'meadow' || tz.kind === 'ash_land' ? 0.35 : 0.78;
+        ctx.globalAlpha = tz.kind === 'meadow' || tz.kind === 'ash_land' ? 0.35 : tz.kind === 'stone_plaza' ? 0.65 : 0.78;
         ctx.strokeStyle = tz.color;
         ctx.lineWidth = 2;
         ctx.stroke();
@@ -2053,6 +2190,135 @@ export class SoftwareRenderer3D {
         { unlit: true }
       );
       this.addPyramid({ x: prop.x, y: 2.9 * s, z: prop.z }, 2.75 * s, 2.1 * s, yaw, roof);
+    } else if (prop.kind === 'guild_manor') {
+      const wall = prop.color || '#E2D9C8';
+      const roof = prop.accentColor || '#991B1B';
+      this.addBox({ x: prop.x, y: 0.22 * s, z: prop.z }, { x: 4.5 * s, y: 0.44 * s, z: 4.1 * s }, yaw, '#64748B');
+      this.addBox({ x: prop.x, y: 1.65 * s, z: prop.z }, { x: 4.2 * s, y: 2.4 * s, z: 3.8 * s }, yaw, wall);
+      this.addBox({ x: prop.x, y: 2.85 * s, z: prop.z }, { x: 4.75 * s, y: 0.24 * s, z: 4.35 * s }, yaw, '#5C3A21');
+      this.addBox({ x: prop.x, y: 3.72 * s, z: prop.z }, { x: 4.6 * s, y: 1.72 * s, z: 4.2 * s }, yaw, wall);
+      this.addPyramid({ x: prop.x, y: 4.6 * s, z: prop.z }, 3.45 * s, 2.05 * s, yaw, roof);
+      this.addBox(
+        this.localToWorld({ x: prop.x, y: 5.4 * s, z: prop.z }, yaw, 1.25 * s, 0, -0.85 * s),
+        { x: 0.55 * s, y: 1.55 * s, z: 0.55 * s },
+        yaw,
+        '#64748B'
+      );
+      this.addBox(
+        this.localToWorld({ x: prop.x, y: 1.2 * s, z: prop.z }, yaw, 0, 0, 1.94 * s),
+        { x: 1.12 * s, y: 1.9 * s, z: 0.14 },
+        yaw,
+        prop.buildingId ? '#FDE68A' : '#5C3A21',
+        prop.buildingId ? { unlit: true } : undefined
+      );
+      for (const sx of [-1.2 * s, 1.2 * s]) {
+        this.addBox(
+          this.localToWorld({ x: prop.x, y: 3.72 * s, z: prop.z }, yaw, sx, 0, 2.13 * s),
+          { x: 0.64 * s, y: 0.7 * s, z: 0.1 },
+          yaw,
+          '#FDE68A',
+          { unlit: true }
+        );
+      }
+    } else if (prop.kind === 'citadel_keep') {
+      const wall = prop.color || '#CBD5E1';
+      const trim = prop.accentColor || '#E6B85C';
+      this.addBox({ x: prop.x, y: 0.35 * s, z: prop.z }, { x: 7.9 * s, y: 0.7 * s, z: 7.9 * s }, yaw, '#475569');
+      this.addBox({ x: prop.x, y: 3.4 * s, z: prop.z }, { x: 6.4 * s, y: 5.4 * s, z: 6.4 * s }, yaw, wall);
+      this.addBox({ x: prop.x, y: 7.4 * s, z: prop.z }, { x: 3.6 * s, y: 2.6 * s, z: 3.6 * s }, yaw, wall);
+      this.addPyramid({ x: prop.x, y: 8.7 * s, z: prop.z }, 2.8 * s, 2.1 * s, yaw, trim);
+      this.addBox(
+        this.localToWorld({ x: prop.x, y: 1.8 * s, z: prop.z }, yaw, 0, 0, 3.24 * s),
+        { x: 1.75 * s, y: 2.55 * s, z: 0.18 },
+        yaw,
+        prop.buildingId ? '#FDE68A' : '#4A3324',
+        prop.buildingId ? { unlit: true } : undefined
+      );
+      this.addBox(
+        this.localToWorld({ x: prop.x, y: 4.55 * s, z: prop.z }, yaw, 0, 0, 3.26 * s),
+        { x: 1.45 * s, y: 1.85 * s, z: 0.14 },
+        yaw,
+        trim,
+        { unlit: true }
+      );
+      for (const sx of [-3.1 * s, 3.1 * s]) {
+        for (const sz of [-3.1 * s, 3.1 * s]) {
+          const tp = this.localToWorld({ x: prop.x, y: 3.4 * s, z: prop.z }, yaw, sx, 0, sz);
+          this.addTaperedCylinder(tp, 1.05 * s, 0.95 * s, 6.8 * s, yaw, 6, wall);
+          this.addTaperedCylinder({ x: tp.x, y: 7.55 * s, z: tp.z }, 1.15 * s, 0, 1.55 * s, yaw, 6, trim);
+        }
+      }
+    } else if (prop.kind === 'city_wall_segment') {
+      const wall = prop.color || '#CBD5E1';
+      const trim = prop.accentColor || '#E6B85C';
+      this.addBox({ x: prop.x, y: 2.3 * s, z: prop.z }, { x: 18.0 * s, y: 4.6 * s, z: 2.4 * s }, yaw, wall);
+      this.addBox(
+        this.localToWorld({ x: prop.x, y: 4.05 * s, z: prop.z }, yaw, 0, 0, 1.22 * s),
+        { x: 18.0 * s, y: 0.34 * s, z: 0.14 },
+        yaw,
+        trim
+      );
+      for (let i = -2; i <= 2; i++) {
+        this.addBox(
+          this.localToWorld({ x: prop.x, y: 5.05 * s, z: prop.z }, yaw, i * 3.6 * s, 0, 0.85 * s),
+          { x: 1.7 * s, y: 0.95 * s, z: 0.72 * s },
+          yaw,
+          wall
+        );
+      }
+    } else if (prop.kind === 'watch_tower') {
+      const wall = prop.color || '#CBD5E1';
+      const trim = prop.accentColor || '#E6B85C';
+      this.addTaperedCylinder({ x: prop.x, y: 0.35 * s, z: prop.z }, 2.45 * s, 2.25 * s, 0.7 * s, yaw, segs, '#475569');
+      this.addTaperedCylinder({ x: prop.x, y: 3.4 * s, z: prop.z }, 2.05 * s, 1.7 * s, 6.2 * s, yaw, segs, wall);
+      this.addTaperedCylinder({ x: prop.x, y: 6.9 * s, z: prop.z }, 1.95 * s, 2.3 * s, 1.1 * s, yaw, segs, '#5C3A21');
+      this.addTaperedCylinder({ x: prop.x, y: 8.65 * s, z: prop.z }, 2.55 * s, 0, 2.4 * s, yaw, segs, trim);
+      this.addEllipsoid({ x: prop.x, y: 10.05 * s, z: prop.z }, 0.42 * s, 0.42 * s, 0.42 * s, time * 2, 6, 3, trim, { unlit: true });
+    } else if (prop.kind === 'market_pavilion') {
+      const frame = prop.color || '#F8FAFC';
+      const cloth = prop.accentColor || '#E6B85C';
+      for (const px of [-1.65 * s, 1.65 * s]) {
+        for (const pz of [-1.25 * s, 1.25 * s]) {
+          this.addBox(
+            this.localToWorld({ x: prop.x, y: 1.35 * s, z: prop.z }, yaw, px, 0, pz),
+            { x: 0.18 * s, y: 2.7 * s, z: 0.18 * s },
+            yaw,
+            '#6B4423'
+          );
+        }
+      }
+      this.addBox({ x: prop.x, y: 2.75 * s, z: prop.z }, { x: 3.9 * s, y: 0.24 * s, z: 3.1 * s }, yaw, cloth);
+      this.addBox(
+        this.localToWorld({ x: prop.x, y: 0.48 * s, z: prop.z }, yaw, 0, 0, -0.35 * s),
+        { x: 2.8 * s, y: 0.95 * s, z: 0.85 * s },
+        yaw,
+        frame
+      );
+    } else if (prop.kind === 'harbor_dock') {
+      const pier = prop.color || '#8B5E34';
+      const beacon = prop.accentColor || '#38BDF8';
+      this.addBox(
+        this.localToWorld({ x: prop.x, y: 0.5 * s, z: prop.z }, yaw, 0, 0, -3.4 * s),
+        { x: 4.4 * s, y: 1.0 * s, z: 2.4 * s },
+        yaw,
+        '#64748B'
+      );
+      this.addBox(
+        this.localToWorld({ x: prop.x, y: 0.42 * s, z: prop.z }, yaw, 0, 0, 1.8 * s),
+        { x: 3.4 * s, y: 0.36 * s, z: 9.6 * s },
+        yaw,
+        pier
+      );
+      const lPos = this.localToWorld({ x: prop.x, y: 2.6 * s, z: prop.z }, yaw, 2.2 * s, 0, -2.8 * s);
+      this.addTaperedCylinder(lPos, 1.02 * s, 0.78 * s, 5.2 * s, yaw, segs, '#94A3B8');
+      this.addEllipsoid({ x: lPos.x, y: 5.45 * s, z: lPos.z }, 0.76 * s, 0.76 * s, 0.76 * s, time * 2, 6, 4, beacon, { unlit: true });
+    } else if (prop.kind === 'elf_canopy_spire') {
+      const bark = prop.color || '#065F46';
+      const glow = prop.accentColor || '#34D399';
+      this.addTaperedCylinder({ x: prop.x, y: 2.7 * s, z: prop.z }, 1.95 * s, 1.15 * s, 5.4 * s, yaw, segs, bark);
+      this.addTaperedCylinder({ x: prop.x, y: 4.1 * s, z: prop.z }, 2.4 * s, 2.85 * s, 0.55 * s, yaw, segs + 2, '#6B4423');
+      this.addTaperedCylinder({ x: prop.x, y: 5.55 * s, z: prop.z }, 1.6 * s, 1.4 * s, 2.4 * s, yaw, segs, bark);
+      this.addTaperedCylinder({ x: prop.x, y: 8.4 * s, z: prop.z }, 2.7 * s, 0, 3.8 * s, yaw, segs, glow, { unlit: true, alpha: 0.9 });
     } else if (prop.kind === 'fountain') {
       this.addTaperedCylinder({ x: prop.x, y: 0.55 * s, z: prop.z }, 2.55 * s, 2.75 * s, 0.7 * s, 0, segs + 2, '#64748B');
       this.addTaperedCylinder({ x: prop.x, y: 0.82 * s, z: prop.z }, 2.25 * s, 2.25 * s, 0.12 * s, 0, segs + 2, '#38BDF8', {
@@ -2259,21 +2525,45 @@ export class SoftwareRenderer3D {
     const segs = this.getSegCount(quality);
     const moving = 'isMoving' in npc && Boolean(npc.isMoving);
     const walkPhase = 'walkPhase' in npc ? (npc.walkPhase ?? 0) : 0;
-    const bob = moving ? Math.abs(Math.sin(walkPhase * 8)) * 0.08 : Math.sin(time * 2.2 + npc.x) * 0.04;
+    const isChild = npc.role === 'child';
+    const isWoman = npc.role === 'woman';
+    const isGatekeeper = npc.role === 'gatekeeper';
+    const sc = isChild ? 0.68 : isGatekeeper ? 1.12 : 1.0;
+    const bob = moving ? Math.abs(Math.sin(walkPhase * (isChild ? 11 : 8))) * (isChild ? 0.11 : 0.08) : Math.sin(time * 2.2 + npc.x) * 0.04;
     const o: Vec3 = { x: npc.x, y: bob, z: npc.z };
     const robe = npc.robeColor || '#1E3A5F';
     const accent = npc.accentColor || '#E6B85C';
 
-    this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 0.78, 0), 0.54, 0.34, 1.5, npc.yaw, segs, robe);
-    this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 1.38, 0), 0.4, 0.26, 0.38, npc.yaw, segs, accent);
-    this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 1.56, 0), 0.14, 0.12, 0.18, npc.yaw, 6, '#E8BA97');
-    this.addEllipsoid(this.localToWorld(o, npc.yaw, 0, 1.84, 0), 0.24, 0.26, 0.24, npc.yaw, segs, 4, '#F1C6A3');
-    if (npc.role === 'guard') {
+    const skirtBot = isWoman ? 0.66 * sc : 0.54 * sc;
+    const skirtTop = isWoman ? 0.28 * sc : 0.34 * sc;
+    this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 0.78 * sc, 0), skirtBot, skirtTop, 1.5 * sc, npc.yaw, segs, robe);
+    this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 1.38 * sc, 0), 0.4 * sc, 0.26 * sc, 0.38 * sc, npc.yaw, segs, accent);
+    this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 1.56 * sc, 0), 0.14 * sc, 0.12 * sc, 0.18 * sc, npc.yaw, 6, '#E8BA97');
+    this.addEllipsoid(this.localToWorld(o, npc.yaw, 0, 1.84 * sc, 0), 0.24 * sc, 0.26 * sc, 0.24 * sc, npc.yaw, segs, 4, '#F1C6A3');
+
+    if (isGatekeeper) {
+      // Armored halberdier with hovering cyan/gold Gatekeeper seal
+      this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 2.02 * sc, 0), 0.3 * sc, 0.22 * sc, 0.38 * sc, npc.yaw, segs, '#E6B85C');
+      this.addBox(this.localToWorld(o, npc.yaw, 0, 1.46 * sc, 0), { x: 0.96 * sc, y: 0.24 * sc, z: 0.46 * sc }, npc.yaw, '#334155');
+      const halberdPos = this.localToWorld(o, npc.yaw, 0.52 * sc, 1.35 * sc, 0.22 * sc);
+      this.addTaperedCylinder(halberdPos, 0.05 * sc, 0.04 * sc, 2.75 * sc, npc.yaw, 6, '#7C4F2B');
+      this.addOctahedron(this.localToWorld(o, npc.yaw, 0.52 * sc, 2.78 * sc, 0.22 * sc), 0.2 * sc, 0.34 * sc, npc.yaw, '#38BDF8', { unlit: true });
+      this.addTorusRing(this.localToWorld(o, npc.yaw, 0, 2.38 * sc, 0), 0.48 * sc, 0.05 * sc, time * 1.5, Math.PI / 2, 10, '#E6B85C', { unlit: true });
+    } else if (npc.role === 'guard') {
       this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 2.02, 0), 0.28, 0.22, 0.34, npc.yaw, segs, '#94A3B8');
       const spearPos = this.localToWorld(o, npc.yaw, 0.48, 1.25, 0.22);
       this.addTaperedCylinder(spearPos, 0.045, 0.035, 2.35, npc.yaw, 6, '#7C4F2B');
       this.addOctahedron(this.localToWorld(o, npc.yaw, 0.48, 2.48, 0.22), 0.14, 0.26, npc.yaw, '#CBD5E1', { unlit: true });
       this.addBox(this.localToWorld(o, npc.yaw, -0.44, 1.15, 0.16), { x: 0.14, y: 0.75, z: 0.52 }, npc.yaw, accent);
+    } else if (isWoman) {
+      // Hair bun/crown + woven market basket
+      this.addEllipsoid(this.localToWorld(o, npc.yaw, 0, 2.04, -0.14), 0.18, 0.18, 0.22, npc.yaw, 6, 3, '#3B1F16');
+      this.addTorusRing(this.localToWorld(o, npc.yaw, 0, 1.98, 0), 0.26, 0.04, npc.yaw, Math.PI / 2, 8, accent, { unlit: true });
+      this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0.42, 0.92, 0.18), 0.16, 0.24, 0.32, npc.yaw, 6, '#B45309');
+    } else if (isChild) {
+      // Playful cap & floating lantern toy
+      this.addEllipsoid(this.localToWorld(o, npc.yaw, 0, 2.02 * sc, -0.02), 0.25 * sc, 0.14 * sc, 0.25 * sc, npc.yaw, 6, 3, accent);
+      this.addEllipsoid(this.localToWorld(o, npc.yaw, 0.35 * sc, 1.05 * sc + Math.sin(time * 6 + npc.x) * 0.06, 0.18 * sc), 0.12 * sc, 0.12 * sc, 0.12 * sc, time * 2, 6, 3, '#FDE047', { unlit: true });
     } else if (npc.role === 'blacksmith') {
       this.addTaperedCylinder(this.localToWorld(o, npc.yaw, 0, 2.04, -0.02), 0.35, 0.06, 0.46, npc.yaw, segs, robe);
       const hammer = this.localToWorld(o, npc.yaw, 0.48, 1.05, 0.22);
@@ -2447,7 +2737,17 @@ export class SoftwareRenderer3D {
 
     const camYaw = Math.atan2(camera.pos.x - camera.target.x, camera.pos.z - camera.target.z);
     const isOverworld = Boolean(scene.isOverworld || scene.arena.isOverworld);
-    this.beginFrame(ctx, width, height, camera, scene.arena.fogColor, isOverworld);
+    const hourNow = scene.worldTimeHour ?? 12;
+    const diurnal = computeDiurnalPalette(hourNow, isOverworld);
+    this.diurnalLightScale = diurnal.lightScale;
+    const effectiveFog = diurnal.tintBlend > 0 ? blendHex(scene.arena.fogColor, diurnal.fogTint, diurnal.tintBlend) : scene.arena.fogColor;
+    if (diurnal.tintBlend > 0) {
+      const hRgb = parseHex(diurnal.horizonTint);
+      this.rimTintR = Math.round(this.rimTintR * 0.55 + hRgb[0] * 0.45);
+      this.rimTintG = Math.round(this.rimTintG * 0.55 + hRgb[1] * 0.45);
+      this.rimTintB = Math.round(this.rimTintB * 0.55 + hRgb[2] * 0.45);
+    }
+    this.beginFrame(ctx, width, height, camera, effectiveFog, isOverworld);
 
     const p1 = scene.fighters.find((f) => f.team === 'player1');
     const playerPos = p1 ? { x: p1.x, y: p1.y, z: p1.z } : undefined;
@@ -2468,8 +2768,8 @@ export class SoftwareRenderer3D {
     this.tmpClaimedTempleSet.clear();
     if (scene.claimedTemples) for (const id of scene.claimedTemples) this.tmpClaimedTempleSet.add(id);
 
-    // 1. Sky & Horizon Mountains (offscreen cached)
-    this.drawSkyAndBackdrop(ctx, scene.arena, camYaw, scene.quality, scene.time, scene.biomeSkyTint);
+    // 1. Sky & Horizon Mountains (offscreen cached with smooth Day/Night palette)
+    this.drawSkyAndBackdrop(ctx, scene.arena, camYaw, scene.quality, scene.time, scene.biomeSkyTint, hourNow);
 
     // 2. Floor, Biome Regions & Terrain Patches
     this.drawArenaGround(ctx, scene.arena, scene.quality, scene.time);
@@ -2504,9 +2804,11 @@ export class SoftwareRenderer3D {
             alpha: 0.55,
           });
         }
-        if (f.animState === 'power' || f.overdriveActive || f.shieldActive) {
-          const runeCol = f.overdriveActive ? '#F59E0B' : f.shieldActive ? '#10B981' : f.avatar.accentColor || '#38BDF8';
-          const pulse = 1.45 + Math.sin(scene.time * 9) * 0.14;
+        if (f.animState === 'power' || f.overdriveActive || f.shieldActive || f.auraColor || (f.paralysisTimer ?? 0) > 0) {
+          const runeCol = (f.paralysisTimer ?? 0) > 0
+            ? '#A855F7'
+            : f.auraColor || (f.overdriveActive ? '#F59E0B' : f.shieldActive ? '#10B981' : f.avatar.accentColor || '#38BDF8');
+          const pulse = (f.martialSpin360 ? 2.1 : 1.45) + Math.sin(scene.time * 9) * 0.14;
           this.drawGroundRing(ctx, {
             x: f.x,
             y: f.y + 0.04,
@@ -2514,7 +2816,7 @@ export class SoftwareRenderer3D {
             radius: pulse,
             maxRadius: pulse,
             color: runeCol,
-            alpha: f.animState === 'power' ? 0.88 : 0.48,
+            alpha: f.animState === 'power' || f.auraColor ? 0.88 : 0.48,
           });
           if (scene.quality !== 'eco') {
             this.drawGroundRing(ctx, {
@@ -2878,6 +3180,23 @@ export class SoftwareRenderer3D {
       ctx.fillRect(top.sx - barW / 2 - 1, top.sy - barH / 2 - 1, barW + 2, barH + 2);
       ctx.fillStyle = def.isBoss ? '#F97316' : '#EF4444';
       ctx.fillRect(top.sx - barW / 2, top.sy - barH / 2, barW * pct, barH);
+      if (scene.eyeOfTruthActive) {
+        const sPct = Math.max(0, Math.min(1, (m.stamina ?? 60) / Math.max(1, m.maxStamina ?? 60)));
+        const mPct = Math.max(0, Math.min(1, (m.mana ?? 40) / Math.max(1, m.maxMana ?? 40)));
+        ctx.fillStyle = 'rgba(10, 13, 18, 0.78)';
+        ctx.fillRect(top.sx - barW / 2 - 1, top.sy + barH / 2 + 1, barW + 2, 7);
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(top.sx - barW / 2, top.sy + barH / 2 + 2, barW * sPct, 2);
+        ctx.fillStyle = '#38BDF8';
+        ctx.fillRect(top.sx - barW / 2, top.sy + barH / 2 + 5, barW * mPct, 2);
+        if (m.innateElement && MATRIX_ELEMENTS[m.innateElement]) {
+          const elDef = MATRIX_ELEMENTS[m.innateElement];
+          ctx.font = '700 10px Tajawal, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = elDef.color;
+          ctx.fillText(`👁 ${elDef.nameAr}`, top.sx, top.sy - (def.isBoss ? 22 : 9));
+        }
+      }
       if (def.isBoss) {
         ctx.font = '700 12px Tajawal, sans-serif';
         ctx.textAlign = 'center';
@@ -3006,7 +3325,7 @@ export class SoftwareRenderer3D {
             if (!p) continue;
             ctx.fillStyle = sp.accentColor || '#A855F7';
             ctx.fillText('بوابة مغارة [G]', p.sx, p.sy);
-          } else if (sp.kind === 'cottage' && sp.buildingId) {
+          } else if (sp.buildingId) {
             if (playerPos) {
               const dx = sp.x - px;
               const dz = sp.z - pz;
@@ -3014,7 +3333,7 @@ export class SoftwareRenderer3D {
             }
             const bld = WORLD_BUILDINGS.find((b) => b.id === sp.buildingId);
             if (!bld) continue;
-            const p = this.project({ x: sp.x, y: 5.2 * (sp.scale || 1), z: sp.z });
+            const p = this.project({ x: sp.x, y: 6.2 * (sp.scale || 1), z: sp.z });
             if (!p) continue;
             ctx.fillStyle = bld.accentColor || '#FDE68A';
             ctx.fillText(`🏛️ ${bld.nameAr} [G]`, p.sx, p.sy);

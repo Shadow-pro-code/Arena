@@ -7,15 +7,20 @@ import {
   GitBranch,
   Lock,
   Maximize2,
+  Plus,
   RotateCcw,
+  Scissors,
   ShoppingBag,
   Sparkles,
+  Trash2,
+  Workflow,
   Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import type {
   AppLanguage,
+  CombatDeckSlot,
   PlayerProfile,
   PowerId,
   PowerSlots,
@@ -35,6 +40,7 @@ import {
   getPowerRank,
   resolvePowerDef,
 } from '../data/gameCatalog';
+import { DEFAULT_MARTIAL_COMBOS } from '../engine/martialNodeEngine';
 import { FEATURED_COMBAT_FORGE_RECIPES } from '../data/worldLaws';
 import {
   t,
@@ -52,15 +58,22 @@ interface SkillNetworkAndFusionPanelProps {
   onUnlockOrEquipPower: (
     powerId: PowerId,
     slotIndex?: 0 | 1 | 2 | 3,
-    deckIndex?: 0 | 1
+    deckIndex?: 0 | 1 | number | string
   ) => { ok: boolean; message: string };
   onSetActiveSkillDeck: (deckIndex: 0 | 1) => void;
+  onSelectCombatDeck?: (deckIdOrIdx: string | number) => void;
+  onCreateCombatDeck?: (customName?: string) => { ok: boolean; deckId?: string; message: string };
+  onRenameCombatDeck?: (deckId: string, name: string) => void;
+  onDeleteCombatDeck?: (deckId: string) => boolean;
+  onSetCombatDeckStance?: (deckId: string, stanceId: string) => void;
   onUpgradePower: (powerId: PowerId) => { ok: boolean; message: string };
   onUnlockOrEquipRune: (powerId: PowerId, runeId: SkillRuneId) => { ok: boolean; message: string };
   onUnlockNetworkNode: (nodeId: string) => { ok: boolean; message: string };
   onRespecNetworkNodes: () => { ok: boolean; message: string };
   onFusePowers: (fusionId: PowerId) => { ok: boolean; message: string };
   onRenameCustomSkill: (powerId: PowerId, newName: string) => { ok: boolean; message: string };
+  onOpenBlueprintEditor?: (powerId?: PowerId) => void;
+  onDismantleSkill?: (powerId: PowerId) => { ok: boolean; message: string };
   onNavigateStore?: () => void;
   onShowToast: (msg: string) => void;
 }
@@ -81,20 +94,47 @@ export const SkillNetworkAndFusionPanel: React.FC<SkillNetworkAndFusionPanelProp
   language,
   onUnlockOrEquipPower,
   onSetActiveSkillDeck,
+  onSelectCombatDeck,
+  onCreateCombatDeck,
+  onRenameCombatDeck,
+  onDeleteCombatDeck,
+  onSetCombatDeckStance,
   onUpgradePower,
   onUnlockOrEquipRune,
   onUnlockNetworkNode,
   onRespecNetworkNodes,
   onFusePowers,
   onRenameCustomSkill,
+  onOpenBlueprintEditor,
+  onDismantleSkill,
   onNavigateStore,
   onShowToast,
 }) => {
   const isEn = language === 'en';
   const [subTab, setSubTab] = useState<PanelSubTab>('slots');
-  const [editingDeck, setEditingDeck] = useState<0 | 1>(
-    profile.avatar.activeDeckIndex === 1 ? 1 : 0
+
+  const combatDecks: CombatDeckSlot[] = useMemo(() => {
+    if (profile.avatar.combatDecks && profile.avatar.combatDecks.length > 0) {
+      return profile.avatar.combatDecks;
+    }
+    return [
+      {
+        id: 'deck_1',
+        name: isEn ? 'Deck 1' : 'طقم 1',
+        powerSlots: profile.avatar.powerSlots,
+      },
+      {
+        id: 'deck_2',
+        name: isEn ? 'Deck 2' : 'طقم 2',
+        powerSlots: profile.avatar.secondaryPowerSlots || profile.avatar.powerSlots,
+      },
+    ];
+  }, [profile.avatar.combatDecks, profile.avatar.powerSlots, profile.avatar.secondaryPowerSlots, isEn]);
+
+  const [editingDeckId, setEditingDeckId] = useState<string>(
+    profile.avatar.activeCombatDeckId || combatDecks[0]?.id || 'deck_1'
   );
+  const [deckRenameDraft, setDeckRenameDraft] = useState<string | null>(null);
   const [activeSlotIndex, setActiveSlotIndex] = useState<0 | 1 | 2 | 3>(0);
 
   // Constellation pan/zoom/filter state
@@ -116,10 +156,18 @@ export const SkillNetworkAndFusionPanel: React.FC<SkillNetworkAndFusionPanelProp
   const [renameTargetId, setRenameTargetId] = useState<PowerId | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
-  const deck0Slots: PowerSlots = profile.avatar.powerSlots;
-  const deck1Slots: PowerSlots = profile.avatar.secondaryPowerSlots || profile.avatar.powerSlots;
-  const currentDeckSlots = editingDeck === 1 ? deck1Slots : deck0Slots;
+  const activeEditingDeck =
+    combatDecks.find((d) => d.id === editingDeckId) || combatDecks[0];
+  const currentDeckSlots: PowerSlots = activeEditingDeck.powerSlots;
   const currentSlotPowerId = currentDeckSlots[activeSlotIndex];
+
+  const availableStances = useMemo(() => {
+    const map = new Map(DEFAULT_MARTIAL_COMBOS.map((m) => [m.id, m]));
+    for (const c of profile.customMartialCombos || []) {
+      map.set(c.id, c);
+    }
+    return Array.from(map.values());
+  }, [profile.customMartialCombos]);
 
   const networkBonuses = useMemo(
     () => computeSkillNetworkBonuses(profile.unlockedNetworkNodes),
@@ -235,52 +283,186 @@ export const SkillNetworkAndFusionPanel: React.FC<SkillNetworkAndFusionPanelProp
           </button>
         </div>
 
-        {onNavigateStore && (
-          <button
-            type="button"
-            onClick={onNavigateStore}
-            className="px-3 py-1.5 rounded-lg border border-[#E6B85C]/40 bg-[#E6B85C]/10 hover:bg-[#E6B85C]/20 text-xs font-bold text-[#FDE047] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            <span>
-              {isEn
-                ? `Buy Skills & Slots in Store (${unownedCoreCount})`
-                : `شراء المهارات والخانات بالمتجر (${unownedCoreCount})`}
-            </span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenBlueprintEditor && (
+            <button
+              type="button"
+              onClick={() => onOpenBlueprintEditor()}
+              className="px-3 py-1.5 rounded-lg border border-purple-400/45 bg-purple-500/15 hover:bg-purple-500/25 text-xs font-black text-purple-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Workflow className="w-3.5 h-3.5 text-purple-300" />
+              <span>{isEn ? 'Node Workbench' : 'محرر العقد الموحد'}</span>
+            </button>
+          )}
+          {onNavigateStore && (
+            <button
+              type="button"
+              onClick={onNavigateStore}
+              className="px-3 py-1.5 rounded-lg border border-[#E6B85C]/40 bg-[#E6B85C]/10 hover:bg-[#E6B85C]/20 text-xs font-bold text-[#FDE047] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>
+                {isEn
+                  ? `Buy Skills & Slots in Store (${unownedCoreCount})`
+                  : `شراء المهارات والخانات بالمتجر (${unownedCoreCount})`}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* SUBTAB 1: DECK SLOTS & OWNED SKILLS */}
       {subTab === 'slots' && (
         <div className="space-y-4">
-          {/* Deck 1 / Deck 2 Switcher */}
+          {/* 4-6 Combat Decks + Bound Combat Stance Switcher */}
           <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {([0, 1] as const).map((deckIdx) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {combatDecks.map((deck, dIdx) => {
+                  const selected = activeEditingDeck.id === deck.id;
+                  const liveActive =
+                    (profile.avatar.activeCombatDeckId || combatDecks[0]?.id) === deck.id;
+                  return (
+                    <button
+                      key={deck.id}
+                      type="button"
+                      onClick={() => {
+                        setEditingDeckId(deck.id);
+                        setDeckRenameDraft(null);
+                        if (onSelectCombatDeck) {
+                          onSelectCombatDeck(deck.id);
+                        } else {
+                          onSetActiveSkillDeck(dIdx === 1 ? 1 : 0);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+                        selected
+                          ? 'bg-[#38BDF8] text-[#06101E]'
+                          : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+                      }`}
+                    >
+                      <span>{deck.name}</span>
+                      {liveActive && (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.2 rounded ${
+                            selected
+                              ? 'bg-[#06101E]/20 text-[#06101E]'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {isEn ? 'Active' : 'نشط'}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+                {onCreateCombatDeck && combatDecks.length < 6 && (
                   <button
-                    key={deckIdx}
                     type="button"
                     onClick={() => {
-                      setEditingDeck(deckIdx);
-                      onSetActiveSkillDeck(deckIdx);
+                      const res = onCreateCombatDeck();
+                      onShowToast(res.message);
+                      if (res.ok && res.deckId) {
+                        setEditingDeckId(res.deckId);
+                        onSelectCombatDeck?.(res.deckId);
+                      }
                     }}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-black whitespace-nowrap ${
-                      editingDeck === deckIdx
-                        ? 'bg-[#38BDF8] text-[#06101E]'
-                        : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
-                    }`}
+                    className="px-2.5 py-1.5 rounded-lg border border-dashed border-[#E6B85C]/50 bg-[#E6B85C]/10 hover:bg-[#E6B85C]/20 text-[#FDE047] text-xs font-black whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
                   >
-                    {isEn ? `Combat Deck ${deckIdx + 1}` : `الطقم القتالي ${deckIdx + 1}`}
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'New Deck' : 'طقم جديد'} ({combatDecks.length}/6)</span>
                   </button>
-                ))}
+                )}
               </div>
-              <span className="text-xs text-[#94A3B8]">
+              <span className="text-xs text-[#94A3B8] tabular-nums">
                 {isEn
                   ? `Active Slots: ${profile.unlockedSkillSlots} / 4`
                   : `الخانات المفتوحة: ${profile.unlockedSkillSlots} / 4`}
               </span>
+            </div>
+
+            {/* Selected Deck Metadata: Rename + Delete + Bound Combat Stance */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                {deckRenameDraft !== null ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={deckRenameDraft}
+                      onChange={(e) => setDeckRenameDraft(e.target.value)}
+                      maxLength={24}
+                      className="px-2.5 py-1 rounded-lg bg-[#080D18] border border-[#38BDF8]/50 text-white text-xs w-40"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (deckRenameDraft.trim()) {
+                          onRenameCombatDeck?.(activeEditingDeck.id, deckRenameDraft.trim());
+                          onShowToast(isEn ? 'Deck renamed!' : 'تم تحديث اسم الطقم!');
+                        }
+                        setDeckRenameDraft(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#38BDF8] text-[#06101E] font-black cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setDeckRenameDraft(activeEditingDeck.name)}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[#CBD5E1] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>{isEn ? 'Rename Deck' : 'تسمية الطقم'}</span>
+                  </button>
+                )}
+
+                {onDeleteCombatDeck && combatDecks.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fallback = combatDecks.find((d) => d.id !== activeEditingDeck.id);
+                      const ok = onDeleteCombatDeck(activeEditingDeck.id);
+                      if (ok) {
+                        if (fallback) setEditingDeckId(fallback.id);
+                        onShowToast(isEn ? 'Deck deleted.' : 'تم حذف الطقم.');
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{isEn ? 'Delete' : 'حذف'}</span>
+                  </button>
+                )}
+              </div>
+
+              {onSetCombatDeckStance && (
+                <label className="flex items-center gap-2 text-[#CBD5E1]">
+                  <span className="text-[11px] font-bold text-[#E6B85C]">
+                    {isEn ? 'Bound Stance:' : 'وضعية القتال المرتبطة:'}
+                  </span>
+                  <select
+                    value={activeEditingDeck.stanceId || ''}
+                    onChange={(e) => {
+                      onSetCombatDeckStance(activeEditingDeck.id, e.target.value);
+                      onShowToast(
+                        isEn
+                          ? 'Bound Combat Stance updated for this deck!'
+                          : 'تم ربط وضعية القتال بهذا الطقم!'
+                      );
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#080D18] border border-white/15 text-xs font-bold text-white"
+                  >
+                    <option value="">{isEn ? 'Keep Current Stance' : 'الإبقاء على الوضعية الحالية'}</option>
+                    {availableStances.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {isEn ? st.nameEn : st.nameAr}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -407,7 +589,7 @@ export const SkillNetworkAndFusionPanel: React.FC<SkillNetworkAndFusionPanelProp
                       disabled={!req.met}
                       onClick={() =>
                         onShowToast(
-                          onUnlockOrEquipPower(p.id, activeSlotIndex, editingDeck).message
+                          onUnlockOrEquipPower(p.id, activeSlotIndex, activeEditingDeck.id).message
                         )
                       }
                       className={`flex-1 min-w-0 truncate py-1.5 px-3 rounded-lg text-xs font-black disabled:opacity-45 ${
@@ -429,10 +611,32 @@ export const SkillNetworkAndFusionPanel: React.FC<SkillNetworkAndFusionPanelProp
                       <button
                         type="button"
                         onClick={() => onShowToast(onUpgradePower(p.id).message)}
-                        className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-bold text-white whitespace-nowrap shrink-0 flex items-center gap-1"
+                        className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-bold text-white whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
                       >
                         <ArrowUpCircle className="w-3.5 h-3.5 text-[#FDE047]" />
                         <span className="font-mono tabular-nums">{upgGold}G</span>
+                      </button>
+                    )}
+
+                    {onOpenBlueprintEditor && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenBlueprintEditor(p.id)}
+                        title={isEn ? 'Open in Blueprint Editor' : 'فتح وتعديل في محرر العقد Blueprint'}
+                        className="px-2.5 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-xs font-bold text-purple-200 whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Workflow className="w-3.5 h-3.5 text-purple-300" />
+                      </button>
+                    )}
+
+                    {onDismantleSkill && profile.unlockedPowers.length > 1 && (p.id as string) !== 'vitality_root' && (
+                      <button
+                        type="button"
+                        onClick={() => onShowToast(onDismantleSkill(p.id).message)}
+                        title={isEn ? 'Dismantle into Blueprint Nodes (Gold)' : 'تفكيك المهارة إلى عقد Blueprint (ذهب)'}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-xs font-bold text-rose-200 whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Scissors className="w-3.5 h-3.5 text-rose-300" />
                       </button>
                     )}
                   </div>
@@ -754,7 +958,7 @@ export const SkillNetworkAndFusionPanel: React.FC<SkillNetworkAndFusionPanelProp
                             type="button"
                             onClick={() =>
                               onShowToast(
-                                onUnlockOrEquipPower(cs.id, activeSlotIndex, editingDeck).message
+                                onUnlockOrEquipPower(cs.id, activeSlotIndex, activeEditingDeck.id).message
                               )
                             }
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer ${
@@ -797,6 +1001,26 @@ export const SkillNetworkAndFusionPanel: React.FC<SkillNetworkAndFusionPanelProp
                               title={isEn ? 'Rename' : 'إعادة تسمية'}
                             >
                               <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {onOpenBlueprintEditor && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenBlueprintEditor(cs.id)}
+                              className="p-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 border border-purple-400/35 cursor-pointer"
+                              title={isEn ? 'Edit Blueprint' : 'تعديل في محرر Blueprint'}
+                            >
+                              <Workflow className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {onDismantleSkill && profile.unlockedPowers.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => onShowToast(onDismantleSkill(cs.id).message)}
+                              className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/35 cursor-pointer"
+                              title={isEn ? 'Dismantle' : 'تفكيك'}
+                            >
+                              <Scissors className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>

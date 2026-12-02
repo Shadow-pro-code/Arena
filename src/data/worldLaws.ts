@@ -17,25 +17,52 @@ import type {
   WorldCityDef,
   WorldTempleDef,
 } from '../types/game';
+import { ATLAS_CITIES, ATLAS_REALMS } from './etheriaWorldAtlas';
 
 export const INN_REST_COST_GOLD = 40;
 export const DUNGEON_SEAL_COST_GOLD = 240;
 export const DUNGEON_SEAL_COST_MARKS = 6;
+export const GATEKEEPER_FREE_WAYSTONE_ID = 'ws_haven';
+
+export function computeGatekeeperTollGold(
+  targetX: number,
+  targetZ: number,
+  fromX = 0,
+  fromZ = 0,
+  tier?: 'capital' | 'citadel' | 'port' | 'town' | 'waystone',
+  isFreeTarget = false
+): number {
+  if (isFreeTarget) return 0;
+  const dist = Math.hypot(targetX - fromX, targetZ - fromZ);
+  if (dist < 45) return 0;
+  const distFee = Math.round(Math.min(180, dist * 0.024));
+  const tierFee =
+    tier === 'capital'
+      ? 120
+      : tier === 'citadel'
+        ? 95
+        : tier === 'port'
+          ? 75
+          : tier === 'town'
+            ? 65
+            : 55;
+  return Math.max(60, Math.min(320, tierFee + distFee));
+}
 
 export const WORLD_MANA_STAMINA_LAWS = {
   spatialOpenMana: 12,
   spatialTransferMana: 4,
   cartographyManaPerSec: 1.2,
   companionSummonCastMana: 28,
-  normalHitManaGain: 1,
-  normalHitStaminaGain: 1.5,
+  normalHitManaGain: 0,
+  normalHitStaminaGain: 0,
   staminaRegenDelaySec: 0.7,
   manaBladeCostPerHit: 6,
   manaBladeDmgMult: 1.32,
-  transmuteManaCost: 22,
-  transmuteStaminaGain: 45,
-  transmuteStaminaCost: 30,
-  transmuteManaGain: 28,
+  transmuteManaCost: 5,
+  transmuteStaminaGain: 50,
+  transmuteStaminaCost: 50,
+  transmuteManaGain: 5,
   whisperCrystalManaCost: 5,
   waterMoveDragMult: 0.88,
   waterFireDmgMult: 0.7,
@@ -151,6 +178,22 @@ export const STORAGE_ITEM_META: Record<string, StorageItemMetaDef> = {
     nameEn: 'Ether Crystals',
     color: '#38BDF8',
   },
+  awakening_crystal: {
+    id: 'awakening_crystal',
+    category: 'resource',
+    volumeM3: 0.06,
+    nameAr: 'بلورة الإيقاظ النادرة',
+    nameEn: 'Awakening Crystal',
+    color: '#F59E0B',
+  },
+  void_essence: {
+    id: 'void_essence',
+    category: 'resource',
+    volumeM3: 0.06,
+    nameAr: 'جوهر الفراغ الفطري',
+    nameEn: 'Void Core Essence',
+    color: '#C084FC',
+  },
   elixir_heal: {
     id: 'elixir_heal',
     category: 'consumable',
@@ -205,6 +248,22 @@ export const STORAGE_ITEM_META: Record<string, StorageItemMetaDef> = {
     volumeM3: 0.08,
     nameAr: 'بوصلة الكنوز',
     nameEn: 'Treasure Compass',
+    color: '#E6B85C',
+  },
+  scroll_tp_random: {
+    id: 'scroll_tp_random',
+    category: 'consumable',
+    volumeM3: 0.04,
+    nameAr: 'لفيفة الانتقال العشوائي',
+    nameEn: 'Random Teleport Scroll',
+    color: '#A855F7',
+  },
+  scroll_tp_targeted: {
+    id: 'scroll_tp_targeted',
+    category: 'consumable',
+    volumeM3: 0.05,
+    nameAr: 'لفيفة الانتقال المحدد الإمبراطورية',
+    nameEn: 'Imperial Targeted Scroll',
     color: '#E6B85C',
   },
 };
@@ -485,6 +544,23 @@ export function isInSafeCity(x: number, z: number): WorldCityDef | null {
   for (const city of WORLD_CITIES) {
     if (Math.hypot(x - city.x, z - city.z) <= city.safeRadius) {
       return city;
+    }
+  }
+  for (const ac of ATLAS_CITIES) {
+    if (Math.hypot(x - ac.x, z - ac.z) <= ac.safeRadius) {
+      const realm = ATLAS_REALMS[ac.realmId];
+      return {
+        id: ac.id,
+        nameAr: ac.nameAr,
+        nameEn: ac.nameEn,
+        regionId: ac.regionId,
+        subtitleAr: `${realm.nameAr} · ${ac.isPort ? 'ميناء آمن' : 'مدينة آمنة'}`,
+        subtitleEn: `${realm.nameEn} · ${ac.isPort ? 'Safe Harbor' : 'Safe City'}`,
+        x: ac.x,
+        z: ac.z,
+        safeRadius: ac.safeRadius,
+        accentColor: ac.accentColor,
+      };
     }
   }
   return null;

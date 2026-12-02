@@ -95,34 +95,34 @@ export const TopNav: React.FC<TopNavProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('hub')}
-            className="flex items-center gap-2 text-start min-w-0 flex-1 lg:flex-initial lg:shrink-0 group whitespace-nowrap"
+            className="flex items-center gap-2 text-start min-w-0 shrink-0 group whitespace-nowrap cursor-pointer"
           >
             <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center bg-gradient-to-br from-[#1D2D4E] to-[#0B1325] border border-[#38BDF8]/40 text-[#38BDF8] group-hover:border-[#38BDF8] transition-colors shrink-0">
               <Crown className="w-4 h-4" />
             </div>
-            <span className="font-black text-xs sm:text-base xl:text-lg tracking-tight text-white whitespace-nowrap truncate max-w-[125px] sm:max-w-none landscape-hide-brand-text">
+            <span className="font-black text-xs sm:text-sm xl:text-base tracking-tight text-white whitespace-nowrap truncate max-w-[125px] sm:max-w-none landscape-hide-brand-text">
               {t(language, 'brandName')}
             </span>
           </button>
 
-          {/* Zone 2: Clean Single-Line Navigation Links */}
-          <nav className="hidden lg:flex flex-1 min-w-0 items-center justify-center gap-3 xl:gap-5 landscape-phone-inline-nav">
+          {/* Zone 2: Clean Single-Line Navigation Links (bounded, scrollable fallback, zero overlap) */}
+          <nav className="hidden lg:flex flex-1 min-w-0 overflow-x-auto no-scrollbar items-center [justify-content:safe_center] gap-2 xl:gap-4 px-2 landscape-phone-inline-nav">
             {navItems.map((item) => {
               const isActive = active === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
+                  title={item.label}
                   onClick={() => onNavigate(item.id)}
-                  className={`relative h-16 px-1 text-xs xl:text-sm font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 landscape-phone-nav-link ${
+                  className={`relative h-16 px-2 text-xs xl:text-sm font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer landscape-phone-nav-link ${
                     isActive
                       ? 'text-[#38BDF8]'
                       : 'text-[#94A3B8] hover:text-white'
                   }`}
                 >
                   <span className="shrink-0 opacity-85">{item.icon}</span>
-                  <span className="landscape-label-full hidden xl:inline">{item.label}</span>
-                  <span className="landscape-label-short lg:inline xl:hidden">{item.shortLabel}</span>
+                  <span>{item.shortLabel}</span>
                   {isActive && (
                     <span className="absolute inset-x-0 top-nav-active-bar h-0.5 bg-[#38BDF8]" />
                   )}
@@ -133,7 +133,7 @@ export const TopNav: React.FC<TopNavProps> = ({
 
           {/* Zone 3: Currencies + Compact Utilities + Primary Action */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-            <div className="hidden md:flex lg:hidden xl:flex items-center gap-2.5 text-xs text-[#CBD5E1] tabular-nums pe-2 border-e border-white/10 whitespace-nowrap shrink-0 landscape-hide-util">
+            <div className="hidden md:flex lg:hidden xl:flex items-center gap-2 text-xs text-[#CBD5E1] tabular-nums pe-2 border-e border-white/10 whitespace-nowrap shrink-0 landscape-hide-util">
               <span>
                 <span className="text-[#94A3B8]">{t(language, 'level')}</span>{' '}
                 <strong className="text-white font-mono">{level}</strong>

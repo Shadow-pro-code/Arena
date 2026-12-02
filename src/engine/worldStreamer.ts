@@ -3,14 +3,25 @@ import type {
   GraphicsQuality,
   MonsterArchetype,
   OverworldNodeDef,
-  OverworldNodeKind,
   SceneryPropDef,
+  TerrainZoneDef,
   WorldChestDef,
   WorldFastTravelDef,
+  WorldNpcDef,
 } from '../types/game';
+import {
+  ATLAS_BRIDGES,
+  ATLAS_CITIES,
+  WORLD_ATLAS_RADIUS,
+  getAtlasChunkTerrainZones,
+  isOnAtlasRoad,
+  sampleAtlasPoint,
+} from '../data/etheriaWorldAtlas';
+import { generateAtlasCityArchitecture, generateAtlasCityFloorZones } from '../data/cityArchitecture';
+import { generateCityNpcs } from '../data/worldPopulation';
 
 export const CHUNK_SIZE = 240;
-export const OVERWORLD_STREAM_RADIUS_M = 7000;
+export const OVERWORLD_STREAM_RADIUS_M = WORLD_ATLAS_RADIUS;
 
 export interface StreamedChunk {
   key: string;
@@ -22,9 +33,11 @@ export interface StreamedChunk {
   skyTint: string;
   monsterPool: MonsterArchetype[];
   props: SceneryPropDef[];
+  terrainZones: TerrainZoneDef[];
   nodes: OverworldNodeDef[];
   chests: WorldChestDef[];
   waystones: WorldFastTravelDef[];
+  npcs: WorldNpcDef[];
   patrolSpots: Array<{ archetype: MonsterArchetype; x: number; z: number }>;
 }
 
@@ -38,13 +51,16 @@ export interface StreamUpdateResult {
   streamRadiusChunks: number;
   newlyEnteredKeys: string[];
   activeProps: SceneryPropDef[];
+  activeTerrainZones: TerrainZoneDef[];
   activeNodes: OverworldNodeDef[];
   activeChests: WorldChestDef[];
   activeWaystones: WorldFastTravelDef[];
+  activeNpcs: WorldNpcDef[];
   pendingPatrols: Array<{ chunkKey: string; archetype: MonsterArchetype; x: number; z: number }>;
 }
 
-function hashSeed(cx: number, cz: number, salt: number): number {
+// Deterministic coordinate hash (zero runtime randomness; always produces identical placement)
+function detCoord(cx: number, cz: number, salt: number): number {
   let h = Math.imul(cx + 4096, 374761393) ^ Math.imul(cz + 4096, 668265263) ^ Math.imul(salt, 2147483647);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
@@ -61,220 +77,252 @@ export function worldToChunkCoord(x: number, z: number): { cx: number; cz: numbe
   };
 }
 
-interface BiomeSpec {
+export interface BiomeSpec {
   id: string;
   name: string;
   color: string;
   skyTint: string;
   props: SceneryPropDef['kind'][];
-  nodeKinds: OverworldNodeKind[];
   monsters: MonsterArchetype[];
 }
 
-const BIOME_SPECS: Record<string, BiomeSpec> = {
-  haven_sanctuary: {
-    id: 'haven_sanctuary',
-    name: 'قرية الملاذ الآمنة',
-    color: '#E6B85C',
-    skyTint: '#18365C',
-    props: ['pine_tree', 'boulder'],
-    nodeKinds: ['herb'],
-    monsters: [],
-  },
-  whispering_meadow: {
-    id: 'whispering_meadow',
-    name: 'السهول الهامسة',
-    color: '#22C55E',
-    skyTint: '#1D4258',
-    props: ['pine_tree', 'oak_tree', 'boulder', 'campfire'],
-    nodeKinds: ['herb', 'ore'],
-    monsters: ['ash_stalker', 'ember_imp', 'mire_slime'],
-  },
-  emerald_forest: {
-    id: 'emerald_forest',
-    name: 'غابات الزمرد العتيقة',
-    color: '#10B981',
-    skyTint: '#133A3E',
-    props: ['oak_tree', 'pine_tree', 'ruin_pillar', 'boulder'],
-    nodeKinds: ['herb', 'crystal'],
-    monsters: ['venom_crawler', 'ash_stalker', 'forest_treant', 'mire_slime', 'wraith_knight'],
-  },
-  silver_mines: {
-    id: 'silver_mines',
-    name: 'أودية المناجم الفضية',
-    color: '#F59E0B',
-    skyTint: '#2E2A42',
-    props: ['boulder', 'oak_tree', 'campfire', 'ruin_pillar'],
-    nodeKinds: ['ore'],
-    monsters: ['obsidian_golem', 'ember_imp', 'storm_harpy'],
-  },
-  crystal_lake: {
-    id: 'crystal_lake',
-    name: 'حوض البلورات المتلألئة',
-    color: '#38BDF8',
-    skyTint: '#11335C',
-    props: ['crystal_cluster', 'pine_tree', 'oak_tree', 'boulder'],
-    nodeKinds: ['crystal', 'herb'],
-    monsters: ['frost_specter', 'crystal_golem', 'frost_wolf', 'storm_harpy'],
-  },
-  forgotten_ruins: {
-    id: 'forgotten_ruins',
-    name: 'الأطلال المنسية العريقة',
-    color: '#60A5FA',
-    skyTint: '#1C2545',
-    props: ['ruin_pillar', 'crystal_cluster', 'boulder', 'cliff_spire'],
-    nodeKinds: ['crystal', 'ore'],
-    monsters: ['mummy_sentinel', 'wraith_knight', 'sand_scorpion', 'storm_harpy'],
-  },
-  dragon_ridge: {
-    id: 'dragon_ridge',
-    name: 'تلال التنين البركانية',
-    color: '#F97316',
-    skyTint: '#3B1E2A',
-    props: ['boulder', 'ruin_pillar', 'campfire', 'cliff_spire'],
-    nodeKinds: ['ore', 'crystal'],
-    monsters: ['ember_imp', 'obsidian_golem', 'sand_scorpion', 'crimson_drake', 'magma_boss'],
-  },
-  frost_peaks: {
-    id: 'frost_peaks',
-    name: 'قمم الصقيع الشمالية',
-    color: '#7DD3FC',
-    skyTint: '#142A4A',
-    props: ['crystal_cluster', 'frost_pine', 'boulder', 'cliff_spire'],
-    nodeKinds: ['crystal', 'ore'],
-    monsters: ['frost_wolf', 'frost_specter', 'crystal_golem'],
-  },
-  abyssal_frontiers: {
-    id: 'abyssal_frontiers',
-    name: 'تخوم الهاوية الخارجية',
-    color: '#A855F7',
-    skyTint: '#22133B',
-    props: ['crystal_cluster', 'ruin_pillar', 'boulder', 'cliff_spire'],
-    nodeKinds: ['crystal', 'ore', 'herb'],
-    monsters: ['abyssal_mage', 'shadow_reaper', 'storm_harpy', 'crimson_drake', 'void_colossus'],
-  },
-};
-
 export function classifyChunkBiome(cx: number, cz: number): BiomeSpec {
-  if (cx === 0 && cz === 0) return BIOME_SPECS.haven_sanctuary;
-  const wx = cx * CHUNK_SIZE;
-  const wz = cz * CHUNK_SIZE;
-  const dist = Math.hypot(wx, wz);
-
-  if (dist > 3600) {
-    return BIOME_SPECS.abyssal_frontiers;
-  }
-  const angle = Math.atan2(wz, wx); // -PI..PI
-  if (dist < 620) {
-    return BIOME_SPECS.whispering_meadow;
-  }
-  if (angle >= -2.5 && angle < -1.4) return BIOME_SPECS.frost_peaks;
-  if (angle >= -1.4 && angle < -0.5) return BIOME_SPECS.silver_mines;
-  if (angle >= -0.5 && angle < 0.5) return BIOME_SPECS.forgotten_ruins;
-  if (angle >= 0.5 && angle < 1.7) return BIOME_SPECS.crystal_lake;
-  if (angle >= 1.7 && angle < 2.6) return BIOME_SPECS.dragon_ridge;
-  return BIOME_SPECS.emerald_forest;
+  const sample = sampleAtlasPoint(cx * CHUNK_SIZE, cz * CHUNK_SIZE);
+  return {
+    id: sample.biomeId,
+    name: sample.biomeNameAr,
+    color: sample.biomeColor,
+    skyTint: sample.skyTint,
+    props: sample.props,
+    monsters: sample.monsters,
+  };
 }
 
-function createProceduralChunk(cx: number, cz: number, baseArena: ArenaDef): StreamedChunk {
+function isInsideAnyAtlasCity(x: number, z: number): boolean {
+  for (const c of ATLAS_CITIES) {
+    if (Math.hypot(x - c.x, z - c.z) <= c.safeRadius + 6) return true;
+  }
+  return false;
+}
+
+function createAtlasChunk(cx: number, cz: number, baseArena: ArenaDef): StreamedChunk {
   const key = getChunkKey(cx, cz);
-  const spec = classifyChunkBiome(cx, cz);
   const centerX = cx * CHUNK_SIZE;
   const centerZ = cz * CHUNK_SIZE;
+  const centerSample = sampleAtlasPoint(centerX, centerZ);
   const isCenterChunk = cx === 0 && cz === 0;
   const distCenter = Math.hypot(centerX, centerZ);
 
   const props: SceneryPropDef[] = [];
+  const terrainZones = getAtlasChunkTerrainZones(cx, cz, CHUNK_SIZE);
   const nodes: OverworldNodeDef[] = [];
   const chests: WorldChestDef[] = [];
   const waystones: WorldFastTravelDef[] = [];
+  const npcs: WorldNpcDef[] = [];
   const patrolSpots: Array<{ archetype: MonsterArchetype; x: number; z: number }> = [];
 
-  // Handcrafted central village props stay inside (0,0); outer chunks receive deterministic procedural terrain
+  // Handcrafted starter village & landmark props
   if (isCenterChunk) {
     for (const p of baseArena.sceneryProps || []) {
       if (Math.abs(p.x) <= CHUNK_SIZE * 0.65 && Math.abs(p.z) <= CHUNK_SIZE * 0.65) {
         props.push(p);
       }
     }
+    for (const hn of baseArena.worldNpcs || []) {
+      npcs.push(hn);
+    }
+    // Stage 2+3: Haven Sanctuary's stone plaza, rampart walls, gatehouse towers, keeps, bazaars & outer citizens
+    const havenCity = ATLAS_CITIES.find((c) => c.id === 'haven_sanctuary');
+    if (havenCity) {
+      for (const fz of generateAtlasCityFloorZones(havenCity)) {
+        terrainZones.push(fz);
+      }
+      for (const ap of generateAtlasCityArchitecture(havenCity)) {
+        props.push(ap);
+      }
+      for (const dn of generateCityNpcs(havenCity)) {
+        npcs.push(dn);
+      }
+    }
   } else {
-    // Filter any handcrafted landmarks falling inside this chunk
     for (const p of baseArena.sceneryProps || []) {
       const pc = worldToChunkCoord(p.x, p.z);
       if (pc.cx === cx && pc.cz === cz) props.push(p);
     }
 
-    // Add deterministic procedural props inside chunk boundaries
-    const propCount = 7 + Math.floor(hashSeed(cx, cz, 11) * 5);
-    for (let i = 0; i < propCount; i++) {
-      const rx = (hashSeed(cx, cz, 100 + i * 3) - 0.5) * (CHUNK_SIZE - 26);
-      const rz = (hashSeed(cx, cz, 101 + i * 3) - 0.5) * (CHUNK_SIZE - 26);
-      const px = centerX + rx;
-      const pz = centerZ + rz;
-      if (Math.hypot(px, pz) < 86 || Math.hypot(px, pz) > OVERWORLD_STREAM_RADIUS_M - 15) continue;
-
-      const kindIdx = Math.floor(hashSeed(cx, cz, 102 + i * 3) * spec.props.length);
-      const kind = spec.props[kindIdx];
-      props.push({
-        id: `chk_${key}_p_${i}`,
-        kind,
-        x: Math.round(px),
-        z: Math.round(pz),
-        scale: 0.95 + hashSeed(cx, cz, 200 + i) * 0.65,
-        rotY: hashSeed(cx, cz, 300 + i) * Math.PI * 2,
-        color: spec.color,
-        accentColor: spec.color,
-      });
+    // 1. Canonical Stone Bridges crossing Rivers along Highways
+    for (const br of ATLAS_BRIDGES) {
+      const bc = worldToChunkCoord(br.x, br.z);
+      if (bc.cx === cx && bc.cz === cz && !props.some((p) => p.id === br.id)) {
+        props.push({
+          id: br.id,
+          kind: 'stone_bridge',
+          x: br.x,
+          z: br.z,
+          scale: Math.max(1.2, Math.min(2.2, br.length / 24)),
+          rotY: br.rotY,
+          color: '#94A3B8',
+          accentColor: '#E6B85C',
+        });
+      }
     }
 
-    // Resource nodes (1-2 per chunk)
-    const nodeCount = 1 + (hashSeed(cx, cz, 401) > 0.42 ? 1 : 0);
-    for (let i = 0; i < nodeCount; i++) {
-      const rx = (hashSeed(cx, cz, 420 + i * 5) - 0.5) * (CHUNK_SIZE - 45);
-      const rz = (hashSeed(cx, cz, 421 + i * 5) - 0.5) * (CHUNK_SIZE - 45);
-      const nx = Math.round(centerX + rx);
-      const nz = Math.round(centerZ + rz);
-      if (Math.hypot(nx, nz) < 88 || Math.hypot(nx, nz) > OVERWORLD_STREAM_RADIUS_M - 20) continue;
+    // 2. Stage 2+3 Multi-District City Architecture, Stone Plazas & Living Population for ALL 100 Atlas Cities
+    for (const city of ATLAS_CITIES) {
+      if (city.id === 'haven_sanctuary') continue;
+      if (Math.hypot(city.x - centerX, city.z - centerZ) > city.safeRadius + CHUNK_SIZE * 0.85) continue;
 
-      const nKind = spec.nodeKinds[Math.floor(hashSeed(cx, cz, 422 + i * 5) * spec.nodeKinds.length)];
-      nodes.push({
-        id: `chk_${key}_node_${i}`,
-        kind: nKind,
-        label: nKind === 'herb' ? 'عشبة برية نادرة' : nKind === 'ore' ? 'خام معدني نادر' : 'بلورة أثير متدفقة',
-        x: nx,
-        z: nz,
-        regionId: spec.id,
-        color: nKind === 'herb' ? '#10B981' : nKind === 'ore' ? '#F59E0B' : '#38BDF8',
-      });
+      const archProps = generateAtlasCityArchitecture(city);
+      for (const ap of archProps) {
+        const pc = worldToChunkCoord(ap.x, ap.z);
+        if (pc.cx === cx && pc.cz === cz) {
+          props.push(ap);
+        }
+      }
+      for (const fz of generateAtlasCityFloorZones(city)) {
+        const fc = worldToChunkCoord(fz.x, fz.z);
+        if (fc.cx === cx && fc.cz === cz) {
+          terrainZones.push(fz);
+        }
+      }
+      for (const dn of generateCityNpcs(city)) {
+        const nc = worldToChunkCoord(dn.x, dn.z);
+        if (nc.cx === cx && nc.cz === cz) {
+          npcs.push(dn);
+        }
+      }
+
+      const cc = worldToChunkCoord(city.x, city.z);
+      if (cc.cx === cx && cc.cz === cz) {
+        for (let k = 0; k < 4; k++) {
+          const ang = (k / 4) * Math.PI * 2 + Math.PI / 4;
+          const rOff = city.safeRadius * 0.52;
+          props.push({
+            id: `atlas_city_torch_${city.id}_${k}`,
+            kind: 'torch_stand',
+            x: Math.round(city.x + Math.cos(ang) * rOff),
+            z: Math.round(city.z + Math.sin(ang) * rOff),
+            scale: 1.15,
+            color: city.accentColor,
+            accentColor: city.accentColor,
+            cityId: city.id,
+          });
+        }
+        if (city.tier === 'capital' || city.isPort) {
+          waystones.push({
+            id: `ws_${city.id}`,
+            name: city.nameAr,
+            x: Math.round(city.x + 12),
+            z: Math.round(city.z + 12),
+            regionId: city.regionId,
+            color: city.accentColor,
+          });
+        }
+      }
     }
 
-    // Procedural Treasure Chest every ~3rd chunk outside village
-    if (hashSeed(cx, cz, 701) > 0.62 && distCenter < OVERWORLD_STREAM_RADIUS_M - 30) {
-      const tx = Math.round(centerX + (hashSeed(cx, cz, 702) - 0.5) * 90);
-      const tz = Math.round(centerZ + (hashSeed(cx, cz, 703) - 0.5) * 90);
-      const isMythic = distCenter > 1600 || hashSeed(cx, cz, 704) > 0.78;
-      chests.push({
-        id: `chk_${key}_chest`,
-        x: tx,
-        z: tz,
-        tier: isMythic ? 'mythic' : 'standard',
-        regionId: spec.id,
-        gold: isMythic ? 320 : 155,
-        gems: isMythic ? 11 : 4,
-        xp: isMythic ? 195 : 95,
-      });
+    // 3. Deterministic Atlas Scenery (Trees inside 5 Forests, Volcanic Spires, Shore Rocks — never in deep ocean/roads/cities)
+    if (centerSample.isLand || centerSample.isShallowShore) {
+      const propCount = centerSample.forestHit
+        ? 11
+        : centerSample.volcanoHit || centerSample.terrainKind === 'mountain'
+          ? 8
+          : centerSample.isLand
+            ? 6
+            : 3;
+
+      for (let i = 0; i < propCount; i++) {
+        const rx = (detCoord(cx, cz, 100 + i * 3) - 0.5) * (CHUNK_SIZE - 26);
+        const rz = (detCoord(cx, cz, 101 + i * 3) - 0.5) * (CHUNK_SIZE - 26);
+        const px = Math.round(centerX + rx);
+        const pz = Math.round(centerZ + rz);
+        if (Math.hypot(px, pz) < 86 || Math.hypot(px, pz) > OVERWORLD_STREAM_RADIUS_M - 40) continue;
+        if (isInsideAnyAtlasCity(px, pz) || isOnAtlasRoad(px, pz, 11)) continue;
+
+        const ptSample = sampleAtlasPoint(px, pz);
+        if (!ptSample.isLand && !ptSample.isShallowShore) continue;
+        if (ptSample.riverHit && !ptSample.bridgeHit) continue;
+
+        const kindIdx = Math.floor(detCoord(cx, cz, 102 + i * 3) * ptSample.props.length);
+        const kind = ptSample.props[kindIdx];
+        props.push({
+          id: `chk_${key}_p_${i}`,
+          kind,
+          x: px,
+          z: pz,
+          scale: 0.95 + detCoord(cx, cz, 200 + i) * 0.65,
+          rotY: detCoord(cx, cz, 300 + i) * Math.PI * 2,
+          color: ptSample.biomeColor,
+          accentColor: ptSample.biomeColor,
+        });
+      }
     }
 
-    // Monster patrol spots (2-3 per chunk)
-    if (spec.monsters.length > 0) {
-      const mCount = distCenter > 2200 ? 3 : 2;
+    // 4. Deterministic Resource Nodes on Dry Land outside Safe Cities & Roads
+    if (centerSample.isLand) {
+      const nodeCount = centerSample.forestHit || centerSample.volcanoHit ? 2 : 1;
+      for (let i = 0; i < nodeCount; i++) {
+        const rx = (detCoord(cx, cz, 420 + i * 5) - 0.5) * (CHUNK_SIZE - 45);
+        const rz = (detCoord(cx, cz, 421 + i * 5) - 0.5) * (CHUNK_SIZE - 45);
+        const nx = Math.round(centerX + rx);
+        const nz = Math.round(centerZ + rz);
+        if (Math.hypot(nx, nz) < 88 || Math.hypot(nx, nz) > OVERWORLD_STREAM_RADIUS_M - 40) continue;
+        if (isInsideAnyAtlasCity(nx, nz)) continue;
+
+        const ptSample = sampleAtlasPoint(nx, nz);
+        if (!ptSample.isLand || (ptSample.riverHit && !ptSample.bridgeHit)) continue;
+
+        const nKind = ptSample.nodeKinds[Math.floor(detCoord(cx, cz, 422 + i * 5) * ptSample.nodeKinds.length)];
+        nodes.push({
+          id: `chk_${key}_node_${i}`,
+          kind: nKind,
+          label:
+            nKind === 'herb'
+              ? 'عشبة برية نادرة'
+              : nKind === 'ore'
+                ? 'خام معدني نادر'
+                : 'بلورة أثير متدفقة',
+          x: nx,
+          z: nz,
+          regionId: ptSample.biomeId,
+          color: nKind === 'herb' ? '#10B981' : nKind === 'ore' ? '#F59E0B' : '#38BDF8',
+        });
+      }
+    }
+
+    // 5. Fixed Treasure Caches on Wild/Outer Land Chunks
+    if (centerSample.isLand && !centerSample.isCivilized && detCoord(cx, cz, 701) > 0.68 && distCenter < OVERWORLD_STREAM_RADIUS_M - 60) {
+      const tx = Math.round(centerX + (detCoord(cx, cz, 702) - 0.5) * 90);
+      const tz = Math.round(centerZ + (detCoord(cx, cz, 703) - 0.5) * 90);
+      const tSample = sampleAtlasPoint(tx, tz);
+      if (tSample.isLand && !isInsideAnyAtlasCity(tx, tz)) {
+        const isMythic = distCenter > 2400 || detCoord(cx, cz, 704) > 0.72;
+        chests.push({
+          id: `chk_${key}_chest`,
+          x: tx,
+          z: tz,
+          tier: isMythic ? 'mythic' : 'standard',
+          regionId: tSample.biomeId,
+          gold: isMythic ? 340 : 165,
+          gems: isMythic ? 12 : 4,
+          xp: isMythic ? 210 : 100,
+        });
+      }
+    }
+
+    // 6. Monster Patrol Spots on Land Chunks outside Safe Cities
+    if (centerSample.isLand && centerSample.monsters.length > 0) {
+      const mCount = !centerSample.isCivilized && distCenter > 2200 ? 3 : 2;
       for (let i = 0; i < mCount; i++) {
-        const mx = Math.round(centerX + (hashSeed(cx, cz, 800 + i * 4) - 0.5) * (CHUNK_SIZE - 55));
-        const mz = Math.round(centerZ + (hashSeed(cx, cz, 801 + i * 4) - 0.5) * (CHUNK_SIZE - 55));
-        if (Math.hypot(mx, mz) < 90 || Math.hypot(mx, mz) > OVERWORLD_STREAM_RADIUS_M - 20) continue;
-        const mPoolIdx = Math.floor(hashSeed(cx, cz, 802 + i * 4) * spec.monsters.length);
+        const mx = Math.round(centerX + (detCoord(cx, cz, 800 + i * 4) - 0.5) * (CHUNK_SIZE - 55));
+        const mz = Math.round(centerZ + (detCoord(cx, cz, 801 + i * 4) - 0.5) * (CHUNK_SIZE - 55));
+        if (Math.hypot(mx, mz) < 90 || Math.hypot(mx, mz) > OVERWORLD_STREAM_RADIUS_M - 40) continue;
+        if (isInsideAnyAtlasCity(mx, mz)) continue;
+        const mSample = sampleAtlasPoint(mx, mz);
+        if (!mSample.isLand || mSample.monsters.length === 0) continue;
+        const mPoolIdx = Math.floor(detCoord(cx, cz, 802 + i * 4) * mSample.monsters.length);
         patrolSpots.push({
-          archetype: spec.monsters[mPoolIdx],
+          archetype: mSample.monsters[mPoolIdx],
           x: mx,
           z: mz,
         });
@@ -297,7 +345,7 @@ function createProceduralChunk(cx: number, cz: number, baseArena: ArenaDef): Str
   }
   for (const ws of baseArena.worldWaystones || []) {
     const wc = worldToChunkCoord(ws.x, ws.z);
-    if (wc.cx === cx && wc.cz === cz) {
+    if (wc.cx === cx && wc.cz === cz && !waystones.some((w) => w.id === ws.id)) {
       waystones.push(ws);
     }
   }
@@ -306,15 +354,17 @@ function createProceduralChunk(cx: number, cz: number, baseArena: ArenaDef): Str
     key,
     cx,
     cz,
-    biomeId: spec.id,
-    biomeName: spec.name,
-    biomeColor: spec.color,
-    skyTint: spec.skyTint,
-    monsterPool: spec.monsters,
+    biomeId: centerSample.biomeId,
+    biomeName: centerSample.biomeNameAr,
+    biomeColor: centerSample.biomeColor,
+    skyTint: centerSample.skyTint,
+    monsterPool: centerSample.monsters,
     props,
+    terrainZones,
     nodes,
     chests,
     waystones,
+    npcs,
     patrolSpots,
   };
 }
@@ -346,7 +396,7 @@ export class ChunkWorldStreamer {
   public update(playerX: number, playerZ: number, quality: GraphicsQuality, canChartChunk = true): StreamUpdateResult {
     const coord = worldToChunkCoord(playerX, playerZ);
     const centerKey = getChunkKey(coord.cx, coord.cz);
-    const streamRadius = quality === 'eco' || quality === 'balanced' ? 1 : quality === 'impossible' ? 3 : 2; // 3x3 on weak devices, 5x5 on high-mythic, 7x7 on impossible
+    const streamRadius = quality === 'eco' || quality === 'balanced' ? 1 : quality === 'impossible' ? 3 : 2;
 
     const changed = centerKey !== this.lastCenterKey || quality !== this.lastQuality || this.activeChunks.size === 0;
     const newlyEnteredKeys: string[] = [];
@@ -365,12 +415,11 @@ export class ChunkWorldStreamer {
           const k = getChunkKey(ncx, ncz);
           wanted.add(k);
           if (!this.activeChunks.has(k)) {
-            this.activeChunks.set(k, createProceduralChunk(ncx, ncz, this.baseArena));
+            this.activeChunks.set(k, createAtlasChunk(ncx, ncz, this.baseArena));
           }
         }
       }
 
-      // Unload distant chunks cleanly to protect weak-device RAM and frame pacing
       for (const existingKey of Array.from(this.activeChunks.keys())) {
         if (!wanted.has(existingKey)) {
           this.activeChunks.delete(existingKey);
@@ -385,16 +434,20 @@ export class ChunkWorldStreamer {
     }
 
     const activeProps: SceneryPropDef[] = [];
+    const activeTerrainZones: TerrainZoneDef[] = [];
     const activeNodes: OverworldNodeDef[] = [];
     const activeChests: WorldChestDef[] = [];
     const activeWaystones: WorldFastTravelDef[] = [];
+    const activeNpcs: WorldNpcDef[] = [];
     const pendingPatrols: Array<{ chunkKey: string; archetype: MonsterArchetype; x: number; z: number }> = [];
 
     for (const chunk of this.activeChunks.values()) {
       for (const p of chunk.props) activeProps.push(p);
+      for (const tz of chunk.terrainZones) activeTerrainZones.push(tz);
       for (const n of chunk.nodes) activeNodes.push(n);
       for (const c of chunk.chests) activeChests.push(c);
       for (const w of chunk.waystones) activeWaystones.push(w);
+      for (const npc of chunk.npcs) activeNpcs.push(npc);
       if (!this.spawnedChunkMonsters.has(chunk.key)) {
         this.spawnedChunkMonsters.add(chunk.key);
         for (const spot of chunk.patrolSpots) {
@@ -403,7 +456,7 @@ export class ChunkWorldStreamer {
       }
     }
 
-    const currentChunk = this.activeChunks.get(centerKey) || createProceduralChunk(coord.cx, coord.cz, this.baseArena);
+    const currentChunk = this.activeChunks.get(centerKey) || createAtlasChunk(coord.cx, coord.cz, this.baseArena);
 
     return {
       changed,
@@ -415,9 +468,11 @@ export class ChunkWorldStreamer {
       streamRadiusChunks: streamRadius,
       newlyEnteredKeys,
       activeProps,
+      activeTerrainZones,
       activeNodes,
       activeChests,
       activeWaystones,
+      activeNpcs,
       pendingPatrols,
     };
   }

@@ -4,6 +4,7 @@ import {
   Award,
   Bell,
   BookOpen,
+  Brain,
   Calendar,
   Compass,
   Flame,
@@ -15,12 +16,14 @@ import {
   Sparkles,
   Swords,
   Users,
+  Workflow,
 } from 'lucide-react';
 import type {
   AppDestination,
   AppLanguage,
   CompanionOrder,
   PlayerProfile,
+  PowerId,
 } from '../types/game';
 import {
   ACHIEVEMENT_DEFS,
@@ -32,6 +35,8 @@ import {
 } from '../data/gameCatalog';
 import { getCompanionArchetype } from '../data/worldLaws';
 import { getAchievementCurrentValue } from '../hooks/usePlayerProgress';
+import { MATRIX_ELEMENTS } from '../data/elementsMatrix';
+import { computeFourBarCapacity } from '../engine/energyCascadeEngine';
 import { AvatarPreview3D } from './AvatarPreview3D';
 import {
   t,
@@ -49,6 +54,9 @@ interface BattleHubProps {
   onEnterOpenWorld: () => void;
   onNavigate: (dest: AppDestination) => void;
   onOpenCompanionForge?: () => void;
+  onOpenMentalForge?: () => void;
+  onOpenAffinityModal?: () => void;
+  onOpenBlueprintEditor?: (powerId?: PowerId) => void;
   onOpenStory: () => void;
   onOpenCustomizer: () => void;
   onOpenGuide: () => void;
@@ -88,6 +96,9 @@ export const BattleHub: React.FC<BattleHubProps> = ({
   onEnterOpenWorld,
   onNavigate,
   onOpenCompanionForge,
+  onOpenMentalForge,
+  onOpenAffinityModal,
+  onOpenBlueprintEditor,
   onOpenStory,
   onOpenCustomizer,
   onOpenGuide,
@@ -96,6 +107,18 @@ export const BattleHub: React.FC<BattleHubProps> = ({
 }) => {
   const isEn = language === 'en';
   const heroPower = useMemo(() => computePowerRating(profile), [profile]);
+  const fourBars = useMemo(
+    () =>
+      computeFourBarCapacity({
+        stats: profile.avatar.stats,
+        bodyLevels: profile.martialBodyLevels,
+        unlockedMentalSkills: profile.unlockedMentalSkills,
+        mentalSkillLevels: profile.mentalSkillLevels,
+        manaBreathingActive: profile.manaBreathingEnabled,
+      }),
+    [profile]
+  );
+  const innateEl = MATRIX_ELEMENTS[profile.innateElement];
   const weapon = WEAPONS[profile.avatar.weaponId];
   const weaponLevel = profile.weaponLevels[profile.avatar.weaponId] || 1;
   const companionArch = profile.companionUnlocked
@@ -104,6 +127,22 @@ export const BattleHub: React.FC<BattleHubProps> = ({
 
   const alerts = useMemo<HubAlertItem[]>(() => {
     const list: HubAlertItem[] = [];
+
+    if (profile.lastSparkWarning) {
+      list.push({
+        id: 'alert_last_spark',
+        accent: '#EF4444',
+        icon: <AlertTriangle className="w-4 h-4 text-[#F87171]" />,
+        title: isEn
+          ? 'LAST SPARK WARNING — All Attributes at Minimum Floor (1)'
+          : 'تحذير الشرارة الأخيرة — جميع سماتك عند الحد الأدنى (1)',
+        detail: isEn
+          ? 'Dying outside Safe Villages or Trial Dungeons will trigger a TRUE RESET (back to zero). Strengthen your stats or train inside Safe Cities!'
+          : 'الموت في البرية المفتوحة أو الساحات الخارجية الآن سيُفعّل «العودة من الصفر»! ارفع سماتك أو استعد قوتك داخل القرى الآمنة.',
+        actionLabel: isEn ? 'Check Stats' : 'مراجعة السمات',
+        onAction: () => onNavigate('forge'),
+      });
+    }
 
     if (profile.unspentStatPoints > 0) {
       list.push({
@@ -321,11 +360,69 @@ export const BattleHub: React.FC<BattleHubProps> = ({
             </div>
           </div>
 
-          {/* Key Telemetry Readout */}
+          {/* Key Telemetry Readout + Uncapped 4-Bar Snapshot */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums text-xs">
+            <div className="p-2.5 rounded-xl bg-[#1A0E12]/90 border border-rose-500/30">
+              <div className="text-[10px] text-rose-300">{isEn ? 'Blood (HP)' : 'الدم (الصحة)'}</div>
+              <div className="text-base font-black font-mono text-white">{fourBars.maxBlood}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-[#1D160B]/90 border border-amber-500/30">
+              <div className="text-[10px] text-amber-300">{isEn ? 'Stamina' : 'التحمل'}</div>
+              <div className="text-base font-black font-mono text-white">{fourBars.maxStamina}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-[#0D1A2B]/90 border border-cyan-500/30">
+              <div className="text-[10px] text-cyan-300">{isEn ? 'Mana' : 'المانا'}</div>
+              <div className="text-base font-black font-mono text-white">{fourBars.maxMana}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-[#171127]/90 border border-purple-500/35">
+              <div className="text-[10px] text-purple-300">{isEn ? 'Soul' : 'الروح'}</div>
+              <div className="text-base font-black font-mono text-white">
+                {Number(profile.soulEnergy.toFixed(1))}/{fourBars.maxSoul}
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
-            <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
-              <div className="text-[11px] text-[#94A3B8]">{t(language, 'powerRating')}</div>
-              <div className="text-xl font-black font-mono text-[#E6B85C] mt-0.5">{heroPower}</div>
+            <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] text-[#94A3B8]">{t(language, 'powerRating')}</div>
+                <div className="text-xl font-black font-mono text-[#E6B85C] mt-0.5">{heroPower}</div>
+              </div>
+              {onOpenAffinityModal && (() => {
+                const traits =
+                  profile.innateElements && profile.innateElements.length > 0
+                    ? profile.innateElements
+                    : [profile.innateElement];
+                return (
+                  <button
+                    type="button"
+                    onClick={onOpenAffinityModal}
+                    className="px-2.5 py-1.5 rounded-lg border text-[11px] font-black cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                    style={{
+                      borderColor: `${innateEl.color}65`,
+                      backgroundColor: `${innateEl.color}18`,
+                      color: innateEl.glowColor,
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-0.5">
+                      {traits.map((tId, idx) => (
+                        <span
+                          key={`${tId}_${idx}`}
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: MATRIX_ELEMENTS[tId]?.color || innateEl.color }}
+                        />
+                      ))}
+                    </span>
+                    <span>
+                      {traits.length > 1
+                        ? `${isEn ? innateEl.nameEn : innateEl.nameAr} (${traits.length}/5)`
+                        : isEn
+                          ? innateEl.nameEn
+                          : innateEl.nameAr}
+                    </span>
+                  </button>
+                );
+              })()}
             </div>
 
             <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
@@ -339,15 +436,19 @@ export const BattleHub: React.FC<BattleHubProps> = ({
 
             <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
               <div className="text-[11px] text-[#94A3B8]">
-                {isEn ? 'Dungeon Seals & Fighters' : 'الأختام والمقاتلون'}
+                {isEn ? 'Mental & Seals' : 'الذهنية والأختام'}
               </div>
               <div className="text-sm font-black font-mono text-white mt-1 flex items-center gap-2">
+                <span className="text-[#38BDF8]">
+                  {profile.unlockedMentalSkills.length}/24 {isEn ? 'Mind' : 'ذهنية'}
+                </span>
+                <span className="text-white/25">·</span>
                 <span className="text-[#C084FC]">
                   {profile.dungeonKeys} {isEn ? 'Seals' : 'ختم'}
                 </span>
                 <span className="text-white/25">·</span>
                 <span className="text-[#34D399]">
-                  {onlinePlayers} {isEn ? 'Online' : 'متصل'}
+                  {onlinePlayers}
                 </span>
               </div>
             </div>
@@ -364,6 +465,26 @@ export const BattleHub: React.FC<BattleHubProps> = ({
                 <Users className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
                 <span>{t(language, 'navForge')}</span>
               </button>
+              {onOpenMentalForge && (
+                <button
+                  type="button"
+                  onClick={onOpenMentalForge}
+                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-cyan-500/12 hover:bg-cyan-500/22 border border-cyan-400/35 text-xs font-bold text-cyan-200 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <Brain className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                  <span>{isEn ? 'Mental Tree (24)' : 'المنظومة الذهنية'}</span>
+                </button>
+              )}
+              {onOpenBlueprintEditor && (
+                <button
+                  type="button"
+                  onClick={() => onOpenBlueprintEditor()}
+                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-purple-500/14 hover:bg-purple-500/24 border border-purple-400/40 text-xs font-black text-purple-200 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <Workflow className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                  <span>{isEn ? 'Node Workbench' : 'محرر العقد الموحد'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate('armory')}

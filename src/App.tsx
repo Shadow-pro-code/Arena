@@ -39,6 +39,8 @@ import { StorageAndBagModal } from './components/StorageAndBagModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { HudCustomizerModal } from './components/HudCustomizerModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
+import { AffinityRollModal } from './components/AffinityRollModal';
+import { SkillBlueprintEditorModal } from './components/SkillBlueprintEditorModal';
 import { DEFAULT_DISPLAY_SETTINGS, DEFAULT_HUD_CONFIG, DEFAULT_KEY_BINDINGS, formatKeyCodeLabel } from './data/controlDefaults';
 import { APP_VERSION } from './data/appMeta';
 
@@ -58,6 +60,11 @@ export function App() {
     swapCombatSkillSlot,
     setActiveSkillDeck,
     toggleActiveSkillDeck,
+    selectCombatDeck,
+    createCombatDeck,
+    renameCombatDeck,
+    deleteCombatDeck,
+    setCombatDeckStance,
     unlockOrEquipRune,
     unlockNextSkillSlot,
     upgradePower,
@@ -130,6 +137,22 @@ export function App() {
     resetKeyBindings,
     setHudConfig,
     resetHudConfig,
+    rollAffinity,
+    performInnateAffinityRitual,
+    unlockOrUpgradeMentalSkill,
+    toggleManaBreathing,
+    toggleEyeOfTruth,
+    setAuraMasteryElement,
+    upgradeMartialBodyPart,
+    saveCustomMartialCombo,
+    equipMartialComboSlot,
+    syncSoulEnergy,
+    applyDeathPenalty,
+    buyGuildMarks,
+    buyBlueprintScroll,
+    compileAndSaveBlueprint,
+    dismantleSkill,
+    payGatekeeperToll,
   } = usePlayerProgress();
 
   const mp = useMultiplayerSocket();
@@ -149,6 +172,14 @@ export function App() {
   const [showQuickGuide, setShowQuickGuide] = useState(false);
   const [showStorageModal, setShowStorageModal] = useState(false);
   const [showWorldMapModal, setShowWorldMapModal] = useState(false);
+  const [showAffinityModal, setShowAffinityModal] = useState(false);
+  const [blueprintEditorState, setBlueprintEditorState] = useState<{
+    open: boolean;
+    powerId?: PowerId;
+    initialTab?: 'skills' | 'stances';
+    stanceComboId?: string;
+    stanceSlot?: 0 | 1 | 2;
+  }>({ open: false });
   const [hubNotice, setHubNotice] = useState<string | null>(null);
 
   const language = profile.language || 'ar';
@@ -181,7 +212,10 @@ export function App() {
       showHubCustomizer ||
       showQuickGuide ||
       showStorageModal ||
-      showWorldMapModal;
+      showWorldMapModal ||
+      showAffinityModal ||
+      blueprintEditorState.open ||
+      (profile.hasCreatedHero && !profile.hasRolledAffinity);
     if (anyModalOpen) return;
 
     const handleMenuKeyScroll = (e: KeyboardEvent) => {
@@ -231,6 +265,9 @@ export function App() {
     showQuickGuide,
     showStorageModal,
     showWorldMapModal,
+    showAffinityModal,
+    blueprintEditorState.open,
+    profile.hasRolledAffinity,
   ]);
 
   const {
@@ -652,6 +689,14 @@ export function App() {
             setForgeInitialTab('companion');
             setDestination('forge');
           }}
+          onOpenMentalForge={() => {
+            setForgeInitialTab('mental');
+            setDestination('forge');
+          }}
+          onOpenAffinityModal={() => setShowAffinityModal(true)}
+          onOpenBlueprintEditor={(powerId) =>
+            setBlueprintEditorState({ open: true, powerId, initialTab: 'skills' })
+          }
           onOpenStory={() => setShowStoryModal(true)}
           onOpenCustomizer={() => setShowHubCustomizer(true)}
           onOpenGuide={() => setShowQuickGuide(true)}
@@ -671,6 +716,11 @@ export function App() {
           onRespecStats={respecStats}
           onUnlockOrEquipPower={unlockOrEquipPower}
           onSetActiveSkillDeck={setActiveSkillDeck}
+          onSelectCombatDeck={selectCombatDeck}
+          onCreateCombatDeck={createCombatDeck}
+          onRenameCombatDeck={renameCombatDeck}
+          onDeleteCombatDeck={deleteCombatDeck}
+          onSetCombatDeckStance={setCombatDeckStance}
           onUpgradePower={upgradePower}
           onUnlockNetworkNode={unlockNetworkNode}
           onRespecNetworkNodes={respecNetworkNodes}
@@ -696,6 +746,25 @@ export function App() {
           onSelectCompanionArchetype={selectCompanionArchetype}
           onUpgradeCompanionBond={upgradeCompanionBond}
           onSetCompanionOrder={setCompanionOrder}
+          onUnlockOrUpgradeMentalSkill={unlockOrUpgradeMentalSkill}
+          onToggleManaBreathing={() => toggleManaBreathing()}
+          onToggleEyeOfTruth={() => toggleEyeOfTruth()}
+          onSetAuraMasteryElement={setAuraMasteryElement}
+          onUpgradeMartialBodyPart={upgradeMartialBodyPart}
+          onEquipMartialComboSlot={equipMartialComboSlot}
+          onOpenNodeComposer={(comboId, targetSlot) =>
+            setBlueprintEditorState({
+              open: true,
+              initialTab: 'stances',
+              stanceComboId: comboId,
+              stanceSlot: targetSlot,
+            })
+          }
+          onOpenBlueprintEditor={(powerId) =>
+            setBlueprintEditorState({ open: true, powerId, initialTab: 'skills' })
+          }
+          onDismantleSkill={dismantleSkill}
+          onOpenAffinityModal={() => setShowAffinityModal(true)}
           onNavigateStore={() => setDestination('armory')}
           onStartCombat={handleEnterOpenWorld}
         />
@@ -726,6 +795,9 @@ export function App() {
           onOpenStorageModal={() => setShowStorageModal(true)}
           onBuyChest={buyChest}
           onOpenChest={openChest}
+          onBuyGuildMarks={buyGuildMarks}
+          onBuyBlueprintScroll={buyBlueprintScroll}
+          onOpenBlueprintEditor={(powerId) => setBlueprintEditorState({ open: true, powerId })}
         />
       )}
 
@@ -746,6 +818,7 @@ export function App() {
           onSellSingleResource={sellSingleResource}
           onSellAllResources={sellAllResourcesForMarks}
           onExchangeGuildMarks={exchangeGuildMarks}
+          onBuyGuildMarks={buyGuildMarks}
         />
       )}
 
@@ -831,8 +904,12 @@ export function App() {
           onToggleLandscape={setLandscapeLocked}
           onSwapCombatSkillSlot={swapCombatSkillSlot}
           onSetActiveSkillDeck={setActiveSkillDeck}
+          onSelectCombatDeck={selectCombatDeck}
+          onCreateCombatDeck={createCombatDeck}
+          onSetCombatDeckStance={setCombatDeckStance}
           onToggleCombatDeck={toggleActiveSkillDeck}
           onConsumeItem={consumeBattleItem}
+          onPayGatekeeperToll={payGatekeeperToll}
           onDiscoverRegion={(regionId, _name, gold, xp) =>
             recordRegionDiscovery(regionId, gold, xp)
           }
@@ -879,6 +956,10 @@ export function App() {
           onBuyConsumable={buyConsumable}
           onUpgradeSpatialStorage={upgradeSpatialStorage}
           onClaimTempleBlessing={claimTempleBlessing}
+          onSyncSoul={syncSoulEnergy}
+          onDeathPenalty={applyDeathPenalty}
+          onToggleManaBreathing={(active) => toggleManaBreathing(active)}
+          onToggleEyeOfTruth={(active) => toggleEyeOfTruth(active)}
           onToggleSound={() => setSoundEnabled(!profile.soundEnabled)}
           onMatchComplete={handleMatchComplete}
           onExit={handleExitCombat}
@@ -889,6 +970,7 @@ export function App() {
         open={!profile.hasCreatedHero && destination !== 'combat'}
         profile={profile}
         language={language}
+        onRollAffinity={rollAffinity}
         onComplete={completeHeroCreation}
       />
 
@@ -969,6 +1051,34 @@ export function App() {
         onClose={closeQuickGuide}
       />
 
+      <AffinityRollModal
+        open={
+          (showAffinityModal || (profile.hasCreatedHero && !profile.hasRolledAffinity)) &&
+          destination !== 'combat'
+        }
+        profile={profile}
+        language={language}
+        onRollAffinity={rollAffinity}
+        onPerformRitual={performInnateAffinityRitual}
+        onClose={() => setShowAffinityModal(false)}
+      />
+
+      <SkillBlueprintEditorModal
+        key={`bp_${blueprintEditorState.open}_${blueprintEditorState.initialTab || 'skills'}_${blueprintEditorState.powerId || 'default'}_${blueprintEditorState.stanceComboId || 'none'}`}
+        open={blueprintEditorState.open && destination !== 'combat'}
+        profile={profile}
+        language={language}
+        initialPowerId={blueprintEditorState.powerId}
+        initialTab={blueprintEditorState.initialTab}
+        initialStanceComboId={blueprintEditorState.stanceComboId}
+        initialStanceSlot={blueprintEditorState.stanceSlot}
+        onCompileAndSaveBlueprint={compileAndSaveBlueprint}
+        onDismantleSkill={dismantleSkill}
+        onSaveMartialCombo={saveCustomMartialCombo}
+        onNavigateStore={() => setDestination('armory')}
+        onClose={() => setBlueprintEditorState({ open: false })}
+      />
+
       {destination !== 'combat' && (() => {
         const kb = profile.keyBindings || DEFAULT_KEY_BINDINGS;
         return (
@@ -979,8 +1089,8 @@ export function App() {
                 <span aria-hidden="true">·</span>
                 <span>
                   {isEn
-                    ? 'Arena of Heroes — Streamed 14,000m Etheria Continent, 3D Dungeons & Combat Arenas'
-                    : 'ميدان الأبطال — عالم إيثيريا المفتوح ببث القطاعات (14,000م · 100×)، المغارات، وساحات 3D'}
+                    ? 'Arena of Heroes — 20,000m Etheria Master Atlas, 3D Dungeons & Combat Arenas'
+                    : 'ميدان الأبطال — أطلس إيثيريا المفتوح (20,000م · 100 مدينة و7 أنهار)، المغارات، وساحات 3D'}
                 </span>
               </span>
               <span>

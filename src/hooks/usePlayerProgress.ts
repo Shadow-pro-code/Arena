@@ -7,6 +7,7 @@ import type {
   AvatarLoadoutSlot,
   AvatarStats,
   CameraViewMode,
+  CombatDeckSlot,
   CompanionConfig,
   CompanionOrder,
   CompanionUnlockKind,
@@ -40,7 +41,42 @@ import type {
   WorldEventZoneDef,
   WorldMapPin,
   WorldTempleId,
+  BaseElementId,
+  BodyPartId,
+  DeathPenaltyResult,
+  ForbiddenElementId,
+  MartialComboSlot,
+  MatrixElementId,
+  MentalSkillId,
+  SkillBlueprintGraph,
+  ZoneDeathRule,
 } from '../types/game';
+import {
+  BASE_ELEMENT_IDS,
+  INNATE_MAX_TRAITS,
+  MATRIX_ELEMENTS,
+  OPPOSING_ELEMENT_MAP,
+  getInnateRitualRequirement,
+  rollInnateAffinity,
+} from '../data/elementsMatrix';
+import {
+  canUnlockMentalSkill,
+  MENTAL_SKILLS_MAP,
+} from '../data/mentalSkillsTree';
+import {
+  BODY_PARTS_MAP,
+  DEFAULT_MARTIAL_COMBOS,
+} from '../engine/martialNodeEngine';
+import { computeFourBarCapacity } from '../engine/energyCascadeEngine';
+import {
+  STARTER_UNLOCKED_BLUEPRINT_NODES,
+  buildCustomSkillFromBlueprint,
+  compileSkillBlueprint,
+  extractNodesFromPower,
+  getAllBlueprintCatalogEntries,
+  getBlueprintForgeCostGold,
+  getDismantleCostGold,
+} from '../engine/skillBlueprintEngine';
 import {
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_HUD_CONFIG,
@@ -176,6 +212,8 @@ const CONSUMABLE_KEYS: ConsumableId[] = [
   'healing_ward',
   'loot_elixir',
   'treasure_compass',
+  'scroll_tp_random',
+  'scroll_tp_targeted',
 ];
 
 const RESOURCE_KEYS: OverworldNodeKind[] = ['herb', 'ore', 'crystal'];
@@ -195,6 +233,8 @@ function syncStorageTotals(
     healing_ward: 0,
     loot_elixir: 0,
     treasure_compass: 0,
+    scroll_tp_random: 0,
+    scroll_tp_targeted: 0,
   } as Record<ConsumableId, number>;
   for (const k of CONSUMABLE_KEYS) {
     consumables[k] = Math.max(0, (bagItems[k] || 0) + (spatialItems[k] || 0));
@@ -273,6 +313,39 @@ function addItemToAvailableContainer(
   return { bagItems: nextBag, spatialItems: nextSpatial, added: qty - remaining };
 }
 
+function buildDefaultCombatDecks(primary: PowerSlots, secondary: PowerSlots): CombatDeckSlot[] {
+  return [
+    {
+      id: 'deck_1',
+      name: 'طقم 1: الهجوم الأساسي',
+      powerSlots: [...primary] as PowerSlots,
+      stanceId: DEFAULT_MARTIAL_COMBOS[0].id,
+      auraElement: null,
+    },
+    {
+      id: 'deck_2',
+      name: 'طقم 2: العاصفة والتنقل',
+      powerSlots: [...secondary] as PowerSlots,
+      stanceId: DEFAULT_MARTIAL_COMBOS[1].id,
+      auraElement: null,
+    },
+    {
+      id: 'deck_3',
+      name: 'طقم 3: الصمود وكسر الدفاع',
+      powerSlots: ['iron_fortress', 'crystal_aegis', primary[2], primary[3]],
+      stanceId: DEFAULT_MARTIAL_COMBOS[2].id,
+      auraElement: null,
+    },
+    {
+      id: 'deck_4',
+      name: 'طقم 4: التوازن الفطري',
+      powerSlots: [primary[0], secondary[0], primary[1], secondary[1]],
+      stanceId: DEFAULT_MARTIAL_COMBOS[0].id,
+      auraElement: null,
+    },
+  ];
+}
+
 function createInitialProfile(): PlayerProfile {
   const today = getTodayDateKey();
   const starterSpatialItems: Record<string, number> = {
@@ -282,18 +355,24 @@ function createInitialProfile(): PlayerProfile {
     stun_bomb: 1,
     healing_ward: 1,
     treasure_compass: 1,
+    scroll_tp_random: 1,
   };
   const starterBagItems: Record<string, number> = {};
   const synced = syncStorageTotals(starterBagItems, starterSpatialItems);
+  const starterPrimary = [...DEFAULT_AVATAR.powerSlots] as PowerSlots;
+  const starterSecondary = [
+    ...(DEFAULT_AVATAR.secondaryPowerSlots || ['thunder_strike', 'shadow_blink', 'inferno_nova', 'holy_sanctuary']),
+  ] as PowerSlots;
+  const starterDecks = buildDefaultCombatDecks(starterPrimary, starterSecondary);
 
   return {
     avatar: {
       ...DEFAULT_AVATAR,
-      powerSlots: [...DEFAULT_AVATAR.powerSlots] as PowerSlots,
-      secondaryPowerSlots: [
-        ...(DEFAULT_AVATAR.secondaryPowerSlots || ['thunder_strike', 'shadow_blink', 'inferno_nova', 'holy_sanctuary']),
-      ] as PowerSlots,
+      powerSlots: starterPrimary,
+      secondaryPowerSlots: starterSecondary,
       activeDeckIndex: 0,
+      combatDecks: starterDecks,
+      activeCombatDeckId: starterDecks[0].id,
       stats: { ...DEFAULT_AVATAR.stats },
     },
     hasCreatedHero: false,
@@ -371,6 +450,7 @@ function createInitialProfile(): PlayerProfile {
     claimedCodexRegions: [],
     consumables: synced.consumables,
     monsterKillsByType: {},
+    speciesKills: {},
     claimedChallenges: [],
     exploredChunks: ['0,0'],
     warriorChests: 1,
@@ -380,7 +460,7 @@ function createInitialProfile(): PlayerProfile {
     language: 'ar',
     soundEnabled: true,
     quality: 'balanced',
-    renderEngine: 'auto',
+    renderEngine: 'hybrid',
     displaySettings: { ...DEFAULT_DISPLAY_SETTINGS },
     cameraView: 'third_person',
     deviceMode: detectInitialDeviceMode(),
@@ -399,6 +479,34 @@ function createInitialProfile(): PlayerProfile {
       actionsOffset: { ...DEFAULT_HUD_CONFIG.actionsOffset },
       widgets: { ...DEFAULT_HUD_CONFIG.widgets },
     },
+    // V0.008 Core Architecture Defaults
+    innateElement: 'fire',
+    innateElements: ['fire'],
+    weakElement: 'ice',
+    hasRolledAffinity: false,
+    affinityRollCount: 0,
+    ritualAttempts: 0,
+    unlockedForbiddenElements: [],
+    unlockedMentalSkills: [],
+    mentalSkillLevels: {},
+    manaBreathingEnabled: false,
+    eyeOfTruthEnabled: false,
+    auraMasteryElement: null,
+    martialBodyLevels: {},
+    customMartialCombos: [...DEFAULT_MARTIAL_COMBOS],
+    equippedMartialSlotIds: [
+      DEFAULT_MARTIAL_COMBOS[0].id,
+      DEFAULT_MARTIAL_COMBOS[1].id,
+      DEFAULT_MARTIAL_COMBOS[2].id,
+    ],
+    soulEnergy: 4,
+    lastSparkWarning: false,
+    deathCount: 0,
+    trueResetCount: 0,
+    lastDeathPenalty: null,
+    unlockedBlueprintNodes: [...STARTER_UNLOCKED_BLUEPRINT_NODES],
+    savedBlueprints: [],
+    dismantledPowerIds: [],
   };
 }
 
@@ -505,6 +613,25 @@ export function mergeLoadedProfile(parsed: Partial<PlayerProfile>): PlayerProfil
         powerSlots,
         secondaryPowerSlots,
         activeDeckIndex,
+        combatDecks:
+          Array.isArray(parsedAvatar?.combatDecks) && parsedAvatar.combatDecks.length >= 2
+            ? parsedAvatar.combatDecks.slice(0, 6).map((d, idx) => ({
+                id: d.id || `deck_${idx + 1}`,
+                name: d.name || `طقم ${idx + 1}`,
+                powerSlots:
+                  Array.isArray(d.powerSlots) && d.powerSlots.length === 4
+                    ? (d.powerSlots as PowerSlots)
+                    : idx === 1
+                      ? secondaryPowerSlots
+                      : powerSlots,
+                stanceId: d.stanceId || DEFAULT_MARTIAL_COMBOS[idx % 3].id,
+                auraElement: d.auraElement ?? null,
+              }))
+            : buildDefaultCombatDecks(powerSlots, secondaryPowerSlots),
+        activeCombatDeckId:
+          parsedAvatar?.activeCombatDeckId ||
+          (Array.isArray(parsedAvatar?.combatDecks) && parsedAvatar.combatDecks[activeDeckIndex]?.id) ||
+          (activeDeckIndex === 1 ? 'deck_2' : 'deck_1'),
         stats: migrateStats(parsedAvatar?.stats, base.avatar.stats),
       },
       weaponLevels: { ...base.weaponLevels, ...(parsed.weaponLevels || {}) },
@@ -542,6 +669,7 @@ export function mergeLoadedProfile(parsed: Partial<PlayerProfile>): PlayerProfil
       gatheredResources: syncedContainers.gatheredResources,
       activeNpcJobs: { ...(parsed.activeNpcJobs || {}) },
       monsterKillsByType: { ...(parsed.monsterKillsByType || {}) },
+      speciesKills: { ...(parsed.speciesKills || {}) },
       claimedChallenges: Array.isArray(parsed.claimedChallenges) ? parsed.claimedChallenges : [],
       discoveredRegions:
         Array.isArray(parsed.discoveredRegions) && parsed.discoveredRegions.length > 0
@@ -581,10 +709,11 @@ export function mergeLoadedProfile(parsed: Partial<PlayerProfile>): PlayerProfil
           : base.quality,
       renderEngine:
         parsed.renderEngine === 'auto' ||
+        parsed.renderEngine === 'hybrid' ||
         parsed.renderEngine === 'canvas2d' ||
         parsed.renderEngine === 'webgl'
           ? parsed.renderEngine
-          : 'auto',
+          : 'hybrid',
       displaySettings: {
         ...DEFAULT_DISPLAY_SETTINGS,
         ...(parsed.displaySettings && typeof parsed.displaySettings === 'object'
@@ -633,6 +762,56 @@ export function mergeLoadedProfile(parsed: Partial<PlayerProfile>): PlayerProfil
         },
       },
       quests: mergedQuests,
+      // V0.008 Migration Defaults (preserving V0.007 progress)
+      innateElement: parsed.innateElement || base.innateElement,
+      innateElements:
+        Array.isArray(parsed.innateElements) && parsed.innateElements.length > 0
+          ? (Array.from(new Set(parsed.innateElements)).slice(0, INNATE_MAX_TRAITS) as MatrixElementId[])
+          : [parsed.innateElement || base.innateElement],
+      weakElement: parsed.innateElement
+        ? OPPOSING_ELEMENT_MAP[parsed.innateElement] || base.weakElement
+        : parsed.weakElement || base.weakElement,
+      hasRolledAffinity: typeof parsed.hasRolledAffinity === 'boolean' ? parsed.hasRolledAffinity : false,
+      affinityRollCount: typeof parsed.affinityRollCount === 'number' ? parsed.affinityRollCount : 0,
+      ritualAttempts: typeof parsed.ritualAttempts === 'number' ? parsed.ritualAttempts : 0,
+      unlockedForbiddenElements: Array.isArray(parsed.unlockedForbiddenElements)
+        ? (Array.from(new Set(parsed.unlockedForbiddenElements)) as ForbiddenElementId[])
+        : [],
+      unlockedMentalSkills: Array.isArray(parsed.unlockedMentalSkills)
+        ? (Array.from(new Set(parsed.unlockedMentalSkills)) as MentalSkillId[])
+        : [],
+      mentalSkillLevels: { ...(parsed.mentalSkillLevels || {}) },
+      manaBreathingEnabled: Boolean(parsed.manaBreathingEnabled),
+      eyeOfTruthEnabled: Boolean(parsed.eyeOfTruthEnabled),
+      auraMasteryElement: parsed.auraMasteryElement ?? null,
+      martialBodyLevels: { ...(parsed.martialBodyLevels || {}) },
+      customMartialCombos:
+        Array.isArray(parsed.customMartialCombos) && parsed.customMartialCombos.length > 0
+          ? parsed.customMartialCombos
+          : [...DEFAULT_MARTIAL_COMBOS],
+      equippedMartialSlotIds:
+        Array.isArray(parsed.equippedMartialSlotIds) && parsed.equippedMartialSlotIds.length === 3
+          ? (parsed.equippedMartialSlotIds as [string, string, string])
+          : base.equippedMartialSlotIds,
+      soulEnergy:
+        typeof parsed.soulEnergy === 'number' && Number.isFinite(parsed.soulEnergy)
+          ? Math.max(0, parsed.soulEnergy)
+          : base.soulEnergy,
+      lastSparkWarning: Boolean(parsed.lastSparkWarning),
+      deathCount: typeof parsed.deathCount === 'number' ? parsed.deathCount : 0,
+      trueResetCount: typeof parsed.trueResetCount === 'number' ? parsed.trueResetCount : 0,
+      lastDeathPenalty: parsed.lastDeathPenalty ?? null,
+      unlockedBlueprintNodes: Array.from(
+        new Set([
+          ...STARTER_UNLOCKED_BLUEPRINT_NODES,
+          ...(Array.isArray(parsed.unlockedBlueprintNodes) ? parsed.unlockedBlueprintNodes : []),
+          ...(Array.isArray(parsed.unlockedMentalSkills)
+            ? parsed.unlockedMentalSkills.map((id) => `root:${id}`)
+            : []),
+        ])
+      ),
+      savedBlueprints: Array.isArray(parsed.savedBlueprints) ? parsed.savedBlueprints : [],
+      dismantledPowerIds: Array.isArray(parsed.dismantledPowerIds) ? (parsed.dismantledPowerIds as PowerId[]) : [],
     };
   } catch {
     return createInitialProfile();
@@ -720,10 +899,25 @@ export function usePlayerProgress() {
             ? prev.unlockedPowers
             : [...prev.unlockedPowers, chosenPower]
           : [chosenPower];
+        const autoRoll = !prev.hasRolledAffinity
+          ? rollInnateAffinity(allocatedStats.lck || 1)
+          : null;
+        const nextForbidden = autoRoll?.bonusForbiddenSpark && !prev.unlockedForbiddenElements.includes(autoRoll.bonusForbiddenSpark)
+          ? [...prev.unlockedForbiddenElements, autoRoll.bonusForbiddenSpark]
+          : prev.unlockedForbiddenElements;
+        const anyStatAboveOne = Object.values(allocatedStats).some((v) => v > 1);
         return {
           ...prev,
           hasCreatedHero: true,
           unspentStatPoints: Math.max(0, remainingPoints),
+          lastSparkWarning: anyStatAboveOne ? false : prev.lastSparkWarning,
+          innateElement: autoRoll ? autoRoll.innateElement : prev.innateElement,
+          innateElements: autoRoll ? [autoRoll.innateElement] : prev.innateElements || [prev.innateElement],
+          weakElement: autoRoll ? autoRoll.weakElement : prev.weakElement,
+          hasRolledAffinity: autoRoll ? true : prev.hasRolledAffinity,
+          affinityRollCount: autoRoll ? (prev.affinityRollCount || 0) + 1 : prev.affinityRollCount,
+          unlockedForbiddenElements: nextForbidden,
+          auraMasteryElement: autoRoll ? (prev.auraMasteryElement || autoRoll.innateElement) : prev.auraMasteryElement,
           unlockedWeapons: prev.unlockedWeapons.includes(draftAvatar.weaponId)
             ? prev.unlockedWeapons
             : [...prev.unlockedWeapons, draftAvatar.weaponId],
@@ -741,6 +935,9 @@ export function usePlayerProgress() {
             powerSlots: baseSlots,
             powerId: baseSlots[0],
             secondaryPowerId: baseSlots[1],
+            combatDecks: (prev.avatar.combatDecks || buildDefaultCombatDecks(baseSlots, prev.avatar.secondaryPowerSlots || baseSlots)).map((d, idx) =>
+              idx === 0 ? { ...d, powerSlots: baseSlots } : d
+            ),
             stats: { ...allocatedStats },
           },
         };
@@ -777,15 +974,18 @@ export function usePlayerProgress() {
     setProfile((prev) => {
       if (delta === 1 && prev.unspentStatPoints <= 0) return prev;
       if (delta === -1 && prev.avatar.stats[stat] <= 1) return prev;
+      const nextStats = {
+        ...prev.avatar.stats,
+        [stat]: prev.avatar.stats[stat] + delta,
+      };
+      const anyAboveOne = Object.values(nextStats).some((v) => v > 1);
       return {
         ...prev,
         unspentStatPoints: prev.unspentStatPoints - delta,
+        lastSparkWarning: anyAboveOne ? false : prev.lastSparkWarning,
         avatar: {
           ...prev.avatar,
-          stats: {
-            ...prev.avatar.stats,
-            [stat]: prev.avatar.stats[stat] + delta,
-          },
+          stats: nextStats,
         },
       };
     });
@@ -915,15 +1115,46 @@ export function usePlayerProgress() {
   }, []);
 
   const unlockOrEquipPower = useCallback(
-    (powerId: PowerId, slotIndex: 0 | 1 | 2 | 3 = 0, deckIndex?: 0 | 1): { ok: boolean; message: string } => {
+    (
+      powerId: PowerId,
+      slotIndex: 0 | 1 | 2 | 3 = 0,
+      deckIndex?: 0 | 1 | number | string
+    ): { ok: boolean; message: string } => {
       const curr = profileRef.current;
       const lang = curr.language || 'ar';
       const isEn = lang === 'en';
-      const targetDeck: 0 | 1 = deckIndex ?? (curr.avatar.activeDeckIndex === 1 ? 1 : 0);
+      const existingDecks =
+        curr.avatar.combatDecks && curr.avatar.combatDecks.length > 0
+          ? curr.avatar.combatDecks
+          : [
+              {
+                id: 'deck_1',
+                name: isEn ? 'Deck 1' : 'طقم 1',
+                powerSlots: curr.avatar.powerSlots,
+              },
+              {
+                id: 'deck_2',
+                name: isEn ? 'Deck 2' : 'طقم 2',
+                powerSlots: curr.avatar.secondaryPowerSlots || curr.avatar.powerSlots,
+              },
+            ];
+      let targetIdx =
+        typeof deckIndex === 'string'
+          ? existingDecks.findIndex((d) => d.id === deckIndex)
+          : typeof deckIndex === 'number'
+            ? deckIndex
+            : existingDecks.findIndex(
+                (d) => d.id === (curr.avatar.activeCombatDeckId || '')
+              );
+      if (targetIdx < 0) {
+        targetIdx = curr.avatar.activeDeckIndex === 1 ? 1 : 0;
+      }
+      targetIdx = Math.max(0, Math.min(existingDecks.length - 1, targetIdx));
+      const targetDeckObj = existingDecks[targetIdx] || existingDecks[0];
       const def = resolvePowerDef(powerId, curr.customSkills);
       const pName = trEntity(lang, powerId, def.name);
       const slotKeys = ['[Q]', '[R]', '[Z]', '[X]'] as const;
-      const deckTag = isEn ? `Deck ${targetDeck + 1}` : `طقم ${targetDeck + 1}`;
+      const deckTag = targetDeckObj?.name || (isEn ? `Deck ${targetIdx + 1}` : `طقم ${targetIdx + 1}`);
       const slotTag = isEn
         ? `Slot ${slotIndex + 1} ${slotKeys[slotIndex]} (${deckTag})`
         : `الخانة ${slotIndex + 1} ${slotKeys[slotIndex]} (${deckTag})`;
@@ -954,19 +1185,51 @@ export function usePlayerProgress() {
       };
 
       const applyDeckUpdate = (prev: PlayerProfile) => {
-        const baseSecondary: PowerSlots = prev.avatar.secondaryPowerSlots || [...prev.avatar.powerSlots];
-        if (targetDeck === 1) {
-          return {
-            ...prev.avatar,
-            secondaryPowerSlots: buildNextSlots(baseSecondary),
-          };
-        }
-        const nextSlots = buildNextSlots(prev.avatar.powerSlots);
+        const decksNow =
+          prev.avatar.combatDecks && prev.avatar.combatDecks.length > 0
+            ? prev.avatar.combatDecks.map((d) => ({
+                ...d,
+                powerSlots: [...d.powerSlots] as PowerSlots,
+              }))
+            : [
+                {
+                  id: 'deck_1',
+                  name: isEn ? 'Deck 1' : 'طقم 1',
+                  powerSlots: [...prev.avatar.powerSlots] as PowerSlots,
+                },
+                {
+                  id: 'deck_2',
+                  name: isEn ? 'Deck 2' : 'طقم 2',
+                  powerSlots: [
+                    ...(prev.avatar.secondaryPowerSlots || prev.avatar.powerSlots),
+                  ] as PowerSlots,
+                },
+              ];
+        const resolveIdx =
+          typeof deckIndex === 'string'
+            ? decksNow.findIndex((d) => d.id === deckIndex)
+            : typeof deckIndex === 'number'
+              ? deckIndex
+              : decksNow.findIndex(
+                  (d) => d.id === (prev.avatar.activeCombatDeckId || '')
+                );
+        const safeIdx = Math.max(
+          0,
+          Math.min(decksNow.length - 1, resolveIdx < 0 ? (prev.avatar.activeDeckIndex === 1 ? 1 : 0) : resolveIdx)
+        );
+        decksNow[safeIdx] = {
+          ...decksNow[safeIdx],
+          powerSlots: buildNextSlots(decksNow[safeIdx].powerSlots),
+        };
+        const nextDeck0 = decksNow[0]?.powerSlots || prev.avatar.powerSlots;
+        const nextDeck1 = decksNow[1]?.powerSlots || prev.avatar.secondaryPowerSlots || nextDeck0;
         return {
           ...prev.avatar,
-          powerSlots: nextSlots,
-          powerId: nextSlots[0],
-          secondaryPowerId: nextSlots[1],
+          combatDecks: decksNow,
+          powerSlots: nextDeck0,
+          secondaryPowerSlots: nextDeck1,
+          powerId: nextDeck0[0],
+          secondaryPowerId: nextDeck0[1],
         };
       };
 
@@ -1018,60 +1281,183 @@ export function usePlayerProgress() {
     []
   );
 
-  const swapCombatSkillSlot = useCallback((slotIndex: 0 | 1 | 2 | 3, powerId: PowerId, deckIndex?: 0 | 1): boolean => {
-    const curr = profileRef.current;
-    if (slotIndex >= curr.unlockedSkillSlots || !curr.unlockedPowers.includes(powerId)) return false;
-    const def = resolvePowerDef(powerId, curr.customSkills);
-    if (!checkPowerRequirements(def, curr.avatar.stats, curr.level, curr.language || 'ar').met) return false;
-    const targetDeck: 0 | 1 = deckIndex ?? (curr.avatar.activeDeckIndex === 1 ? 1 : 0);
-    setProfile((prev) => {
-      if (targetDeck === 1) {
-        const nextDeck2 = [...(prev.avatar.secondaryPowerSlots || prev.avatar.powerSlots)] as PowerSlots;
-        nextDeck2[slotIndex] = powerId;
+  const swapCombatSkillSlot = useCallback(
+    (slotIndex: 0 | 1 | 2 | 3, powerId: PowerId, deckIndexOrId?: 0 | 1 | number | string): boolean => {
+      const curr = profileRef.current;
+      if (slotIndex >= curr.unlockedSkillSlots || !curr.unlockedPowers.includes(powerId)) return false;
+      const def = resolvePowerDef(powerId, curr.customSkills);
+      if (!checkPowerRequirements(def, curr.avatar.stats, curr.level, curr.language || 'ar').met) return false;
+      setProfile((prev) => {
+        const decks = (
+          prev.avatar.combatDecks && prev.avatar.combatDecks.length > 0
+            ? prev.avatar.combatDecks
+            : buildDefaultCombatDecks(prev.avatar.powerSlots, prev.avatar.secondaryPowerSlots || prev.avatar.powerSlots)
+        ).map((d) => ({ ...d, powerSlots: [...d.powerSlots] as PowerSlots }));
+        let idx =
+          typeof deckIndexOrId === 'string'
+            ? decks.findIndex((d) => d.id === deckIndexOrId)
+            : typeof deckIndexOrId === 'number'
+              ? deckIndexOrId
+              : decks.findIndex((d) => d.id === prev.avatar.activeCombatDeckId);
+        if (idx < 0 || idx >= decks.length) {
+          idx = prev.avatar.activeDeckIndex === 1 && decks.length > 1 ? 1 : 0;
+        }
+        decks[idx].powerSlots[slotIndex] = powerId;
+        const deck0 = decks[0].powerSlots;
+        const deck1 = decks[1]?.powerSlots || prev.avatar.secondaryPowerSlots || deck0;
         return {
           ...prev,
           avatar: {
             ...prev.avatar,
-            secondaryPowerSlots: nextDeck2,
+            combatDecks: decks,
+            powerSlots: deck0,
+            secondaryPowerSlots: deck1,
+            powerId: deck0[0],
+            secondaryPowerId: deck0[1],
           },
         };
-      }
-      const nextSlots = [...prev.avatar.powerSlots] as PowerSlots;
-      nextSlots[slotIndex] = powerId;
+      });
+      return true;
+    },
+    []
+  );
+
+  const selectCombatDeck = useCallback((deckIdOrIdx: string | number) => {
+    setProfile((prev) => {
+      const decks =
+        prev.avatar.combatDecks && prev.avatar.combatDecks.length > 0
+          ? prev.avatar.combatDecks
+          : buildDefaultCombatDecks(prev.avatar.powerSlots, prev.avatar.secondaryPowerSlots || prev.avatar.powerSlots);
+      let idx =
+        typeof deckIdOrIdx === 'string'
+          ? decks.findIndex((d) => d.id === deckIdOrIdx)
+          : Math.max(0, Math.min(decks.length - 1, deckIdOrIdx));
+      if (idx < 0) idx = 0;
+      const chosen = decks[idx];
       return {
         ...prev,
         avatar: {
           ...prev.avatar,
-          powerSlots: nextSlots,
-          powerId: nextSlots[0],
-          secondaryPowerId: nextSlots[1],
+          combatDecks: decks,
+          activeCombatDeckId: chosen.id,
+          activeDeckIndex: idx === 1 ? 1 : 0,
         },
       };
     });
+  }, []);
+
+  const createCombatDeck = useCallback((customName?: string): { ok: boolean; deckId?: string; message: string } => {
+    const curr = profileRef.current;
+    const isEn = curr.language === 'en';
+    const decks =
+      curr.avatar.combatDecks && curr.avatar.combatDecks.length > 0
+        ? curr.avatar.combatDecks
+        : buildDefaultCombatDecks(curr.avatar.powerSlots, curr.avatar.secondaryPowerSlots || curr.avatar.powerSlots);
+    if (decks.length >= 6) {
+      return {
+        ok: false,
+        message: isEn ? 'Maximum of 6 combat decks reached.' : 'بلغت الحد الأقصى (6 أطقم قتال).',
+      };
+    }
+    const newId = `deck_${Date.now().toString(36)}`;
+    const activeDeck = decks.find((d) => d.id === curr.avatar.activeCombatDeckId) || decks[0];
+    const newDeck: CombatDeckSlot = {
+      id: newId,
+      name: (customName || '').trim() || (isEn ? `Deck ${decks.length + 1}` : `طقم ${decks.length + 1}`),
+      powerSlots: [...activeDeck.powerSlots] as PowerSlots,
+      stanceId: activeDeck.stanceId || curr.equippedMartialSlotIds[0],
+      auraElement: activeDeck.auraElement ?? null,
+    };
+    audioSynth.playReward();
+    setProfile((prev) => {
+      const curDecks =
+        prev.avatar.combatDecks && prev.avatar.combatDecks.length > 0
+          ? prev.avatar.combatDecks
+          : buildDefaultCombatDecks(prev.avatar.powerSlots, prev.avatar.secondaryPowerSlots || prev.avatar.powerSlots);
+      if (curDecks.length >= 6) return prev;
+      return {
+        ...prev,
+        avatar: {
+          ...prev.avatar,
+          combatDecks: [...curDecks, newDeck],
+          activeCombatDeckId: newId,
+        },
+      };
+    });
+    return {
+      ok: true,
+      deckId: newId,
+      message: isEn ? `Created & equipped "${newDeck.name}"!` : `تم إنشاء وتفعيل «${newDeck.name}»!`,
+    };
+  }, []);
+
+  const renameCombatDeck = useCallback((deckId: string, name: string) => {
+    const trimmed = name.trim().slice(0, 26);
+    if (!trimmed) return;
+    setProfile((prev) => ({
+      ...prev,
+      avatar: {
+        ...prev.avatar,
+        combatDecks: (prev.avatar.combatDecks || []).map((d) => (d.id === deckId ? { ...d, name: trimmed } : d)),
+      },
+    }));
+  }, []);
+
+  const deleteCombatDeck = useCallback((deckId: string): boolean => {
+    const curr = profileRef.current;
+    const decks = curr.avatar.combatDecks || [];
+    if (decks.length <= 2) return false;
+    const nextDecks = decks.filter((d) => d.id !== deckId);
+    const nextActiveId =
+      curr.avatar.activeCombatDeckId === deckId ? nextDecks[0].id : curr.avatar.activeCombatDeckId || nextDecks[0].id;
+    setProfile((prev) => ({
+      ...prev,
+      avatar: {
+        ...prev.avatar,
+        combatDecks: nextDecks,
+        activeCombatDeckId: nextActiveId,
+      },
+    }));
     return true;
   }, []);
 
-  const setActiveSkillDeck = useCallback((deckIndex: 0 | 1) => {
+  const setCombatDeckStance = useCallback((deckId: string, stanceId: string) => {
     setProfile((prev) => ({
       ...prev,
       avatar: {
         ...prev.avatar,
-        activeDeckIndex: deckIndex,
+        combatDecks: (prev.avatar.combatDecks || []).map((d) => (d.id === deckId ? { ...d, stanceId } : d)),
       },
     }));
   }, []);
 
+  const setActiveSkillDeck = useCallback(
+    (deckIndex: 0 | 1) => {
+      const decks = profileRef.current.avatar.combatDecks || [];
+      selectCombatDeck(decks[deckIndex]?.id || deckIndex);
+    },
+    [selectCombatDeck]
+  );
+
   const toggleActiveSkillDeck = useCallback((): 0 | 1 => {
-    const next: 0 | 1 = profileRef.current.avatar.activeDeckIndex === 1 ? 0 : 1;
+    const curr = profileRef.current;
+    const decks = curr.avatar.combatDecks || [];
+    if (decks.length > 0) {
+      const curIdx = Math.max(0, decks.findIndex((d) => d.id === curr.avatar.activeCombatDeckId));
+      const nextIdx = (curIdx + 1) % decks.length;
+      selectCombatDeck(decks[nextIdx].id);
+      return nextIdx === 1 ? 1 : 0;
+    }
+    const next: 0 | 1 = curr.avatar.activeDeckIndex === 1 ? 0 : 1;
     setProfile((prev) => ({
       ...prev,
       avatar: {
         ...prev.avatar,
-        activeDeckIndex: prev.avatar.activeDeckIndex === 1 ? 0 : 1,
+        activeDeckIndex: next,
       },
     }));
     return next;
-  }, []);
+  }, [selectCombatDeck]);
 
   const unlockNextSkillSlot = useCallback(
     (payWith: 'gold_marks' | 'gems'): { ok: boolean; message: string } => {
@@ -1675,6 +2061,37 @@ export function usePlayerProgress() {
     return { ok: true, message: isEn ? `Purchased ${cName} (×${qty})` : `تم شراء ${cName} (×${qty})` };
   }, []);
 
+  const payGatekeeperToll = useCallback((costGold: number, destinationLabel: string): { ok: boolean; message: string } => {
+    const toll = Math.max(0, Math.round(costGold));
+    const curr = profileRef.current;
+    const isEn = curr.language === 'en';
+    if (toll === 0) {
+      return {
+        ok: true,
+        message: isEn ? `Free passage granted to ${destinationLabel}` : `عبور مجاني إلى ${destinationLabel}`,
+      };
+    }
+    if (curr.gold < toll) {
+      return {
+        ok: false,
+        message: isEn
+          ? `Gatekeeper demands ${toll} Gold to open the gate to ${destinationLabel}.`
+          : `يطلب حارس البوابة ${toll} ذهب لفتح العبور إلى ${destinationLabel}.`,
+      };
+    }
+    audioSynth.playReward();
+    setProfile((prev) => ({
+      ...prev,
+      gold: Math.max(0, prev.gold - toll),
+    }));
+    return {
+      ok: true,
+      message: isEn
+        ? `Paid ${toll} Gold Gatekeeper toll → ${destinationLabel}`
+        : `دُفع ${toll} ذهب لحارس البوابة ← ${destinationLabel}`,
+    };
+  }, []);
+
   const consumeBattleItem = useCallback((id: ConsumableId, source?: 'bag' | 'spatial'): boolean => {
     const curr = profileRef.current;
     if (source === 'bag' && (curr.physicalBagItems[id] || 0) <= 0) return false;
@@ -2106,6 +2523,33 @@ export function usePlayerProgress() {
     []
   );
 
+  const buyGuildMarks = useCallback((pack: 'small' | 'large'): { ok: boolean; message: string } => {
+    const curr = profileRef.current;
+    const isEn = curr.language === 'en';
+    const goldCost = pack === 'large' ? 550 : 150;
+    const marksGain = pack === 'large' ? 20 : 5;
+    if (curr.gold < goldCost) {
+      return {
+        ok: false,
+        message: isEn
+          ? `You need ${goldCost} Gold to purchase ${marksGain} Guild Marks.`
+          : `تحتاج إلى ${goldCost} ذهب لشراء ${marksGain} أوسمة نقابة.`,
+      };
+    }
+    audioSynth.playReward();
+    setProfile((prev) => ({
+      ...prev,
+      gold: Math.max(0, prev.gold - goldCost),
+      guildMarks: prev.guildMarks + marksGain,
+    }));
+    return {
+      ok: true,
+      message: isEn
+        ? `Purchased +${marksGain} Guild Marks for ${goldCost} Gold!`
+        : `تم شراء +${marksGain} وسام نقابة مقابل ${goldCost} ذهب!`,
+    };
+  }, []);
+
   const recordMatchResult = useCallback((res: MatchResult) => {
     setProfile((prev) => {
       const hasRestedBonus = prev.restedMatchesLeft > 0 && (res.goldEarned > 0 || res.xpEarned > 0);
@@ -2123,6 +2567,13 @@ export function usePlayerProgress() {
         for (const [k, v] of Object.entries(res.monsterKillsByType)) {
           const key = k as keyof typeof mergedMonsterKills;
           mergedMonsterKills[key] = (mergedMonsterKills[key] || 0) + (v || 0);
+        }
+      }
+
+      const mergedSpeciesKills = { ...(prev.speciesKills || {}) };
+      if (res.speciesKills) {
+        for (const [spId, count] of Object.entries(res.speciesKills)) {
+          mergedSpeciesKills[spId] = (mergedSpeciesKills[spId] || 0) + (count || 0);
         }
       }
 
@@ -2234,6 +2685,7 @@ export function usePlayerProgress() {
         bestCombo: Math.max(prev.bestCombo, res.maxCombo),
         missionsCompleted: prev.missionsCompleted + (res.missionsDone || 0),
         monsterKillsByType: mergedMonsterKills,
+        speciesKills: mergedSpeciesKills,
         warriorChests: prev.warriorChests + earnedWarriorChest,
         mythicChests: prev.mythicChests + earnedMythicChest,
         activeNpcJobs: nextJobs,
@@ -2305,18 +2757,36 @@ export function usePlayerProgress() {
     if (chestType === 'warrior' && curr.warriorChests <= 0) return null;
     if (chestType === 'mythic' && curr.mythicChests <= 0) return null;
 
-    const gold =
-      chestType === 'mythic'
+    const derived = computeFighterDerivedStats(
+      curr.avatar,
+      curr.weaponLevels[curr.avatar.weaponId] || 1,
+      curr.equippedGear,
+      curr.gearLevels,
+      curr.unlockedNetworkNodes
+    );
+    const luckMult = 1 + (derived.chestBonusPct || 0) / 100;
+    const gold = Math.round(
+      (chestType === 'mythic'
         ? 360 + Math.floor(Math.random() * 240)
-        : 150 + Math.floor(Math.random() * 120);
-    const gems =
-      chestType === 'mythic'
+        : 150 + Math.floor(Math.random() * 120)) * luckMult
+    );
+    const gems = Math.round(
+      (chestType === 'mythic'
         ? 15 + Math.floor(Math.random() * 12)
-        : 4 + Math.floor(Math.random() * 5);
+        : 4 + Math.floor(Math.random() * 5)) * (1 + (derived.chestBonusPct || 0) / 250)
+    );
     const xp = chestType === 'mythic' ? 200 : 95;
     const statPoints = chestType === 'mythic' ? 2 : 1;
+    const dropAwakening = chestType === 'mythic' || Math.random() < 0.35 + (curr.avatar.stats.lck || 1) * 0.012 ? 1 : 0;
+    const dropVoid = chestType === 'mythic' && Math.random() < 0.45 + (curr.avatar.stats.lck || 1) * 0.01 ? 1 : 0;
 
     audioSynth.playReward();
+    const matNote =
+      dropAwakening || dropVoid
+        ? curr.language === 'en'
+          ? ` + Rare Catalyst (${dropAwakening ? 'Awakening Crystal' : ''}${dropAwakening && dropVoid ? ' & ' : ''}${dropVoid ? 'Void Essence' : ''})`
+          : ` + مواد فطرية (${dropAwakening ? 'بلورة إيقاظ' : ''}${dropAwakening && dropVoid ? ' و' : ''}${dropVoid ? 'جوهر فراغ' : ''})`
+        : '';
     const outcome: ChestRewardOutcome = {
       chestType,
       gold,
@@ -2324,23 +2794,37 @@ export function usePlayerProgress() {
       xp,
       statPoints,
       headline:
-        curr.language === 'en'
+        (curr.language === 'en'
           ? chestType === 'mythic'
             ? 'Mythic Chest Spoils'
             : 'Warrior Chest Spoils'
           : chestType === 'mythic'
             ? 'غنائم الصندوق الأسطوري'
-            : 'غنائم صندوق المحارب',
+            : 'غنائم صندوق المحارب') + matNote,
     };
 
     setProfile((prev) => {
       if (chestType === 'warrior' && prev.warriorChests <= 0) return prev;
       if (chestType === 'mythic' && prev.mythicChests <= 0) return prev;
+      let nextBag = { ...prev.physicalBagItems };
+      let nextSpatial = { ...prev.spatialStorageItems };
+      if (dropAwakening > 0) {
+        const resA = addItemToAvailableContainer(nextBag, nextSpatial, prev.equippedPhysicalBag, prev.spatialStorageLevel, 'awakening_crystal', dropAwakening);
+        nextBag = resA.bagItems;
+        nextSpatial = resA.spatialItems;
+      }
+      if (dropVoid > 0) {
+        const resV = addItemToAvailableContainer(nextBag, nextSpatial, prev.equippedPhysicalBag, prev.spatialStorageLevel, 'void_essence', dropVoid);
+        nextBag = resV.bagItems;
+        nextSpatial = resV.spatialItems;
+      }
       const xpRes = applyXpGain(prev.level, prev.xp, prev.unspentStatPoints + statPoints, xp);
       return {
         ...prev,
         gold: prev.gold + gold,
         gems: prev.gems + gems,
+        physicalBagItems: nextBag,
+        spatialStorageItems: nextSpatial,
         level: xpRes.level,
         xp: xpRes.xp,
         unspentStatPoints: xpRes.unspentStatPoints,
@@ -2407,12 +2891,24 @@ export function usePlayerProgress() {
       audioSynth.playReward();
       setProfile((prev) => {
         if (prev.openedWorldChests.includes(chestId)) return prev;
+        const lck = Math.max(1, prev.avatar.stats.lck || 1);
+        const effGold = Math.round(gold * (1 + Math.min(1.5, lck * 0.035)));
+        const effGems = gems + (Math.random() < Math.min(0.6, lck * 0.015) ? 1 : 0);
+        let nextBag = { ...prev.physicalBagItems };
+        let nextSpatial = { ...prev.spatialStorageItems };
+        if (Math.random() < 0.45 + lck * 0.015) {
+          const placed = addItemToAvailableContainer(nextBag, nextSpatial, prev.equippedPhysicalBag, prev.spatialStorageLevel, 'awakening_crystal', 1);
+          nextBag = placed.bagItems;
+          nextSpatial = placed.spatialItems;
+        }
         const xpRes = applyXpGain(prev.level, prev.xp, prev.unspentStatPoints, xp);
         return {
           ...prev,
-          gold: prev.gold + gold,
-          gems: prev.gems + gems,
+          gold: prev.gold + effGold,
+          gems: prev.gems + effGems,
           guildMarks: prev.guildMarks + 8,
+          physicalBagItems: nextBag,
+          spatialStorageItems: nextSpatial,
           level: xpRes.level,
           xp: xpRes.xp,
           unspentStatPoints: xpRes.unspentStatPoints,
@@ -2475,6 +2971,14 @@ export function usePlayerProgress() {
       if (prev.defeatedSecretBossIds.includes(boss.id)) return prev;
       const xpRes = applyXpGain(prev.level, prev.xp, prev.unspentStatPoints, boss.rewardXp);
       const dailySync = advanceDailyList(prev.dailyChallenges, prev.dailyChallengesDate, 'bossKills', 1);
+      let nextBag = { ...prev.physicalBagItems };
+      let nextSpatial = { ...prev.spatialStorageItems };
+      const r1 = addItemToAvailableContainer(nextBag, nextSpatial, prev.equippedPhysicalBag, prev.spatialStorageLevel, 'awakening_crystal', 1);
+      nextBag = r1.bagItems;
+      nextSpatial = r1.spatialItems;
+      const r2 = addItemToAvailableContainer(nextBag, nextSpatial, prev.equippedPhysicalBag, prev.spatialStorageLevel, 'void_essence', 1);
+      nextBag = r2.bagItems;
+      nextSpatial = r2.spatialItems;
       const nextTitles =
         boss.unlockTitle && !prev.unlockedTitles.includes(boss.unlockTitle)
           ? [...prev.unlockedTitles, boss.unlockTitle]
@@ -2486,6 +2990,8 @@ export function usePlayerProgress() {
         gems: prev.gems + boss.rewardGems,
         guildMarks: prev.guildMarks + boss.rewardMarks,
         bossKills: prev.bossKills + 1,
+        physicalBagItems: nextBag,
+        spatialStorageItems: nextSpatial,
         level: xpRes.level,
         xp: xpRes.xp,
         unspentStatPoints: xpRes.unspentStatPoints,
@@ -2502,11 +3008,14 @@ export function usePlayerProgress() {
     setProfile((prev) => {
       if (prev.completedWorldEventIds.includes(zone.id)) return prev;
       const xpRes = applyXpGain(prev.level, prev.xp, prev.unspentStatPoints, zone.rewardXp);
+      const r1 = addItemToAvailableContainer(prev.physicalBagItems, prev.spatialStorageItems, prev.equippedPhysicalBag, prev.spatialStorageLevel, 'awakening_crystal', 1);
       return {
         ...prev,
         gold: prev.gold + zone.rewardGold,
         gems: prev.gems + zone.rewardGems,
         guildMarks: prev.guildMarks + zone.rewardMarks,
+        physicalBagItems: r1.bagItems,
+        spatialStorageItems: r1.spatialItems,
         level: xpRes.level,
         xp: xpRes.xp,
         unspentStatPoints: xpRes.unspentStatPoints,
@@ -3097,16 +3606,25 @@ export function usePlayerProgress() {
       };
     }
     audioSynth.playReward();
-    setProfile((prev) => ({
-      ...prev,
-      gold: prev.gold - INN_REST_COST_GOLD,
-      restedMatchesLeft: 3,
-    }));
+    setProfile((prev) => {
+      const cap = computeFourBarCapacity({
+        stats: prev.avatar.stats,
+        bodyLevels: prev.martialBodyLevels,
+        unlockedMentalSkills: prev.unlockedMentalSkills,
+        mentalSkillLevels: prev.mentalSkillLevels,
+      }).maxSoul;
+      return {
+        ...prev,
+        gold: prev.gold - INN_REST_COST_GOLD,
+        restedMatchesLeft: 3,
+        soulEnergy: Math.min(cap, Number(((prev.soulEnergy || 0) + 1).toFixed(2))),
+      };
+    });
     return {
       ok: true,
       message: isEn
-        ? 'Rested! HP & Mana restored +20% Gold/XP for next 3 battles.'
-        : 'تمت الراحة! استعدت 100% صحة ومانا مع بركة +20% ذهب وخبرة لـ 3 معارك.',
+        ? 'Rested! HP, Mana & +1 Soul restored +20% Gold/XP for next 3 battles.'
+        : 'تمت الراحة! استعدت 100% دم ومانا و +1 روح مع بركة +20% ذهب وخبرة لـ 3 معارك.',
     };
   }, []);
 
@@ -3153,6 +3671,716 @@ export function usePlayerProgress() {
     setProfile((prev) => ({ ...prev, dungeonDifficulty }));
   }, []);
 
+  // =====================================================================
+  // V0.008 PROGRESSION: AFFINITY, MENTAL TREE, MARTIAL NODES & DEATH LAW
+  // =====================================================================
+
+  /**
+   * Initial hero creation affinity roll (free ONLY before hero creation completes).
+   * Post-creation reforging/expansion MUST go through `performInnateAffinityRitual`.
+   */
+  const rollAffinity = useCallback((_isReroll = false, lckOverride?: number) => {
+    const curr = profileRef.current;
+    const isEn = curr.language === 'en';
+    if (curr.hasCreatedHero && curr.hasRolledAffinity) {
+      return {
+        ok: false,
+        message: isEn
+          ? 'Innate Affinity is locked after Hero Creation! Use the Affinity Awakening Ritual with Gold, Rare Materials & Mental Skills.'
+          : 'السمة الفطرية مقفلة بعد إنشاء البطل! استخدم طقس صياغة/توسيع الفطرة بالذهب والمواد النادرة والمهارات.',
+      };
+    }
+    const effectiveLck = typeof lckOverride === 'number' ? Math.max(1, lckOverride) : (curr.avatar.stats.lck || 1);
+    const outcome = rollInnateAffinity(effectiveLck);
+    audioSynth.playReward();
+    setProfile((prev) => {
+      const nextForbidden = outcome.bonusForbiddenSpark && !prev.unlockedForbiddenElements.includes(outcome.bonusForbiddenSpark)
+        ? [...prev.unlockedForbiddenElements, outcome.bonusForbiddenSpark]
+        : prev.unlockedForbiddenElements;
+      return {
+        ...prev,
+        innateElement: outcome.innateElement,
+        innateElements: [outcome.innateElement],
+        weakElement: outcome.weakElement,
+        hasRolledAffinity: true,
+        affinityRollCount: (prev.affinityRollCount || 0) + 1,
+        unlockedForbiddenElements: nextForbidden,
+        auraMasteryElement: prev.auraMasteryElement || outcome.innateElement,
+      };
+    });
+    return {
+      ok: true,
+      outcome,
+      message: isEn ? 'Innate Elemental Affinity awakened!' : 'تم إيقاظ سمتك العنصرية الفطرية!',
+    };
+  }, []);
+
+  /**
+   * Innate Affinity Ritual (1 -> 5 Traits & Post-Creation Reforge):
+   * Requires Gold + Rare Materials + Mental Skills/Scrolls + Character Level/Stats + Real Risk Roll.
+   */
+  const performInnateAffinityRitual = useCallback(
+    (mode: 'reforge' | 'expand', chosenElement?: MatrixElementId): { ok: boolean; succeeded?: boolean; message: string } => {
+      const curr = profileRef.current;
+      const isEn = curr.language === 'en';
+      const currentInnates: MatrixElementId[] =
+        curr.innateElements && curr.innateElements.length > 0 ? curr.innateElements : [curr.innateElement];
+
+      if (mode === 'expand' && currentInnates.length >= INNATE_MAX_TRAITS) {
+        return {
+          ok: false,
+          message: isEn
+            ? 'You have already awakened all 5 Innate Affinity slots (Quintuple Zenith)!'
+            : 'وصلت بالفعل للحد الأقصى الخماسي للسمات الفطرية (5/5)!',
+        };
+      }
+
+      const req = getInnateRitualRequirement(mode, {
+        innateElements: currentInnates,
+        level: curr.level,
+        ritualAttempts: curr.ritualAttempts,
+        unlockedMentalSkills: curr.unlockedMentalSkills,
+        unlockedBlueprintNodes: curr.unlockedBlueprintNodes,
+        stats: curr.avatar.stats,
+      });
+
+      if (curr.gold < req.goldCost) {
+        return {
+          ok: false,
+          message: isEn ? `Requires ${req.goldCost} Gold.` : `الطقس يتطلب ${req.goldCost} ذهب.`,
+        };
+      }
+
+      for (const [matId, qtyNeeded] of Object.entries(req.materials)) {
+        if (qtyNeeded <= 0) continue;
+        const have = (curr.physicalBagItems[matId] || 0) + (curr.spatialStorageItems[matId] || 0);
+        if (have < qtyNeeded) {
+          return {
+            ok: false,
+            message: isEn
+              ? `Insufficient rare materials (${matId}: ${have}/${qtyNeeded}).`
+              : `المواد النادرة غير كافية (${matId}: ${have}/${qtyNeeded}).`,
+          };
+        }
+      }
+
+      for (const mId of req.requiredMentalSkills) {
+        if (!curr.unlockedMentalSkills.includes(mId as MentalSkillId)) {
+          const def = MENTAL_SKILLS_MAP[mId as MentalSkillId];
+          return {
+            ok: false,
+            message: isEn
+              ? `Requires Mental Skill: ${def?.nameEn || mId}`
+              : `يتطلب مهارة ذهنية: ${def?.nameAr || mId}`,
+          };
+        }
+      }
+
+      if (curr.unlockedBlueprintNodes.length < req.minBlueprintNodes) {
+        return {
+          ok: false,
+          message: isEn
+            ? `Requires ${req.minBlueprintNodes} unlocked Blueprint/Scroll nodes (${curr.unlockedBlueprintNodes.length}/${req.minBlueprintNodes}).`
+            : `يتطلب فتح ${req.minBlueprintNodes} عقدة/لفيفة (${curr.unlockedBlueprintNodes.length}/${req.minBlueprintNodes}).`,
+        };
+      }
+
+      if (curr.level < req.minLevel) {
+        return {
+          ok: false,
+          message: isEn ? `Requires Hero Lv.${req.minLevel}.` : `يتطلب مستوى البطل ${req.minLevel}.`,
+        };
+      }
+
+      for (const [sk, minVal] of Object.entries(req.minStats)) {
+        const curVal = curr.avatar.stats[sk as StatKey] || 1;
+        if (curVal < (minVal || 1)) {
+          return {
+            ok: false,
+            message: isEn
+              ? `Requires ${sk.toUpperCase()} ≥ ${minVal} (currently ${curVal}).`
+              : `يتطلب السمة ${sk.toUpperCase()} ≥ ${minVal} (الحالي ${curVal}).`,
+          };
+        }
+      }
+
+      // Pick target element
+      const availableForExpand = req.allowedElements.filter((el) => !currentInnates.includes(el));
+      const targetEl: MatrixElementId =
+        chosenElement && req.allowedElements.includes(chosenElement) && (mode === 'reforge' || !currentInnates.includes(chosenElement))
+          ? chosenElement
+          : mode === 'expand'
+            ? availableForExpand[Math.floor(Math.random() * Math.max(1, availableForExpand.length))] || 'light'
+            : req.allowedElements.filter((e) => e !== currentInnates[0])[
+                Math.floor(Math.random() * Math.max(1, req.allowedElements.length - 1))
+              ] || 'fire';
+
+      // Roll success vs Backlash risk!
+      const roll = Math.random() * 100;
+      const succeeded = roll <= req.successChancePct;
+
+      if (!succeeded) {
+        audioSynth.playKo();
+      } else {
+        audioSynth.playAchievementUnlock();
+      }
+
+      setProfile((prev) => {
+        let nextBag = { ...prev.physicalBagItems };
+        let nextSpatial = { ...prev.spatialStorageItems };
+        for (const [matId, qtyNeeded] of Object.entries(req.materials)) {
+          if (qtyNeeded > 0) {
+            const res = deductFromContainers(nextBag, nextSpatial, matId, qtyNeeded, true);
+            nextBag = res.bagItems;
+            nextSpatial = res.spatialItems;
+          }
+        }
+        const synced = syncStorageTotals(nextBag, nextSpatial);
+        if (!succeeded) {
+          return {
+            ...prev,
+            gold: Math.max(0, prev.gold - req.goldCost),
+            ritualAttempts: (prev.ritualAttempts || 0) + 1,
+            physicalBagItems: nextBag,
+            spatialStorageItems: nextSpatial,
+            consumables: synced.consumables,
+            gatheredResources: synced.gatheredResources,
+          };
+        }
+
+        const prevList: MatrixElementId[] =
+          prev.innateElements && prev.innateElements.length > 0 ? [...prev.innateElements] : [prev.innateElement];
+        const nextList: MatrixElementId[] =
+          mode === 'expand'
+            ? Array.from(new Set([...prevList, targetEl])).slice(0, INNATE_MAX_TRAITS)
+            : [targetEl, ...prevList.slice(1)];
+
+        const primaryBase: BaseElementId = (BASE_ELEMENT_IDS as string[]).includes(nextList[0])
+          ? (nextList[0] as BaseElementId)
+          : prev.innateElement;
+        const nextForbidden =
+          MATRIX_ELEMENTS[targetEl]?.tier === 'forbidden' && !prev.unlockedForbiddenElements.includes(targetEl as ForbiddenElementId)
+            ? [...prev.unlockedForbiddenElements, targetEl as ForbiddenElementId]
+            : prev.unlockedForbiddenElements;
+
+        return {
+          ...prev,
+          gold: Math.max(0, prev.gold - req.goldCost),
+          ritualAttempts: (prev.ritualAttempts || 0) + 1,
+          innateElement: primaryBase,
+          innateElements: nextList,
+          weakElement: OPPOSING_ELEMENT_MAP[primaryBase] || prev.weakElement,
+          unlockedForbiddenElements: nextForbidden,
+          unlockedBlueprintNodes: Array.from(new Set([...prev.unlockedBlueprintNodes, `root:${targetEl}`])),
+          auraMasteryElement: targetEl,
+          physicalBagItems: nextBag,
+          spatialStorageItems: nextSpatial,
+          consumables: synced.consumables,
+          gatheredResources: synced.gatheredResources,
+        };
+      });
+
+      const elName = isEn ? MATRIX_ELEMENTS[targetEl].nameEn : MATRIX_ELEMENTS[targetEl].nameAr;
+      if (!succeeded) {
+        return {
+          ok: true,
+          succeeded: false,
+          message: isEn
+            ? `Ritual Backlash (${Math.round(roll)}% > ${req.successChancePct}%)! Gold & materials consumed, but your Innate Core held.`
+            : `ارتداد الطقس (${Math.round(roll)}% > ${req.successChancePct}%)! فُقد الذهب والمواد دون انعقاد السمة.`,
+        };
+      }
+      return {
+        ok: true,
+        succeeded: true,
+        message:
+          mode === 'expand'
+            ? isEn
+              ? `Ritual Succeeded! Bonded new Innate Affinity: ${elName} (${currentInnates.length + 1}/5)!`
+              : `نجح الطقس! انعقدت سمة فطرية جديدة: ${elName} (${currentInnates.length + 1}/5)!`
+            : isEn
+              ? `Reforge Ritual Succeeded! Primary Affinity shifted to ${elName}!`
+              : `نجح طقس إعادة الصياغة! تحولت الفطرة الرئيسية إلى ${elName}!`,
+      };
+    },
+    []
+  );
+
+  const unlockOrUpgradeMentalSkill = useCallback((skillId: MentalSkillId): { ok: boolean; message: string } => {
+    const curr = profileRef.current;
+    const isEn = curr.language === 'en';
+    const def = MENTAL_SKILLS_MAP[skillId];
+    if (!def) return { ok: false, message: isEn ? 'Skill not found.' : 'المهارة غير موجودة.' };
+
+    const isUnlocked = curr.unlockedMentalSkills.includes(skillId);
+    if (!isUnlocked) {
+      const check = canUnlockMentalSkill(skillId, curr.unlockedMentalSkills, curr.avatar.stats, curr.gold, curr.guildMarks);
+      if (!check.ok) {
+        return { ok: false, message: isEn ? check.reasonEn : check.reasonAr };
+      }
+      audioSynth.playReward();
+      setProfile((prev) => {
+        if (prev.unlockedMentalSkills.includes(skillId)) return prev;
+        const nextForbidden = def.elementId && ['light', 'darkness', 'space', 'time', 'wood', 'metal'].includes(def.elementId)
+          ? Array.from(new Set([...prev.unlockedForbiddenElements, def.elementId as ForbiddenElementId]))
+          : prev.unlockedForbiddenElements;
+        return {
+          ...prev,
+          gold: Math.max(0, prev.gold - def.costGold),
+          guildMarks: Math.max(0, prev.guildMarks - def.costMarks),
+          unlockedMentalSkills: [...prev.unlockedMentalSkills, skillId],
+          mentalSkillLevels: { ...prev.mentalSkillLevels, [skillId]: 1 },
+          unlockedForbiddenElements: nextForbidden,
+          auraMasteryElement: skillId === 'aura_mastery' && !prev.auraMasteryElement ? prev.innateElement : prev.auraMasteryElement,
+        };
+      });
+      return {
+        ok: true,
+        message: isEn ? `Unlocked ${def.nameEn}!` : `تم فتح ${def.nameAr}!`,
+      };
+    }
+
+    const curLv = curr.mentalSkillLevels[skillId] || 1;
+    if (curLv >= def.maxLevel) {
+      return { ok: false, message: isEn ? 'Already at max mastery level.' : 'وصلت لأقصى مستوى إتقان.' };
+    }
+    const upGold = Math.round(def.costGold * (0.7 + curLv * 0.45));
+    const upMarks = def.costMarks > 0 ? Math.max(1, Math.round(def.costMarks * 0.6)) : 0;
+    if (curr.gold < upGold || curr.guildMarks < upMarks) {
+      return {
+        ok: false,
+        message: isEn ? `Requires ${upGold} Gold${upMarks ? ` & ${upMarks} Marks` : ''}.` : `تحتاج ${upGold} ذهب${upMarks ? ` و ${upMarks} وسام` : ''}.`,
+      };
+    }
+    audioSynth.playReward();
+    setProfile((prev) => ({
+      ...prev,
+      gold: Math.max(0, prev.gold - upGold),
+      guildMarks: Math.max(0, prev.guildMarks - upMarks),
+      mentalSkillLevels: { ...prev.mentalSkillLevels, [skillId]: (prev.mentalSkillLevels[skillId] || 1) + 1 },
+    }));
+    return {
+      ok: true,
+      message: isEn ? `Upgraded ${def.nameEn} to Lv.${curLv + 1}!` : `تمت ترقية ${def.nameAr} للمستوى ${curLv + 1}!`,
+    };
+  }, []);
+
+  const toggleManaBreathing = useCallback((forced?: boolean) => {
+    setProfile((prev) => {
+      if (!prev.unlockedMentalSkills.includes('mana_sensing')) return prev;
+      return {
+        ...prev,
+        manaBreathingEnabled: typeof forced === 'boolean' ? forced : !prev.manaBreathingEnabled,
+      };
+    });
+  }, []);
+
+  const toggleEyeOfTruth = useCallback((forced?: boolean) => {
+    setProfile((prev) => {
+      if (!prev.unlockedMentalSkills.includes('eye_of_truth')) return prev;
+      return {
+        ...prev,
+        eyeOfTruthEnabled: typeof forced === 'boolean' ? forced : !prev.eyeOfTruthEnabled,
+      };
+    });
+  }, []);
+
+  const setAuraMasteryElement = useCallback((el: MatrixElementId | null) => {
+    setProfile((prev) => ({ ...prev, auraMasteryElement: el }));
+  }, []);
+
+  const upgradeMartialBodyPart = useCallback((partId: BodyPartId): { ok: boolean; message: string } => {
+    const curr = profileRef.current;
+    const isEn = curr.language === 'en';
+    const def = BODY_PARTS_MAP[partId];
+    if (!def) return { ok: false, message: isEn ? 'Body part not found.' : 'الجزء غير موجود.' };
+    const lv = curr.martialBodyLevels[partId] || 1;
+    const costGold = Math.round(90 + lv * 85);
+    if (curr.gold < costGold) {
+      return { ok: false, message: isEn ? `Requires ${costGold} Gold.` : `التدريب يتطلب ${costGold} ذهب.` };
+    }
+    audioSynth.playReward();
+    setProfile((prev) => ({
+      ...prev,
+      gold: Math.max(0, prev.gold - costGold),
+      martialBodyLevels: { ...prev.martialBodyLevels, [partId]: (prev.martialBodyLevels[partId] || 1) + 1 },
+    }));
+    return {
+      ok: true,
+      message: isEn ? `${def.nameEn} trained to Lv.${lv + 1}!` : `تم تدريب ${def.nameAr} إلى المستوى ${lv + 1}!`,
+    };
+  }, []);
+
+  const saveCustomMartialCombo = useCallback((combo: MartialComboSlot, equipAtSlotIndex?: 0 | 1 | 2) => {
+    audioSynth.playDailyClaim();
+    setProfile((prev) => {
+      const existingIdx = prev.customMartialCombos.findIndex((c) => c.id === combo.id);
+      const nextCombos =
+        existingIdx >= 0
+          ? prev.customMartialCombos.map((c, i) => (i === existingIdx ? combo : c))
+          : [...prev.customMartialCombos, combo];
+      const nextSlots = [...prev.equippedMartialSlotIds] as [string, string, string];
+      if (typeof equipAtSlotIndex === 'number') {
+        nextSlots[equipAtSlotIndex] = combo.id;
+      }
+      return {
+        ...prev,
+        customMartialCombos: nextCombos,
+        equippedMartialSlotIds: nextSlots,
+      };
+    });
+  }, []);
+
+  const equipMartialComboSlot = useCallback((slotIndex: 0 | 1 | 2, comboId: string) => {
+    audioSynth.playRollCombo();
+    setProfile((prev) => {
+      const next = [...prev.equippedMartialSlotIds] as [string, string, string];
+      next[slotIndex] = comboId;
+      return { ...prev, equippedMartialSlotIds: next };
+    });
+  }, []);
+
+  const syncSoulEnergy = useCallback((nextSoul: number) => {
+    setProfile((prev) => {
+      const cap = computeFourBarCapacity({
+        stats: prev.avatar.stats,
+        bodyLevels: prev.martialBodyLevels,
+        unlockedMentalSkills: prev.unlockedMentalSkills,
+        mentalSkillLevels: prev.mentalSkillLevels,
+      }).maxSoul;
+      const clamped = Math.max(0, Math.min(cap, Number(nextSoul.toFixed(4))));
+      if (Math.abs(clamped - prev.soulEnergy) < 0.001) return prev;
+      return { ...prev, soulEnergy: clamped };
+    });
+  }, []);
+
+  const restoreSoulByRestOrVictory = useCallback((amount: number) => {
+    setProfile((prev) => {
+      const cap = computeFourBarCapacity({
+        stats: prev.avatar.stats,
+        bodyLevels: prev.martialBodyLevels,
+        unlockedMentalSkills: prev.unlockedMentalSkills,
+        mentalSkillLevels: prev.mentalSkillLevels,
+      }).maxSoul;
+      return { ...prev, soulEnergy: Math.min(cap, Number((prev.soulEnergy + amount).toFixed(2))) };
+    });
+  }, []);
+
+  /**
+   * ZONE-AWARE DEATH PENALTY & CORE HALVING ENGINE:
+   * - safe_no_loss: Safe Village / friendly duel -> 0% stat loss.
+   * - dungeon_awaken: Trial Dungeons -> 0% stat loss, wakes at dungeon entrance until cleared.
+   * - wilds_half_core: Wilds / Bosses -> Halves gained attribute points above base 1:
+   *     nextStat = 1 + Math.floor((stat - 1) / 2).
+   *     Once all 8 stats reach 1 -> sets Last Spark Warning.
+   *     If killed WHILE already at minimum floor (all 8 stats === 1) -> TRUE RESET (العودة من الصفر)!
+   */
+  const applyDeathPenalty = useCallback((rule: ZoneDeathRule): DeathPenaltyResult => {
+    const curr = profileRef.current;
+    const prevStats: AvatarStats = { ...curr.avatar.stats };
+
+    if (rule === 'safe_no_loss' || rule === 'dungeon_awaken') {
+      const result: DeathPenaltyResult = {
+        rule,
+        trueResetTriggered: false,
+        lastSparkActive: curr.lastSparkWarning,
+        statsLostTotal: 0,
+        goldLost: 0,
+        previousStats: prevStats,
+        nextStats: prevStats,
+        timestamp: Date.now(),
+      };
+      setProfile((prev) => ({
+        ...prev,
+        deathCount: (prev.deathCount || 0) + 1,
+        lastDeathPenalty: result,
+      }));
+      return result;
+    }
+
+    // Check if hero is ALREADY at absolute minimum floor (all 8 stats === 1)
+    const keys: StatKey[] = ['str', 'agi', 'vit', 'int', 'def', 'dex', 'spr', 'lck'];
+    const totalAboveMin = keys.reduce((sum, k) => sum + Math.max(0, (prevStats[k] || 1) - 1), 0);
+
+    if (totalAboveMin === 0 && curr.lastSparkWarning) {
+      // TRUE RESET (العودة من الصفر)
+      const fresh = createInitialProfile();
+      const resetResult: DeathPenaltyResult = {
+        rule,
+        trueResetTriggered: true,
+        lastSparkActive: false,
+        statsLostTotal: 0,
+        goldLost: curr.gold,
+        previousStats: prevStats,
+        nextStats: { ...fresh.avatar.stats },
+        timestamp: Date.now(),
+      };
+      setProfile((prev) => ({
+        ...fresh,
+        // Preserve player UI/device/control customizations & identity flag cleanly
+        hasCreatedHero: true,
+        hasSeenIntro: true,
+        language: prev.language,
+        systemTheme: prev.systemTheme,
+        quality: prev.quality,
+        renderEngine: prev.renderEngine,
+        displaySettings: prev.displaySettings,
+        cameraView: prev.cameraView,
+        deviceMode: prev.deviceMode,
+        landscapeLocked: prev.landscapeLocked,
+        soundEnabled: prev.soundEnabled,
+        keyBindings: prev.keyBindings,
+        hudConfig: prev.hudConfig,
+        avatar: {
+          ...prev.avatar,
+          stats: { ...fresh.avatar.stats },
+        },
+        hasRolledAffinity: false,
+        trueResetCount: (prev.trueResetCount || 0) + 1,
+        deathCount: (prev.deathCount || 0) + 1,
+        lastSparkWarning: false,
+        lastDeathPenalty: resetResult,
+      }));
+      return resetResult;
+    }
+
+    // Halve all gained attribute points above base 1
+    const nextStats: AvatarStats = { ...prevStats };
+    let statsLostTotal = 0;
+    for (const k of keys) {
+      const gained = Math.max(0, (prevStats[k] || 1) - 1);
+      const nextVal = 1 + Math.floor(gained / 2);
+      statsLostTotal += (prevStats[k] || 1) - nextVal;
+      nextStats[k] = nextVal;
+    }
+    const nextAboveMin = keys.reduce((sum, k) => sum + Math.max(0, nextStats[k] - 1), 0);
+    const nextLastSpark = nextAboveMin === 0;
+    const goldLost = Math.floor(curr.gold * 0.25);
+
+    const penaltyResult: DeathPenaltyResult = {
+      rule,
+      trueResetTriggered: false,
+      lastSparkActive: nextLastSpark,
+      statsLostTotal,
+      goldLost,
+      previousStats: prevStats,
+      nextStats,
+      timestamp: Date.now(),
+    };
+
+    setProfile((prev) => {
+      const nextCap = computeFourBarCapacity({
+        stats: nextStats,
+        bodyLevels: prev.martialBodyLevels,
+        unlockedMentalSkills: prev.unlockedMentalSkills,
+        mentalSkillLevels: prev.mentalSkillLevels,
+      }).maxSoul;
+      return {
+        ...prev,
+        gold: Math.max(0, prev.gold - goldLost),
+        unspentStatPoints: Math.floor((prev.unspentStatPoints || 0) / 2),
+        soulEnergy: Math.min(prev.soulEnergy, nextCap),
+        avatar: { ...prev.avatar, stats: nextStats },
+        lastSparkWarning: nextLastSpark,
+        deathCount: (prev.deathCount || 0) + 1,
+        lastDeathPenalty: penaltyResult,
+      };
+    });
+
+    return penaltyResult;
+  }, []);
+
+  const buyBlueprintScroll = useCallback((nodeKey: string): { ok: boolean; message: string } => {
+    const curr = profileRef.current;
+    const isEn = curr.language === 'en';
+    const catalog = getAllBlueprintCatalogEntries();
+    const entry = catalog.find((e) => e.nodeKey === nodeKey);
+    if (!entry) {
+      return { ok: false, message: isEn ? 'Scroll not found.' : 'اللفيفة غير موجودة.' };
+    }
+    if (curr.unlockedBlueprintNodes.includes(nodeKey)) {
+      return { ok: false, message: isEn ? 'You already know this node!' : 'تملك هذه العقدة بالفعل في مكتبتك!' };
+    }
+    const costGold = entry.scrollCostGold || 180;
+    const costMarks = entry.scrollCostMarks || 0;
+    if (curr.gold < costGold || curr.guildMarks < costMarks) {
+      return {
+        ok: false,
+        message: isEn
+          ? `Requires ${costGold}G${costMarks > 0 ? ` + ${costMarks} Marks` : ''}.`
+          : `تحتاج إلى ${costGold} ذهب${costMarks > 0 ? ` و ${costMarks} وسام` : ''}.`,
+      };
+    }
+
+    audioSynth.playAchievementUnlock();
+    setProfile((prev) => ({
+      ...prev,
+      gold: Math.max(0, prev.gold - costGold),
+      guildMarks: Math.max(0, prev.guildMarks - costMarks),
+      unlockedBlueprintNodes: Array.from(new Set([...prev.unlockedBlueprintNodes, nodeKey])),
+    }));
+    return {
+      ok: true,
+      message: isEn
+        ? `Learned Blueprint Node: ${entry.titleEn}!`
+        : `تم تعلّم عقدة المخطط: «${entry.titleAr}»!`,
+    };
+  }, []);
+
+  const compileAndSaveBlueprint = useCallback(
+    (graph: SkillBlueprintGraph, equipSlotIndex: 0 | 1 | 2 | 3 = 0): { ok: boolean; message: string; skillId?: PowerId } => {
+      const curr = profileRef.current;
+      const isEn = curr.language === 'en';
+      const maxAllowedNodes = 6 + Math.floor(curr.unlockedNetworkNodes.length / 4);
+      const compiled = compileSkillBlueprint(graph, curr.avatar.stats, maxAllowedNodes);
+      if (!compiled.ok) {
+        return {
+          ok: false,
+          message: isEn ? (compiled.errorEn || 'Blueprint failed validation.') : (compiled.errorAr || 'فشل تصريف المخطط.'),
+        };
+      }
+
+      const forgeGoldCost = getBlueprintForgeCostGold(curr, graph.nodes.length);
+      if (curr.gold < forgeGoldCost) {
+        return {
+          ok: false,
+          message: isEn
+            ? `Requires ${forgeGoldCost} Gold to compile & materialize this Blueprint.`
+            : `تحتاج إلى ${forgeGoldCost} ذهب لتصريف وتجسيد هذا المخطط.`,
+        };
+      }
+
+      const safeSlot = Math.min(Math.max(0, equipSlotIndex), Math.max(0, curr.unlockedSkillSlots - 1)) as 0 | 1 | 2 | 3;
+      const forged = buildCustomSkillFromBlueprint(graph, compiled);
+
+      audioSynth.playAchievementUnlock();
+      setProfile((prev) => {
+        const decks = (
+          prev.avatar.combatDecks && prev.avatar.combatDecks.length > 0
+            ? prev.avatar.combatDecks
+            : buildDefaultCombatDecks(prev.avatar.powerSlots, prev.avatar.secondaryPowerSlots || prev.avatar.powerSlots)
+        ).map((d) => ({ ...d, powerSlots: [...d.powerSlots] as PowerSlots }));
+        const activeIdx = Math.max(
+          0,
+          decks.findIndex((d) => d.id === prev.avatar.activeCombatDeckId)
+        );
+        decks[activeIdx].powerSlots[safeSlot] = forged.id;
+        const nextDeck0 = decks[0].powerSlots;
+        const nextDeck1 = decks[1]?.powerSlots || prev.avatar.secondaryPowerSlots || nextDeck0;
+        const savedList = [graph, ...prev.savedBlueprints.filter((b) => b.id !== graph.id)].slice(0, 20);
+        return {
+          ...prev,
+          gold: Math.max(0, prev.gold - forgeGoldCost),
+          customSkills: [forged, ...prev.customSkills].slice(0, 24),
+          unlockedPowers: Array.from(new Set([...prev.unlockedPowers, forged.id])),
+          powerLevels: { ...prev.powerLevels, [forged.id]: 1 },
+          savedBlueprints: savedList,
+          avatar: {
+            ...prev.avatar,
+            combatDecks: decks,
+            powerSlots: nextDeck0,
+            secondaryPowerSlots: nextDeck1,
+            powerId: nextDeck0[0],
+            secondaryPowerId: nextDeck0[1],
+          },
+        };
+      });
+
+      return {
+        ok: true,
+        skillId: forged.id,
+        message: isEn
+          ? `Compiled "${forged.name}" and equipped to slot [${['Q', 'R', 'Z', 'X'][safeSlot]}]!`
+          : `تم تصريف «${forged.name}» وتجهيزها في الخانة [${['Q', 'R', 'Z', 'X'][safeSlot]}]!`,
+      };
+    },
+    []
+  );
+
+  const dismantleSkill = useCallback((powerId: PowerId): { ok: boolean; message: string; extractedKeys?: string[] } => {
+    const curr = profileRef.current;
+    const isEn = curr.language === 'en';
+
+    if ((powerId as string) === 'vitality_root') {
+      return {
+        ok: false,
+        message: isEn
+          ? 'Vitality Root is a locked core skill and cannot be dismantled.'
+          : '«جذر تعويض الحياة» عقدة أساس مغلقة ولا يمكن تفكيكها!',
+      };
+    }
+
+    if (!curr.unlockedPowers.includes(powerId)) {
+      return {
+        ok: false,
+        message: isEn ? 'You do not own this skill.' : 'لا تملك هذه المهارة لتفكيكها.',
+      };
+    }
+
+    const remaining = curr.unlockedPowers.filter((id) => id !== powerId);
+    if (remaining.length === 0) {
+      return {
+        ok: false,
+        message: isEn
+          ? 'Keep at least 1 active combat skill before dismantling.'
+          : 'يجب الاحتفاظ بمهارة واحدة على الأقل قبل تفكيك هذه التركيبة!',
+      };
+    }
+
+    const goldCost = getDismantleCostGold(curr);
+    if (curr.gold < goldCost) {
+      return {
+        ok: false,
+        message: isEn
+          ? `Dismantling requires ${goldCost} Gold (unlock Eye of Truth to reduce fee to 65G).`
+          : `التفكيك يحتاج ${goldCost} ذهب (تعلّم «عين الحقيقة» يخفض التكلفة إلى 65 ذهب).`,
+      };
+    }
+
+    const { nodeKeys } = extractNodesFromPower(powerId, curr.customSkills);
+    const fallbackId = remaining[0];
+
+    audioSynth.playRollCombo();
+    setProfile((prev) => {
+      const nextUnlocked = prev.unlockedPowers.filter((id) => id !== powerId);
+      const nextCustom = prev.customSkills.filter((s) => s.id !== powerId);
+      const fixSlots = (slots: PowerSlots): PowerSlots =>
+        slots.map((id) => (id === powerId ? fallbackId : id)) as PowerSlots;
+      const nextDeck0 = fixSlots(prev.avatar.powerSlots);
+      const nextDeck1 = fixSlots(prev.avatar.secondaryPowerSlots || prev.avatar.powerSlots);
+      const nextCombatDecks = (prev.avatar.combatDecks || []).map((d) => ({
+        ...d,
+        powerSlots: fixSlots(d.powerSlots),
+      }));
+
+      return {
+        ...prev,
+        gold: Math.max(0, prev.gold - goldCost),
+        guildMarks: prev.guildMarks + 4,
+        unlockedPowers: nextUnlocked,
+        customSkills: nextCustom,
+        unlockedBlueprintNodes: Array.from(new Set([...prev.unlockedBlueprintNodes, ...nodeKeys])),
+        dismantledPowerIds: Array.from(new Set([...prev.dismantledPowerIds, powerId])),
+        avatar: {
+          ...prev.avatar,
+          combatDecks: nextCombatDecks,
+          powerSlots: nextDeck0,
+          secondaryPowerSlots: nextDeck1,
+          powerId: nextDeck0[0],
+          secondaryPowerId: nextDeck0[1],
+        },
+      };
+    });
+
+    return {
+      ok: true,
+      extractedKeys: nodeKeys,
+      message: isEn
+        ? `Dismantled skill! Extracted ${nodeKeys.length} Blueprint node(s) + 4 Guild Marks.`
+        : `تم تفكيك المهارة واستخراج ${nodeKeys.length} عقدة إلى مكتبتك + 4 أوسمة نقابة!`,
+    };
+  }, []);
+
   const replaceProfileFromCloud = useCallback((rawProfile: Partial<PlayerProfile>) => {
     setProfile(mergeLoadedProfile(rawProfile));
   }, []);
@@ -3184,6 +4412,11 @@ export function usePlayerProgress() {
     upgradeWeapon,
     unlockOrEquipPower,
     swapCombatSkillSlot,
+    selectCombatDeck,
+    createCombatDeck,
+    renameCombatDeck,
+    deleteCombatDeck,
+    setCombatDeckStance,
     setActiveSkillDeck,
     toggleActiveSkillDeck,
     unlockNextSkillSlot,
@@ -3199,6 +4432,7 @@ export function usePlayerProgress() {
     upgradeGear,
     unequipGearSlot,
     buyConsumable,
+    payGatekeeperToll,
     consumeBattleItem,
     craftRecipe,
     saveLoadoutSlot,
@@ -3259,5 +4493,23 @@ export function usePlayerProgress() {
     resetKeyBindings,
     setHudConfig,
     resetHudConfig,
+    // V0.008 Actions
+    rollAffinity,
+    performInnateAffinityRitual,
+    unlockOrUpgradeMentalSkill,
+    toggleManaBreathing,
+    toggleEyeOfTruth,
+    setAuraMasteryElement,
+    upgradeMartialBodyPart,
+    saveCustomMartialCombo,
+    equipMartialComboSlot,
+    syncSoulEnergy,
+    restoreSoulByRestOrVictory,
+    applyDeathPenalty,
+    // Unified Blueprint & Guild Marks Actions
+    buyGuildMarks,
+    buyBlueprintScroll,
+    compileAndSaveBlueprint,
+    dismantleSkill,
   };
 }

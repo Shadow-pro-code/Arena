@@ -1,9 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Briefcase,
   CalendarClock,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Coins,
   Compass,
   Crown,
@@ -11,12 +13,21 @@ import {
   Gift,
   Medal,
   PackageOpen,
+  Search,
   ShieldAlert,
   Skull,
   Sparkles,
   Trophy,
 } from 'lucide-react';
-import type { AppLanguage, OverworldNodeKind, PlayerProfile } from '../types/game';
+import type {
+  AppLanguage,
+  OverworldNodeKind,
+  PlayerProfile,
+  SpeciesFamilyId,
+  SpeciesRankGrade,
+} from '../types/game';
+import { SPECIES_CODEX_1000, SPECIES_FAMILIES } from '../data/speciesCodex1000';
+import { MATRIX_ELEMENTS } from '../data/elementsMatrix';
 import type { ChestRewardOutcome } from '../hooks/usePlayerProgress';
 import { getAchievementCurrentValue } from '../hooks/usePlayerProgress';
 import {
@@ -58,6 +69,7 @@ interface RewardsViewProps {
   onSellSingleResource: (kind: OverworldNodeKind) => { ok: boolean; message: string };
   onSellAllResources: () => { ok: boolean; message: string };
   onExchangeGuildMarks: (option: 'gold' | 'gems' | 'mythic_chest') => { ok: boolean; message: string };
+  onBuyGuildMarks?: (pack: 'small' | 'large') => { ok: boolean; message: string };
 }
 
 export const RewardsView: React.FC<RewardsViewProps> = ({
@@ -76,11 +88,43 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
   onSellSingleResource,
   onSellAllResources,
   onExchangeGuildMarks,
+  onBuyGuildMarks,
 }) => {
   const isEn = language === 'en';
   const [openedReward, setOpenedReward] = useState<ChestRewardOutcome | null>(null);
   const [notice, setNotice] = useState('');
+  const [speciesFamilyFilter, setSpeciesFamilyFilter] = useState<'all' | SpeciesFamilyId>('all');
+  const [speciesRankFilter, setSpeciesRankFilter] = useState<'ALL' | SpeciesRankGrade>('ALL');
+  const [speciesSearch, setSpeciesSearch] = useState('');
+  const [speciesPage, setSpeciesPage] = useState(0);
   const noticeTimerRef = useRef<number | null>(null);
+
+  const filteredSpecies = useMemo(() => {
+    const q = speciesSearch.trim().toLowerCase();
+    return SPECIES_CODEX_1000.filter((sp) => {
+      if (speciesFamilyFilter !== 'all' && sp.family !== speciesFamilyFilter) return false;
+      if (speciesRankFilter !== 'ALL' && sp.rank !== speciesRankFilter) return false;
+      if (q) {
+        const hay = `${sp.id} ${sp.nameAr} ${sp.nameEn} ${sp.dropHintAr} ${sp.dropHintEn} ${sp.biomeIds.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [speciesFamilyFilter, speciesRankFilter, speciesSearch]);
+
+  const SPECIES_PAGE_SIZE = 24;
+  const totalSpeciesPages = Math.max(1, Math.ceil(filteredSpecies.length / SPECIES_PAGE_SIZE));
+  const clampedSpeciesPage = Math.min(speciesPage, totalSpeciesPages - 1);
+  const pagedSpecies = useMemo(
+    () =>
+      filteredSpecies.slice(
+        clampedSpeciesPage * SPECIES_PAGE_SIZE,
+        (clampedSpeciesPage + 1) * SPECIES_PAGE_SIZE
+      ),
+    [filteredSpecies, clampedSpeciesPage]
+  );
+  const speciesKillsMap = profile.speciesKills || {};
+  const discoveredSpeciesCount = Object.values(speciesKillsMap).filter((c) => (c || 0) > 0).length;
 
   useEffect(() => {
     return () => {
@@ -617,6 +661,38 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
                 </div>
               </button>
             </div>
+
+            {onBuyGuildMarks && (
+              <div className="pt-3 border-t border-white/10 space-y-2">
+                <div className="text-xs font-bold text-[#FDE047]">
+                  {isEn ? 'Buy Guild Marks with Gold' : 'شراء أوسمة النقابة بالذهب'}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <button
+                    type="button"
+                    disabled={profile.gold < 150}
+                    onClick={() => showNotice(onBuyGuildMarks('small').message)}
+                    className="p-2.5 rounded-lg bg-[#121B2D] hover:bg-[#1A263E] disabled:opacity-45 border border-[#10B981]/35 text-start flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="font-black text-[#10B981]">
+                      {isEn ? '+5 Guild Marks' : '+5 أوسمة نقابة'}
+                    </span>
+                    <span className="font-mono font-bold text-[#FDE047]">150 G</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={profile.gold < 550}
+                    onClick={() => showNotice(onBuyGuildMarks('large').message)}
+                    className="p-2.5 rounded-lg bg-[#121B2D] hover:bg-[#1A263E] disabled:opacity-45 border border-[#10B981]/45 text-start flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="font-black text-[#10B981]">
+                      {isEn ? '+20 Guild Marks' : '+20 وسام نقابة'}
+                    </span>
+                    <span className="font-mono font-bold text-[#FDE047]">550 G</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1250,6 +1326,223 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
             );
           })}
         </div>
+      </section>
+
+      {/* 1,000-Species World Taxonomy Codex */}
+      <section className="space-y-4 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-xl font-bold text-[#F2F4F8] flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-[#38BDF8]" />
+              <span>
+                {isEn
+                  ? `Etheria 1,000-Species Taxonomy Codex (${SPECIES_CODEX_1000.length})`
+                  : `موسوعة الـ ${SPECIES_CODEX_1000.length} كائن في عالم إيثيريا`}
+              </span>
+            </h2>
+            <p className="text-xs text-[#8F9BAE] mt-0.5">
+              {isEn
+                ? `10 distinct races & monster clades across Ranks F–SSS. Encountered & Slain: ${discoveredSpeciesCount} / ${SPECIES_CODEX_1000.length}`
+                : `10 فصائل وعشائر متميزة عبر الرتب F–SSS. الأنواع المصطادة: ${discoveredSpeciesCount} / ${SPECIES_CODEX_1000.length}`}
+            </p>
+          </div>
+          <div className="px-3 py-1.5 rounded-lg bg-[#0C1322] border border-[#38BDF8]/30 font-mono-num text-xs text-[#38BDF8] tabular-nums">
+            {isEn
+              ? `Showing ${filteredSpecies.length} species`
+              : `عرض ${filteredSpecies.length} نوع`}
+          </div>
+        </div>
+
+        {/* Filter Controls */}
+        <div className="p-4 rounded-xl bg-[#0D1524] border border-white/10 space-y-3">
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-[#7B889C] absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
+              <input
+                type="text"
+                value={speciesSearch}
+                onChange={(e) => {
+                  setSpeciesSearch(e.target.value);
+                  setSpeciesPage(0);
+                }}
+                placeholder={
+                  isEn
+                    ? 'Search species name, ID (sp_0042), biome, or drop...'
+                    : 'ابحث باسم الكائن، الرقم (sp_0042)، الإقليم، أو الغنيمة...'
+                }
+                className="w-full ps-9 pe-3 py-2 rounded-lg bg-[#080E1A] border border-white/10 text-xs text-[#F2F4F8] placeholder:text-[#64748B] focus:outline-none focus:border-[#38BDF8]/60"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              {(['ALL', 'F', 'E', 'D', 'C', 'B', 'A', 'S', 'SS', 'SSS'] as const).map((rk) => {
+                const active = speciesRankFilter === rk;
+                return (
+                  <button
+                    key={rk}
+                    type="button"
+                    onClick={() => {
+                      setSpeciesRankFilter(rk);
+                      setSpeciesPage(0);
+                    }}
+                    className={`px-2 py-1.5 rounded text-[11px] font-mono-num font-bold cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#E6B85C] text-[#0A0F1A]'
+                        : 'bg-[#131E33] text-[#9AA6B8] hover:text-white'
+                    }`}
+                  >
+                    {rk === 'ALL' ? (isEn ? 'All Ranks' : 'كل الرتب') : rk}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSpeciesFamilyFilter('all');
+                setSpeciesPage(0);
+              }}
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer border transition-colors ${
+                speciesFamilyFilter === 'all'
+                  ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#E0F2FE]'
+                  : 'bg-[#111A2C] border-white/10 text-[#9AA6B8] hover:text-white'
+              }`}
+            >
+              {isEn ? 'All 10 Families (1000)' : 'جميع الفصائل الـ 10 (1000)'}
+            </button>
+            {SPECIES_FAMILIES.map((fam) => {
+              const active = speciesFamilyFilter === fam.id;
+              return (
+                <button
+                  key={fam.id}
+                  type="button"
+                  onClick={() => {
+                    setSpeciesFamilyFilter(fam.id);
+                    setSpeciesPage(0);
+                  }}
+                  style={
+                    active
+                      ? { borderColor: fam.color, backgroundColor: `${fam.color}22`, color: '#F8FAFC' }
+                      : undefined
+                  }
+                  className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer border transition-colors ${
+                    active
+                      ? ''
+                      : 'bg-[#111A2C] border-white/10 text-[#9AA6B8] hover:text-white'
+                  }`}
+                >
+                  {isEn ? fam.nameEn : fam.nameAr}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Paginated Species Grid */}
+        {pagedSpecies.length === 0 ? (
+          <div className="p-8 rounded-xl bg-[#0D1524] border border-white/10 text-center text-sm text-[#8F9BAE]">
+            {isEn ? 'No species match your current filter.' : 'لا توجد كائنات تطابق خيارات البحث الحالية.'}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {pagedSpecies.map((sp) => {
+              const famMeta = SPECIES_FAMILIES.find((f) => f.id === sp.family);
+              const elMeta = MATRIX_ELEMENTS[sp.element];
+              const kills = speciesKillsMap[sp.id] || 0;
+              return (
+                <div
+                  key={sp.id}
+                  className="p-3.5 rounded-xl bg-[#101829]/95 border border-white/10 flex flex-col justify-between gap-2.5"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-[11px] font-bold truncate"
+                        style={{ color: famMeta?.color || '#38BDF8' }}
+                      >
+                        {isEn ? famMeta?.nameEn : famMeta?.nameAr}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono-num text-[10px] text-[#7B889C]">
+                          #{String(sp.index).padStart(4, '0')}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#0A0F1A] border border-[#E6B85C]/35 font-mono-num text-[11px] font-extrabold text-[#E6B85C]">
+                          {sp.rank}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-[#F2F4F8]">
+                          {isEn ? sp.nameEn : sp.nameAr}
+                        </h3>
+                        <div className="text-[11px] text-[#7B889C]">
+                          {isEn ? sp.nameAr : sp.nameEn}
+                        </div>
+                      </div>
+                      <span
+                        className="text-[10px] font-bold shrink-0"
+                        style={{ color: elMeta?.color || '#38BDF8' }}
+                      >
+                        {elMeta ? (isEn ? elMeta.nameEn : elMeta.nameAr) : sp.element}
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-[#9AA6B8] leading-relaxed line-clamp-2">
+                      {isEn ? sp.loreEn : sp.loreAr}
+                    </p>
+                  </div>
+
+                  <div className="pt-2 border-t border-white/5 flex items-center justify-between gap-2 text-[11px] font-mono-num">
+                    <span className="text-[#38BDF8] truncate">
+                      {isEn ? `Drop: ${sp.dropHintEn}` : `غنيمة: ${sp.dropHintAr}`}
+                    </span>
+                    <span
+                      className={`shrink-0 px-1.5 py-0.5 rounded ${
+                        kills > 0 ? 'bg-[#10B981]/20 text-[#34D399]' : 'bg-[#0A0F1A] text-[#64748B]'
+                      }`}
+                    >
+                      {isEn ? `Slain: ${kills}` : `الصيد: ${kills}`}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Pagination Controls */}
+        {totalSpeciesPages > 1 && (
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <button
+              type="button"
+              disabled={clampedSpeciesPage <= 0}
+              onClick={() => setSpeciesPage((p) => Math.max(0, p - 1))}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#111B2E] border border-white/10 text-xs font-bold text-[#E2E8F0] disabled:opacity-40 hover:bg-[#192844] cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4 rtl:rotate-0 ltr:rotate-180" />
+              <span>{isEn ? 'Previous' : 'السابق'}</span>
+            </button>
+            <div className="font-mono-num text-xs text-[#CBD5E1] tabular-nums">
+              {isEn
+                ? `Page ${clampedSpeciesPage + 1} of ${totalSpeciesPages}`
+                : `صفحة ${clampedSpeciesPage + 1} من ${totalSpeciesPages}`}
+            </div>
+            <button
+              type="button"
+              disabled={clampedSpeciesPage >= totalSpeciesPages - 1}
+              onClick={() => setSpeciesPage((p) => Math.min(totalSpeciesPages - 1, p + 1))}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#111B2E] border border-white/10 text-xs font-bold text-[#E2E8F0] disabled:opacity-40 hover:bg-[#192844] cursor-pointer"
+            >
+              <span>{isEn ? 'Next' : 'التالي'}</span>
+              <ChevronLeft className="w-4 h-4 rtl:rotate-0 ltr:rotate-180" />
+            </button>
+          </div>
+        )}
       </section>
     </main>
   );

@@ -1138,7 +1138,7 @@ export function renderUnifiedMonsterMesh(
 ): void {
   const segs = Math.max(6, host.getSegCount(quality) - 2);
   const def = MONSTERS[m.archetype] || MONSTERS.ash_stalker;
-  const s = def.scale;
+  const s = def.scale * (m.scaleMult || 1);
   const flash = Math.max(m.hitFlash, (m.burningTimer ?? 0) > 0 ? 0.14 + Math.sin(time * 16) * 0.1 : 0);
   const freeze = m.frozenTimer > 0 ? 1 : (m.shockedTimer ?? 0) > 0 ? 0.55 : 0;
   const stride = Math.sin(m.walkPhase * 9);

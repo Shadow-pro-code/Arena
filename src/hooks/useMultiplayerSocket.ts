@@ -161,14 +161,14 @@ function sanitizeAvatar(raw: unknown, fallback: AvatarConfig): AvatarConfig {
           ) as AvatarConfig['powerSlots'])
         : fallback.powerSlots,
     stats: {
-      str: clamp(Math.round(finiteOr(src.stats?.str, fallback.stats.str)), 1, 99),
-      agi: clamp(Math.round(finiteOr(src.stats?.agi, fallback.stats.agi)), 1, 99),
-      vit: clamp(Math.round(finiteOr(src.stats?.vit, fallback.stats.vit)), 1, 99),
-      int: clamp(Math.round(finiteOr(src.stats?.int, fallback.stats.int)), 1, 99),
-      def: clamp(Math.round(finiteOr(src.stats?.def, fallback.stats.def)), 1, 99),
-      dex: clamp(Math.round(finiteOr(src.stats?.dex, fallback.stats.dex)), 1, 99),
-      spr: clamp(Math.round(finiteOr(src.stats?.spr, fallback.stats.spr)), 1, 99),
-      lck: clamp(Math.round(finiteOr(src.stats?.lck, fallback.stats.lck)), 1, 99),
+      str: clamp(Math.round(finiteOr(src.stats?.str, fallback.stats.str)), 1, 99999),
+      agi: clamp(Math.round(finiteOr(src.stats?.agi, fallback.stats.agi)), 1, 99999),
+      vit: clamp(Math.round(finiteOr(src.stats?.vit, fallback.stats.vit)), 1, 99999),
+      int: clamp(Math.round(finiteOr(src.stats?.int, fallback.stats.int)), 1, 99999),
+      def: clamp(Math.round(finiteOr(src.stats?.def, fallback.stats.def)), 1, 99999),
+      dex: clamp(Math.round(finiteOr(src.stats?.dex, fallback.stats.dex)), 1, 99999),
+      spr: clamp(Math.round(finiteOr(src.stats?.spr, fallback.stats.spr)), 1, 99999),
+      lck: clamp(Math.round(finiteOr(src.stats?.lck, fallback.stats.lck)), 1, 99999),
     },
   };
 }
