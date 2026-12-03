@@ -2,10 +2,10 @@ import type { AppLanguage } from '../types/game';
 
 /**
  * Release Version Convention:
- * - Increment by +0.001 on every subsequent public build/release (e.g., V0.007 -> V0.008 -> V0.009).
+ * - Increment on every subsequent public build/release (e.g., V0.008 -> V0.0081 -> V0.0082).
  */
-export const APP_VERSION = 'V0.008';
-export const APP_VERSION_STEP = 0.001;
+export const APP_VERSION = 'V0.0082';
+export const APP_VERSION_STEP = 0.0001;
 
 export interface AppAboutInfo {
   version: string;

@@ -4,11 +4,14 @@ import {
   Cloud,
   CloudDownload,
   CloudUpload,
+  Compass,
   Copy,
   Download,
   LogOut,
   RefreshCw,
   Server,
+  ShieldCheck,
+  Shuffle,
   Swords,
   Trophy,
   Upload,
@@ -25,11 +28,13 @@ import type {
   OnlineRoomSummary,
   PlayerProfile,
   RivalChampion,
+  ServerAccountSummary,
 } from '../types/game';
 import { ARENAS, ARENA_LIST, RIVAL_CHAMPIONS, WEAPONS, getRankLabel } from '../data/gameCatalog';
 import { trEntity, trTitleLabel } from '../i18n/translations';
 import { SystemChatPanel } from './SystemChatPanel';
 import { copyTextSafe } from '../utils/clipboard';
+import { generateRandomDimensionCode, sanitizeDimensionCode } from '../lib/authClient';
 
 export interface CloudSyncProps {
   configured: boolean;
@@ -63,13 +68,18 @@ interface PvpCompetitionViewProps {
   leaderboard: LeaderboardEntry[];
   worldMessages: ChatMessage[];
   roomMessages: ChatMessage[];
+  dimensionMessages?: ChatMessage[];
+  activeDimension?: string;
+  serverAccount?: ServerAccountSummary | null;
+  onOpenAccountsModal?: () => void;
+  onChangeDimensionCode?: (code: string) => Promise<{ ok: boolean; code: string; message: string }>;
   onRefreshRooms: () => void;
   onCreateOnlineRoom: (roomName: string, arenaId: ArenaId) => void;
   onJoinOnlineRoom: (codeOrId: string) => void;
   onChallengeChampion: (champion: RivalChampion, arenaId: ArenaId) => void;
   onStartLocalPvp: (p2Champion: RivalChampion, arenaId: ArenaId) => void;
   onSendChat: (
-    channel: 'world' | 'room',
+    channel: 'world' | 'room' | 'dimension',
     text: string,
     senderName: string,
     senderRank: string,
@@ -92,6 +102,11 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
   leaderboard,
   worldMessages,
   roomMessages,
+  dimensionMessages = [],
+  activeDimension,
+  serverAccount,
+  onOpenAccountsModal,
+  onChangeDimensionCode,
   onRefreshRooms,
   onCreateOnlineRoom,
   onJoinOnlineRoom,
@@ -115,7 +130,15 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
   const [cloudEmail, setCloudEmail] = useState('');
   const [cloudPassword, setCloudPassword] = useState('');
   const [jsonImportNotice, setJsonImportNotice] = useState<{ text: string; ok: boolean } | null>(null);
+  const [dimensionDraft, setDimensionDraft] = useState(
+    activeDimension || profile.dimensionCode || 'ETHERIA-PRIME'
+  );
+  const [dimensionNotice, setDimensionNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setDimensionDraft(activeDimension || profile.dimensionCode || 'ETHERIA-PRIME');
+  }, [activeDimension, profile.dimensionCode]);
 
   const onRefreshRoomsRef = useRef(onRefreshRooms);
   onRefreshRoomsRef.current = onRefreshRooms;
@@ -277,6 +300,81 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
         </div>
       )}
 
+      {/* Peaceful Open-World Dimension Code Isolation vs PvP Rooms */}
+      <section className="system-window rounded-xl p-4 sm:p-5 border border-[#38BDF8]/30 grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-4 items-center">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-sm font-black text-[#7DD3FC]">
+              <Compass className="w-4 h-4 shrink-0" />
+              <span>{isEn ? 'Peaceful Open-World Dimension Code' : 'كود البُعد المفتوح (معزول عن غرف القتال)'}</span>
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/12 border border-emerald-400/35 text-[11px] font-bold text-emerald-200">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{isEn ? 'Co-op Exploration Only' : 'استكشاف سلمي فقط'}</span>
+            </span>
+            {serverAccount && (
+              <span className="px-2 py-0.5 rounded bg-[#38BDF8]/12 border border-[#38BDF8]/30 font-mono text-[11px] text-[#E0F2FE]">
+                @{serverAccount.username}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-[#94A3B8] leading-relaxed">
+            {isEn
+              ? 'Players sharing the same Dimension Code meet visibly across Etheria Continent without PvP damage or room queues. Combat Rooms below stay strictly for 1v1 duels.'
+              : 'كل اللاعبين الذين يدخلون نفس «كود البُعد» يتشاركون الاستكشاف داخل عالم إيثيريا المفتوح بأمان دون أي قتال PvP — بينما تبقى غرف القتال أدناه للمبارزات المباشرة فقط.'}
+          </p>
+          {dimensionNotice && (
+            <div className="text-xs font-bold text-emerald-300">{dimensionNotice}</div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
+          <input
+            type="text"
+            dir="ltr"
+            maxLength={20}
+            value={dimensionDraft}
+            onChange={(e) =>
+              setDimensionDraft(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))
+            }
+            placeholder="ETHERIA-PRIME"
+            className="min-h-[42px] flex-1 min-w-[140px] px-3.5 rounded-lg bg-[#0A0F1A] border border-white/15 font-mono text-xs sm:text-sm text-white uppercase focus:outline-none focus:border-[#38BDF8]"
+          />
+          <button
+            type="button"
+            onClick={() => setDimensionDraft(generateRandomDimensionCode())}
+            title={isEn ? 'Random Dimension' : 'توليد كود عشوائي'}
+            className="min-h-[42px] px-3 rounded-lg bg-[#16223A] hover:bg-[#203050] border border-white/15 text-xs font-bold text-[#CBD5E1] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Shuffle className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span>{isEn ? 'Random' : 'عشوائي'}</span>
+          </button>
+          {onChangeDimensionCode && (
+            <button
+              type="button"
+              onClick={() => {
+                const clean = sanitizeDimensionCode(dimensionDraft);
+                setDimensionDraft(clean);
+                void onChangeDimensionCode(clean).then((res) => setDimensionNotice(res.message));
+              }}
+              className="min-h-[42px] px-4 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#06101E] text-xs font-black whitespace-nowrap cursor-pointer"
+            >
+              {isEn ? 'Set Code' : 'ضبط البُعد'}
+            </button>
+          )}
+          {onOpenAccountsModal && (
+            <button
+              type="button"
+              onClick={onOpenAccountsModal}
+              className="min-h-[42px] px-3.5 rounded-lg bg-white/6 hover:bg-white/12 border border-white/15 text-xs font-bold text-[#F1F5F9] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5 text-[#34D399]" />
+              <span>{isEn ? 'Cloud Account' : 'حسابي السحابي'}</span>
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* Row 1: PeerJS / WebSocket Online Multiplayer Rooms + Local 1v1 Duel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 landscape-split-12 gap-5 sm:gap-6 items-stretch">
         <section className="lg:col-span-7 landscape-span-7 min-w-0 system-window rounded-xl p-4 sm:p-6 flex flex-col justify-between space-y-5 sm:space-y-6">
@@ -332,19 +430,19 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
             )}
 
             {/* Create Room Form */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
               <input
                 type="text"
                 value={roomName}
                 maxLength={28}
                 onChange={(e) => setRoomName(e.target.value)}
                 placeholder={isEn ? 'Room name' : 'اسم الغرفة'}
-                className="px-3.5 py-2.5 text-sm bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#E6B85C]"
+                className="min-h-[42px] px-3.5 py-2 text-sm bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#E6B85C]"
               />
               <select
                 value={roomArena}
                 onChange={(e) => setRoomArena(e.target.value as ArenaId)}
-                className="px-3.5 py-2.5 text-sm bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#E6B85C]"
+                className="min-h-[42px] px-3.5 py-2 text-sm bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#E6B85C]"
               >
                 {ARENA_LIST.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -361,7 +459,7 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
                     roomArena
                   )
                 }
-                className="px-4 py-2.5 text-sm font-bold text-[#0A0F1A] bg-[#E6B85C] hover:bg-[#F5D076] disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap cursor-pointer shadow-md shadow-[#E6B85C]/15"
+                className="min-h-[42px] px-4 py-2 text-sm font-bold text-[#0A0F1A] bg-[#E6B85C] hover:bg-[#F5D076] disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap cursor-pointer shadow-md shadow-[#E6B85C]/15"
               >
                 {isEn ? 'Create & Enter' : 'إنشاء غرفة ودخول'}
               </button>
@@ -376,13 +474,13 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
                 maxLength={36}
                 onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                 placeholder={isEn ? 'Paste Room Code (e.g. AB-4821)' : 'ألصق كود الغرفة هنا (مثال: AB-4821)'}
-                className="flex-1 min-w-0 px-3.5 py-2 text-sm font-mono-num uppercase bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#E6B85C]"
+                className="min-h-[42px] flex-1 min-w-0 px-3.5 py-2 text-sm font-mono-num uppercase bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#E6B85C]"
               />
               <button
                 type="button"
                 disabled={!onlineActionsReady || !joinCode.trim()}
                 onClick={() => onJoinOnlineRoom(joinCode.trim())}
-                className="px-4 py-2 text-sm font-semibold text-[#F1F5F9] bg-[#18253C] hover:bg-[#223454] disabled:opacity-40 border border-white/10 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[42px] px-4 py-2 text-sm font-semibold text-[#F1F5F9] bg-[#18253C] hover:bg-[#223454] disabled:opacity-40 border border-white/10 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {isEn ? 'Join by Code' : 'انضمام بالكود'}
               </button>
@@ -689,8 +787,8 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
                   dir="ltr"
                   value={cloudEmail}
                   onChange={(e) => setCloudEmail(e.target.value)}
-                  placeholder="player@email.com"
-                  className="sm:col-span-4 px-3.5 py-2 text-xs sm:text-sm bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#38BDF8]"
+                  placeholder={isEn ? 'hero@domain.tld' : 'hero@domain.tld'}
+                  className="sm:col-span-4 min-h-[42px] px-3.5 py-2 text-xs sm:text-sm bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#38BDF8]"
                 />
                 <input
                   type="password"
@@ -698,14 +796,14 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
                   value={cloudPassword}
                   onChange={(e) => setCloudPassword(e.target.value)}
                   placeholder={isEn ? 'Password (6+ chars)' : 'كلمة المرور (6+ أحرف)'}
-                  className="sm:col-span-3 px-3.5 py-2 text-xs sm:text-sm bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#38BDF8]"
+                  className="sm:col-span-3 min-h-[42px] px-3.5 py-2 text-xs sm:text-sm bg-[#0A0F1A] border border-white/15 rounded-lg text-[#F1F5F9] focus:outline-none focus:border-[#38BDF8]"
                 />
                 <div className="sm:col-span-5 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={cloudSync.busy || !cloudEmail.trim() || cloudPassword.length < 6}
                     onClick={() => void cloudSync.onSignIn(cloudEmail, cloudPassword)}
-                    className="px-3.5 py-2 text-xs font-bold text-[#0A0F1A] bg-[#38BDF8] hover:bg-[#7DD3FC] disabled:opacity-40 rounded-lg cursor-pointer whitespace-nowrap"
+                    className="min-h-[42px] px-3.5 py-2 text-xs font-bold text-[#0A0F1A] bg-[#38BDF8] hover:bg-[#7DD3FC] disabled:opacity-40 rounded-lg cursor-pointer whitespace-nowrap"
                   >
                     {isEn ? 'Sign In' : 'دخول'}
                   </button>
@@ -713,7 +811,7 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
                     type="button"
                     disabled={cloudSync.busy || !cloudEmail.trim() || cloudPassword.length < 6}
                     onClick={() => void cloudSync.onSignUp(cloudEmail, cloudPassword)}
-                    className="px-3.5 py-2 text-xs font-semibold text-[#F1F5F9] bg-[#18253C] hover:bg-[#223454] disabled:opacity-40 border border-white/10 rounded-lg cursor-pointer whitespace-nowrap"
+                    className="min-h-[42px] px-3.5 py-2 text-xs font-semibold text-[#F1F5F9] bg-[#18253C] hover:bg-[#223454] disabled:opacity-40 border border-white/10 rounded-lg cursor-pointer whitespace-nowrap"
                   >
                     {isEn ? 'Register' : 'حساب جديد'}
                   </button>
@@ -721,7 +819,7 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
                     type="button"
                     disabled={cloudSync.busy}
                     onClick={() => void cloudSync.onSignInAnonymous()}
-                    className="px-3.5 py-2 text-xs font-semibold text-[#E6B85C] bg-[#141D2F] hover:bg-[#1E2B45] disabled:opacity-40 border border-[#E6B85C]/30 rounded-lg cursor-pointer whitespace-nowrap"
+                    className="min-h-[42px] px-3.5 py-2 text-xs font-semibold text-[#E6B85C] bg-[#141D2F] hover:bg-[#1E2B45] disabled:opacity-40 border border-[#E6B85C]/30 rounded-lg cursor-pointer whitespace-nowrap"
                   >
                     {isEn ? 'Quick Guest Link' : 'ربط سريع كضيف'}
                   </button>
@@ -732,7 +830,7 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
         </section>
       )}
 
-      {/* Live World & Room Chat System */}
+      {/* Live World, Dimension & Room Chat System */}
       <section>
         <SystemChatPanel
           language={language}
@@ -741,8 +839,10 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
           connected={connected}
           connectionMode={connectionMode}
           activeRoom={activeRoom}
+          activeDimension={activeDimension || profile.dimensionCode}
           worldMessages={worldMessages}
           roomMessages={roomMessages}
+          dimensionMessages={dimensionMessages}
           onSendChat={onSendChat}
         />
       </section>

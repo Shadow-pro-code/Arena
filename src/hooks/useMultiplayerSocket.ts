@@ -5,6 +5,7 @@ import type {
   AvatarConfig,
   ChatMessage,
   ConnectionMode,
+  DimensionExplorerSnapshot,
   LeaderboardEntry,
   OnlineFighterSnapshot,
   OnlineRoomSummary,
@@ -16,6 +17,7 @@ import {
   isSupabaseConfigured,
   upsertCloudLeaderboard,
 } from '../lib/supabaseClient';
+import { getAuthToken, sanitizeDimensionCode } from '../lib/authClient';
 
 export interface OnlineDamageEvent {
   attackerId: string;
@@ -330,6 +332,10 @@ export function useMultiplayerSocket() {
   const [activeRoom, setActiveRoom] = useState<OnlineRoomSummary | null>(null);
   const [roomFighters, setRoomFighters] = useState<OnlineFighterSnapshot[]>([]);
   const [roomError, setRoomError] = useState<string>('');
+  const [activeDimension, setActiveDimension] = useState<string | null>(null);
+  const [dimensionExplorers, setDimensionExplorers] = useState<DimensionExplorerSnapshot[]>([]);
+  const [dimensionMessages, setDimensionMessages] = useState<ChatMessage[]>([]);
+  const [dimensionError, setDimensionError] = useState<string>('');
   const [koAnnouncement, setKoAnnouncement] = useState<string>('');
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(() => buildDefaultStaticLeaderboard());
   const [worldMessages, setWorldMessages] = useState<ChatMessage[]>(loadLocalWorldChat);
@@ -458,11 +464,15 @@ export function useMultiplayerSocket() {
       }
 
       const base = resolveHttpBase();
-      if (base && connectionMode === 'live_server') {
+      const token = getAuthToken();
+      if (base && connectionMode === 'live_server' && token) {
         try {
           const res = await fetch(`${base}/api/leaderboard/report`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
             body: JSON.stringify(payload),
           });
           if (res.ok) {
@@ -594,6 +604,12 @@ export function useMultiplayerSocket() {
               const next = [...prev, chatMsg];
               return next.length > 150 ? next.slice(-150) : next;
             });
+          } else if (chatMsg.channel === 'dimension') {
+            setDimensionMessages((prev) => {
+              if (prev.some((m) => m.id === chatMsg.id)) return prev;
+              const next = [...prev, chatMsg];
+              return next.length > 150 ? next.slice(-150) : next;
+            });
           } else {
             setWorldMessages((prev) => {
               if (prev.some((m) => m.id === chatMsg.id)) return prev;
@@ -607,6 +623,30 @@ export function useMultiplayerSocket() {
           setRoomMessages([]);
         } else if (type === 'room:error') {
           setRoomError(String(msg.message || 'تعذر الانضمام إلى الغرفة'));
+        } else if (type === 'dimension:joined') {
+          setDimensionError('');
+          setActiveDimension(String(msg.code || 'ETHERIA-PRIME'));
+          setDimensionExplorers((msg.explorers as DimensionExplorerSnapshot[]) || []);
+          if (Array.isArray(msg.messages)) {
+            setDimensionMessages(msg.messages as ChatMessage[]);
+          }
+        } else if (type === 'dimension:delta') {
+          const ex = msg.explorer as DimensionExplorerSnapshot | undefined;
+          if (!ex || !ex.id) return;
+          setDimensionExplorers((prev) =>
+            prev.some((item) => item.id === ex.id)
+              ? prev.map((item) => (item.id === ex.id ? ex : item))
+              : [...prev, ex]
+          );
+        } else if (type === 'dimension:left') {
+          const leftId = String(msg.playerId || '');
+          setDimensionExplorers((prev) => prev.filter((item) => item.id !== leftId));
+        } else if (type === 'dimension:left_self') {
+          setActiveDimension(null);
+          setDimensionExplorers([]);
+          setDimensionMessages([]);
+        } else if (type === 'dimension:error') {
+          setDimensionError(String(msg.message || 'تعذر الدخول إلى البُعد'));
         }
       };
 
@@ -781,6 +821,10 @@ export function useMultiplayerSocket() {
         const targetId = String(msg.targetId || '');
         const target = hostFightersRef.current.get(targetId);
         if (!attacker || !target || target.id === senderId || target.hp <= 0 || attacker.hp <= 0) {
+          return;
+        }
+        const dist = Math.hypot(attacker.x - target.x, attacker.z - target.z);
+        if (!Number.isFinite(dist) || dist > 16.5) {
           return;
         }
 
@@ -1270,9 +1314,63 @@ export function useMultiplayerSocket() {
     setRooms([]);
   }, [sendWs, cleanupPeer]);
 
+  const joinDimension = useCallback(
+    (params: {
+      code: string;
+      avatar: AvatarConfig;
+      weaponLevel: number;
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      regionName?: string;
+    }) => {
+      const cleanCode = sanitizeDimensionCode(params.code);
+      setDimensionError('');
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        sendWs({
+          type: 'dimension:join',
+          ...params,
+          code: cleanCode,
+        });
+      } else {
+        setActiveDimension(cleanCode);
+        setDimensionExplorers([]);
+      }
+    },
+    [sendWs]
+  );
+
+  const leaveDimension = useCallback(() => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      sendWs({ type: 'dimension:leave' });
+    }
+    setActiveDimension(null);
+    setDimensionExplorers([]);
+    setDimensionMessages([]);
+    setDimensionError('');
+  }, [sendWs]);
+
+  const sendDimensionState = useCallback(
+    (state: {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      animState: OnlineFighterSnapshot['animState'];
+      animTimer: number;
+      regionName?: string;
+    }) => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        sendWs({ type: 'dimension:state', ...state });
+      }
+    },
+    [sendWs]
+  );
+
   const sendChatMessage = useCallback(
     (
-      channel: 'world' | 'room',
+      channel: 'world' | 'room' | 'dimension',
       text: string,
       senderName: string,
       senderRank: string,
@@ -1283,7 +1381,7 @@ export function useMultiplayerSocket() {
 
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         sendWs({
-          type: 'chat:send',
+          type: channel === 'dimension' ? 'dimension:chat' : 'chat:send',
           channel,
           text: clean,
           senderName,
@@ -1451,6 +1549,10 @@ export function useMultiplayerSocket() {
     activeRoom,
     roomFighters,
     roomError,
+    activeDimension,
+    dimensionExplorers,
+    dimensionMessages,
+    dimensionError,
     koAnnouncement,
     leaderboard,
     worldMessages,
@@ -1459,6 +1561,9 @@ export function useMultiplayerSocket() {
     createRoom,
     joinRoom,
     leaveRoom,
+    joinDimension,
+    leaveDimension,
+    sendDimensionState,
     sendChatMessage,
     sendPlayerState,
     sendPlayerHit,

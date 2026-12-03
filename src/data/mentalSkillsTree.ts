@@ -4,7 +4,7 @@ import { MATRIX_ELEMENTS } from './elementsMatrix';
 export interface MentalSkillDef {
   id: MentalSkillId;
   index: number;
-  category: 'foundation' | 'tactical' | 'arcane_law' | 'elemental_control';
+  category: 'foundation' | 'tactical' | 'arcane_law' | 'soul_mastery' | 'elemental_control';
   nameAr: string;
   nameEn: string;
   descAr: string;
@@ -233,9 +233,113 @@ export const MENTAL_SKILLS_LIST: MentalSkillDef[] = [
     maxLevel: 3,
     color: '#EC4899',
   },
+
+  // 13-18: Spiritual & Soul Recovery Mastery Skills (مهارات استعادة الروح وكسر التجمد)
+  {
+    id: 'soul_breathing_suturing',
+    index: 13,
+    category: 'soul_mastery',
+    nameAr: 'خياطة الروح وتنفس الأثير',
+    nameEn: 'Soul Suturing Breathing',
+    descAr: 'تربط تنفسك ببحر الروح لتسريع تعافي تجمد الروح +45% وتزيد التجدد التلقائي خارج وداخل القتال.',
+    descEn: 'Weaves Mana breathing into your Soul vessel: +45% faster Soul Freeze recovery & steady Soul regeneration.',
+    effectBadgeAr: '+45% فك التجمد · +0.025 روح/ث',
+    effectBadgeEn: '+45% Freeze Recovery · +0.025 Soul/s',
+    requiresSkills: ['mana_sensing'],
+    minStats: { spr: 4, int: 3 },
+    costGold: 280,
+    costMarks: 3,
+    maxLevel: 5,
+    color: '#A855F7',
+  },
+  {
+    id: 'soul_vessel_tempering',
+    index: 14,
+    category: 'soul_mastery',
+    nameAr: 'صقل وعاء الروح المقاوم',
+    nameEn: 'Soul Vessel Tempering',
+    descAr: 'يقوّي جدران الروح ضد استنزاف المحرمات (-35% تكلفة روح للمحرمات) ويسرّع فك تجمد الروح +100%.',
+    descEn: 'Tempers the Spirit Sea: -35% Forbidden Soul drain and +100% Soul Freeze recovery speed.',
+    effectBadgeAr: '-35% استنزاف المحرمات · +100% تعافٍ',
+    effectBadgeEn: '-35% Forbidden Drain · +100% Recovery',
+    requiresSkills: ['soul_breathing_suturing'],
+    minStats: { spr: 6, vit: 5 },
+    costGold: 420,
+    costMarks: 5,
+    maxLevel: 4,
+    color: '#C084FC',
+  },
+  {
+    id: 'soul_siphon_harvest',
+    index: 15,
+    category: 'soul_mastery',
+    nameAr: 'حصاد شظايا الأرواح',
+    nameEn: 'Soul Shard Harvest',
+    descAr: 'يمتص +0.18 نقطة روح نقية عند القضاء على كل عدو و+0.50 عند هزيمة الزعماء.',
+    descEn: 'Absorbs +0.18 Soul per defeated enemy (+0.50 per Boss) directly into your Soul bar.',
+    effectBadgeAr: '+0.18 روح/قتل · +0.50 زعيم',
+    effectBadgeEn: '+0.18 Soul/Kill · +0.50 Boss',
+    requiresSkills: ['soul_breathing_suturing'],
+    minStats: { spr: 6, int: 5 },
+    costGold: 460,
+    costMarks: 5,
+    maxLevel: 3,
+    color: '#F43F5E',
+  },
+  {
+    id: 'soul_phoenix_revival',
+    index: 16,
+    category: 'soul_mastery',
+    nameAr: 'انبعاث العنقاء الروحي',
+    nameEn: 'Phoenix Soul Revival',
+    descAr: 'لهب روحي متقد يضاعف سرعة فك تجمد الروح (+250%) ويمنح تجدداً قتالياً مستمراً.',
+    descEn: 'Ignites immortal phoenix essence inside the Soul: +250% Freeze Recovery & combat Soul regen.',
+    effectBadgeAr: '+250% فك التجمد · تجدد قتالي',
+    effectBadgeEn: '+250% Freeze Recovery · Combat Regen',
+    requiresSkills: ['soul_vessel_tempering'],
+    minStats: { spr: 9, int: 7 },
+    costGold: 680,
+    costMarks: 8,
+    maxLevel: 3,
+    color: '#FB7185',
+  },
+  {
+    id: 'soul_immortal_anchor',
+    index: 17,
+    category: 'soul_mastery',
+    nameAr: 'مرساة الروح الخالدة',
+    nameEn: 'Immortal Soul Anchor',
+    descAr: 'تحمي روحك عند الحافة: إذا هبطت الروح إلى 0 في القتال تنقذك مرة واحدة وتعيد 28% من روحك فوراً.',
+    descEn: 'Emergency Spirit Anchor: prevents Soul collapse once per expedition by snapping back to 28% Soul.',
+    effectBadgeAr: 'إنقاذ تلقائي عند 0 روح',
+    effectBadgeEn: 'Collapse Save at 0 Soul',
+    requiresSkills: ['soul_phoenix_revival'],
+    minStats: { spr: 11, vit: 8 },
+    costGold: 860,
+    costMarks: 10,
+    maxLevel: 2,
+    color: '#FDE047',
+  },
+  {
+    id: 'soul_active_recovery',
+    index: 18,
+    category: 'soul_mastery',
+    nameAr: 'استخدام الروح وقت الاستعادة',
+    nameEn: 'Active Soul Recovery Mastery',
+    descAr: 'الذروة الروحية: تلغي قفل الـ 27 ساعة تماماً! تمكّنك من القتال واستخدام الروح وهي تتعافى بسرعة مضاعفة (+32x).',
+    descEn: 'Master Spirit Law: Bypasses the 27-hour Soul Freeze lockout completely! Fight & channel Soul while rapidly recovering (+32x).',
+    effectBadgeAr: 'كسر تجمد 27س · استخدام أثناء الاستعادة',
+    effectBadgeEn: 'Bypass 27h Freeze · Active Recovery',
+    requiresSkills: ['soul_phoenix_revival', 'soul_siphon_harvest'],
+    minStats: { spr: 13, int: 11 },
+    costGold: 1280,
+    costMarks: 14,
+    maxLevel: 3,
+    color: '#10B981',
+  },
 ];
 
-// 13-24: 12 Elemental Control Skills (التحكم الذهني بالعناصر الـ 12)
+// 19-30: 12 Elemental Control Skills (التحكم الذهني بالعناصر الـ 12)
 const ELEMENTAL_SKILL_ORDER: MatrixElementId[] = [
   'fire',
   'ice',
@@ -256,7 +360,7 @@ ELEMENTAL_SKILL_ORDER.forEach((elId, idx) => {
   const isForbidden = def.tier === 'forbidden';
   MENTAL_SKILLS_LIST.push({
     id: `elem_${elId}` as MentalSkillId,
-    index: 13 + idx,
+    index: 19 + idx,
     category: 'elemental_control',
     nameAr: `التحكم بعنصر ${def.nameAr}`,
     nameEn: `${def.nameEn} Control`,

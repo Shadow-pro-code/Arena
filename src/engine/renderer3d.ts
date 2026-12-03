@@ -24,6 +24,7 @@ import {
   renderUnifiedMonsterMesh,
   type RendererMeshHost,
 } from './renderer3dMeshes';
+import { FloatingLabelPlacer } from './floatingLabelPlacer';
 
 export interface Vec3 {
   x: number;
@@ -61,6 +62,7 @@ export interface RenderFighter {
   parryFlash?: number;
   team: 'player1' | 'player2' | 'enemy';
   isCompanion?: boolean;
+  isDimensionExplorer?: boolean;
   weaponLevel?: number;
   bankAngle?: number;
   vy?: number;
@@ -79,6 +81,7 @@ export interface RenderMonster {
   id: string;
   archetype: MonsterArchetype;
   name: string;
+  level?: number;
   x: number;
   y: number;
   z: number;
@@ -371,14 +374,14 @@ function computeDiurnalPalette(hourRaw: number, isOverworld: boolean): {
   // Night (20..24 or 0..5)
   const nightDepth = h >= 20 ? (h - 20) / 4 : 1 - h / 5;
   return {
-    topTint: '#040814',
-    horizonTint: '#172554',
-    fogTint: '#0A1124',
-    tintBlend: 0.82,
-    lightScale: 0.72 + (1 - nightDepth) * 0.04,
+    topTint: '#020612',
+    horizonTint: '#111E42',
+    fogTint: '#070D1D',
+    tintBlend: 0.86,
+    lightScale: 0.58 + (1 - nightDepth) * 0.08,
     sunAlpha: 0.0,
-    moonAlpha: 0.92,
-    starAlpha: 0.88,
+    moonAlpha: 0.94,
+    starAlpha: 0.92,
     sunHeightRatio: 0.16,
   };
 }
@@ -555,6 +558,7 @@ export class SoftwareRenderer3D {
   private tmpDefeatedBossSet = new Set<string>();
   private tmpCompletedEventSet = new Set<string>();
   private tmpClaimedTempleSet = new Set<string>();
+  private labelPlacer = new FloatingLabelPlacer();
 
   private vecPool: Vec3[] = [];
   private vecCursor = 0;
@@ -1664,10 +1668,19 @@ export class SoftwareRenderer3D {
             sCtx.globalAlpha = 1;
           }
 
-          if (diurnal.moonAlpha > 0.04 || quality === 'mythic' || quality === 'impossible') {
+          if (diurnal.moonAlpha > 0.04) {
             const moonX = w * (0.24 + ((camYaw * 0.06) % 0.25));
             const moonY = h * 0.16;
-            const mAlpha = Math.max(diurnal.moonAlpha, quality === 'mythic' || quality === 'impossible' ? 0.5 : 0);
+            const mAlpha = diurnal.moonAlpha;
+            const moonGlowR = orbR * 2.2;
+            const moonHalo = sCtx.createRadialGradient(moonX, moonY, orbR * 0.12, moonX, moonY, moonGlowR);
+            moonHalo.addColorStop(0, `rgba(224, 242, 254, ${(0.38 * mAlpha).toFixed(3)})`);
+            moonHalo.addColorStop(1, 'rgba(0,0,0,0)');
+            sCtx.fillStyle = moonHalo;
+            sCtx.beginPath();
+            sCtx.arc(moonX, moonY, moonGlowR, 0, Math.PI * 2);
+            sCtx.fill();
+
             sCtx.globalAlpha = mAlpha;
             sCtx.fillStyle = '#E0F2FE';
             sCtx.beginPath();
@@ -1712,25 +1725,27 @@ export class SoftwareRenderer3D {
       ctx.fillRect(0, 0, this.width, this.height);
     }
 
-    // Dynamic lightweight star shimmer & aurora ribbons (stronger at night & dawn/dusk)
-    const nightStarFactor = Math.max(diurnal.starAlpha, quality === 'high' || quality === 'ultra' || quality === 'mythic' || quality === 'impossible' ? 0.35 : 0);
+    // Dynamic lightweight star shimmer & aurora ribbons (strictly night/dawn/dusk in overworld)
+    const nightStarFactor = arena.isOverworld
+      ? diurnal.starAlpha
+      : Math.max(diurnal.starAlpha, quality === 'mythic' || quality === 'impossible' ? 0.28 : 0);
     if (nightStarFactor > 0.08) {
       ctx.fillStyle = '#E2E8F0';
       const starCount =
         diurnal.starAlpha > 0.6
           ? quality === 'eco' ? 24 : 58
-          : quality === 'impossible' ? 54 : quality === 'mythic' ? 40 : quality === 'ultra' ? 26 : 16;
+          : quality === 'impossible' ? 42 : quality === 'mythic' ? 32 : quality === 'ultra' ? 22 : 14;
       for (let i = 0; i < starCount; i++) {
         const sx = ((i * 173 + camYaw * 90) % this.width + this.width) % this.width;
         const sy = (i * 67) % (this.height * 0.34);
-        ctx.globalAlpha = Math.min(0.92, (0.22 + 0.3 * Math.sin(time * 2.2 + i)) * (0.4 + nightStarFactor * 0.9));
+        ctx.globalAlpha = Math.min(0.92, (0.22 + 0.3 * Math.sin(time * 2.2 + i)) * (0.35 + nightStarFactor * 0.9));
         const sz = i % 5 === 0 ? 2.4 : 1.7;
         ctx.fillRect(sx, sy, sz, sz);
       }
 
-      if (quality === 'ultra' || quality === 'mythic' || quality === 'impossible' || diurnal.starAlpha > 0.65) {
+      if (nightStarFactor > 0.45 && (quality === 'ultra' || quality === 'mythic' || quality === 'impossible' || diurnal.starAlpha > 0.65)) {
         const auroraY = this.height * 0.22;
-        ctx.globalAlpha = quality === 'impossible' ? 0.24 : 0.14;
+        ctx.globalAlpha = (quality === 'impossible' ? 0.22 : 0.14) * Math.min(1, nightStarFactor);
         ctx.fillStyle = diurnal.starAlpha > 0.6 ? '#38BDF8' : arena.pillarAccent;
         ctx.beginPath();
         ctx.moveTo(0, auroraY);
@@ -3162,7 +3177,29 @@ export class SoftwareRenderer3D {
       ctx.fillRect(0, 0, width, height);
     }
 
-    // 7. 3D-Projected HP Bars
+    // 7. 3D-Projected HP Bars & Floating Labels (clamped & de-overlapped)
+    this.labelPlacer.reset();
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = 'rgba(5, 9, 18, 0.88)';
+    const drawClampedLabel = (
+      rawX: number,
+      rawY: number,
+      text: string,
+      color: string,
+      maxShifts = 3
+    ) => {
+      const placed = this.labelPlacer.tryPlace(ctx, rawX, rawY, text, this.width, this.height, {
+        maxVerticalShifts: maxShifts,
+      });
+      if (!placed) return false;
+      ctx.strokeText(text, placed.sx, placed.sy);
+      ctx.fillStyle = color;
+      ctx.fillText(text, placed.sx, placed.sy);
+      return true;
+    };
+
     const monsterHpCullSq = 40 * 40;
     for (const m of scene.monsters) {
       if (playerPos && isOverworld) {
@@ -3192,23 +3229,25 @@ export class SoftwareRenderer3D {
         if (m.innateElement && MATRIX_ELEMENTS[m.innateElement]) {
           const elDef = MATRIX_ELEMENTS[m.innateElement];
           ctx.font = '700 10px Tajawal, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = elDef.color;
-          ctx.fillText(`👁 ${elDef.nameAr}`, top.sx, top.sy - (def.isBoss ? 22 : 9));
+          drawClampedLabel(top.sx, top.sy - (def.isBoss ? 22 : 19), `👁 ${elDef.nameAr}`, elDef.color, 2);
         }
       }
-      if (def.isBoss) {
-        ctx.font = '700 12px Tajawal, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#FEF3C7';
-        ctx.fillText(m.name, top.sx, top.sy - 9);
-      }
+      const lv = m.level || Math.max(1, def.tier || 1);
+      const labelColor = def.isBoss ? '#FEF3C7' : lv <= 4 ? '#A7F3D0' : '#F8FAFC';
+      ctx.font = def.isBoss ? '700 12px Tajawal, sans-serif' : '700 10.5px Tajawal, sans-serif';
+      const monLabel = def.isBoss ? `★ [Lv.${lv}] ${m.name}` : `[Lv.${lv}] ${m.name}`;
+      drawClampedLabel(top.sx, top.sy - 9, monLabel, labelColor, 2);
     }
 
     for (const f of scene.fighters) {
-      if ((f.team === 'player1' && !f.isCompanion) || f.animState === 'dead') continue;
+      if ((f.team === 'player1' && !f.isCompanion && !f.isDimensionExplorer) || f.animState === 'dead') continue;
       const top = this.project({ x: f.x, y: f.y + 2.55 * f.avatar.heightScale, z: f.z });
       if (!top) continue;
+      if (f.isDimensionExplorer) {
+        ctx.font = '700 11.5px Tajawal, sans-serif';
+        drawClampedLabel(top.sx, top.sy - 6, `[بُعد] ${f.name}`, '#38BDF8', 3);
+        continue;
+      }
       const barW = 68;
       const barH = 6;
       const pct = Math.max(0, Math.min(1, f.hp / f.maxHp));
@@ -3217,13 +3256,15 @@ export class SoftwareRenderer3D {
       ctx.fillStyle = f.isCompanion ? '#10B981' : f.team === 'player2' ? '#38BDF8' : '#EF4444';
       ctx.fillRect(top.sx - barW / 2, top.sy - barH / 2, barW * pct, barH);
       ctx.font = '700 12px Tajawal, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = f.isCompanion ? '#6EE7B7' : '#F8FAFC';
-      ctx.fillText(f.isCompanion ? `★ ${f.name}` : f.name, top.sx, top.sy - 8);
+      drawClampedLabel(
+        top.sx,
+        top.sy - 8,
+        f.isCompanion ? `★ ${f.name}` : f.name,
+        f.isCompanion ? '#6EE7B7' : '#F8FAFC',
+        2
+      );
     }
 
-    // 7b. Shrines, Overworld NPCs & Portals Floating Labels
-    ctx.textAlign = 'center';
     const labelShrineSq = 26 * 26;
     for (const sh of scene.arena.shrines) {
       if (playerPos && isOverworld) {
@@ -3243,25 +3284,41 @@ export class SoftwareRenderer3D {
       const p = this.project({ x: sh.x, y: baseH + 2.05, z: sh.z });
       if (!p) continue;
       ctx.font = '600 11px Tajawal, sans-serif';
-      ctx.fillStyle = cd <= 0 ? sh.color : '#94A3B8';
-      ctx.fillText(cd <= 0 ? sh.label : `${Math.ceil(cd)}ث`, p.sx, p.sy);
+      drawClampedLabel(p.sx, p.sy, cd <= 0 ? sh.label : `${Math.ceil(cd)}ث`, cd <= 0 ? sh.color : '#94A3B8', 2);
     }
 
     if (isOverworld) {
       const labelNpcs = scene.dynamicNpcs ?? scene.arena.worldNpcs;
       if (labelNpcs) {
         ctx.font = '700 12px Tajawal, sans-serif';
-        const npcSq = 34 * 34;
+        const ambientSq = 22 * 22;
+        const functionalSq = 28 * 28;
+        const nearbyNpcs: { npc: (typeof labelNpcs)[number]; dSq: number }[] = [];
         for (const npc of labelNpcs) {
-          if (playerPos) {
-            const dx = npc.x - px;
-            const dz = npc.z - pz;
-            if (dx * dx + dz * dz > npcSq) continue;
-          }
+          const dx = npc.x - px;
+          const dz = npc.z - pz;
+          const dSq = dx * dx + dz * dz;
+          const isAmbientCitizen =
+            npc.role === 'villager' ||
+            npc.role === 'woman' ||
+            npc.role === 'child' ||
+            npc.role === 'merchant' ||
+            npc.role === 'guard';
+          const hasJobs = Boolean(npc.jobIds && npc.jobIds.length > 0);
+          const limitSq = isAmbientCitizen && !hasJobs ? ambientSq : functionalSq;
+          if (playerPos && dSq > limitSq) continue;
+          nearbyNpcs.push({ npc, dSq });
+        }
+        nearbyNpcs.sort((a, b) => a.dSq - b.dSq);
+        let drawnNpcTags = 0;
+        for (const { npc } of nearbyNpcs) {
+          if (drawnNpcTags >= 7) break;
           const p = this.project({ x: npc.x, y: 2.75, z: npc.z });
           if (!p) continue;
-          ctx.fillStyle = npc.accentColor || '#E6B85C';
-          ctx.fillText(`${npc.name} · ${npc.serviceLabel} [G]`, p.sx, p.sy);
+          const labelText = npc.serviceLabel ? `${npc.name} · ${npc.serviceLabel} [G]` : `${npc.name} [G]`;
+          if (drawClampedLabel(p.sx, p.sy, labelText, npc.accentColor || '#E6B85C', 3)) {
+            drawnNpcTags += 1;
+          }
         }
       }
       if (scene.arena.worldNodes) {
@@ -3276,14 +3333,13 @@ export class SoftwareRenderer3D {
           }
           const p = this.project({ x: node.x, y: 1.75, z: node.z });
           if (!p) continue;
-          ctx.fillStyle = node.kind === 'crystal' ? '#38BDF8' : node.kind === 'ore' ? '#FBBF24' : '#34D399';
-          ctx.fillText(`${node.label} [G]`, p.sx, p.sy);
+          const col = node.kind === 'crystal' ? '#38BDF8' : node.kind === 'ore' ? '#FBBF24' : '#34D399';
+          drawClampedLabel(p.sx, p.sy, `${node.label} [G]`, col, 2);
         }
       }
       if (scene.arena.worldWaystones) {
         ctx.font = '700 11px Tajawal, sans-serif';
-        ctx.fillStyle = '#38BDF8';
-        const wsSq = 32 * 32;
+        const wsSq = 30 * 30;
         for (const ws of scene.arena.worldWaystones) {
           if (playerPos) {
             const dx = ws.x - px;
@@ -3292,12 +3348,12 @@ export class SoftwareRenderer3D {
           }
           const p = this.project({ x: ws.x, y: 3.6, z: ws.z });
           if (!p) continue;
-          ctx.fillText(ws.name, p.sx, p.sy);
+          drawClampedLabel(p.sx, p.sy, ws.name, '#38BDF8', 2);
         }
       }
       if (scene.arena.worldPortals) {
         ctx.font = '700 12px Tajawal, sans-serif';
-        const portSq = 34 * 34;
+        const portSq = 32 * 32;
         for (const portal of scene.arena.worldPortals) {
           if (playerPos) {
             const dx = portal.x - px;
@@ -3306,14 +3362,13 @@ export class SoftwareRenderer3D {
           }
           const p = this.project({ x: portal.x, y: 3.9, z: portal.z });
           if (!p) continue;
-          ctx.fillStyle = portal.color;
-          ctx.fillText(portal.label, p.sx, p.sy);
+          drawClampedLabel(p.sx, p.sy, portal.label, portal.color, 2);
         }
       }
       if (scene.arena.sceneryProps) {
         ctx.font = '700 12px Tajawal, sans-serif';
-        const gateSq = 36 * 36;
-        const bldSq = 30 * 30;
+        const gateSq = 34 * 34;
+        const bldSq = 28 * 28;
         for (const sp of scene.arena.sceneryProps) {
           if (sp.kind === 'dungeon_gate') {
             if (playerPos) {
@@ -3323,8 +3378,7 @@ export class SoftwareRenderer3D {
             }
             const p = this.project({ x: sp.x, y: 4.9 * (sp.scale || 1), z: sp.z });
             if (!p) continue;
-            ctx.fillStyle = sp.accentColor || '#A855F7';
-            ctx.fillText('بوابة مغارة [G]', p.sx, p.sy);
+            drawClampedLabel(p.sx, p.sy, 'بوابة مغارة [G]', sp.accentColor || '#A855F7', 2);
           } else if (sp.buildingId) {
             if (playerPos) {
               const dx = sp.x - px;
@@ -3335,14 +3389,13 @@ export class SoftwareRenderer3D {
             if (!bld) continue;
             const p = this.project({ x: sp.x, y: 6.2 * (sp.scale || 1), z: sp.z });
             if (!p) continue;
-            ctx.fillStyle = bld.accentColor || '#FDE68A';
-            ctx.fillText(`🏛️ ${bld.nameAr} [G]`, p.sx, p.sy);
+            drawClampedLabel(p.sx, p.sy, `🏛️ ${bld.nameAr} [G]`, bld.accentColor || '#FDE68A', 2);
           }
         }
       }
       if (isOverworld) {
         ctx.font = '700 12px Tajawal, sans-serif';
-        const templeSq = 44 * 44;
+        const templeSq = 40 * 40;
         for (const temple of WORLD_TEMPLES) {
           if (playerPos) {
             const dx = temple.x - px;
@@ -3352,13 +3405,18 @@ export class SoftwareRenderer3D {
           const claimed = this.tmpClaimedTempleSet.has(temple.id);
           const p = this.project({ x: temple.x, y: 4.6, z: temple.z });
           if (!p) continue;
-          ctx.fillStyle = claimed ? '#94A3B8' : temple.accentColor;
-          ctx.fillText(claimed ? `✓ ${temple.nameAr}` : `⛩️ ${temple.nameAr} [G]`, p.sx, p.sy);
+          drawClampedLabel(
+            p.sx,
+            p.sy,
+            claimed ? `✓ ${temple.nameAr}` : `⛩️ ${temple.nameAr} [G]`,
+            claimed ? '#94A3B8' : temple.accentColor,
+            2
+          );
         }
       }
       if (scene.secretBossShrines) {
         ctx.font = '700 12px Tajawal, sans-serif';
-        const bossLabelSq = 38 * 38;
+        const bossLabelSq = 36 * 36;
         for (const boss of scene.secretBossShrines) {
           if (this.tmpDefeatedBossSet.has(boss.id)) continue;
           if (playerPos) {
@@ -3368,13 +3426,12 @@ export class SoftwareRenderer3D {
           }
           const p = this.project({ x: boss.x, y: 5.2, z: boss.z });
           if (!p) continue;
-          ctx.fillStyle = boss.accentColor;
-          ctx.fillText(`مزار سري: ${boss.name} [G]`, p.sx, p.sy);
+          drawClampedLabel(p.sx, p.sy, `مزار سري: ${boss.name} [G]`, boss.accentColor, 2);
         }
       }
       if (scene.worldEventZones) {
         ctx.font = '700 12px Tajawal, sans-serif';
-        const evtLabelSq = 40 * 40;
+        const evtLabelSq = 38 * 38;
         for (const evt of scene.worldEventZones) {
           if (this.tmpCompletedEventSet.has(evt.id)) continue;
           if (playerPos) {
@@ -3384,8 +3441,7 @@ export class SoftwareRenderer3D {
           }
           const p = this.project({ x: evt.x, y: 4.5, z: evt.z });
           if (!p) continue;
-          ctx.fillStyle = evt.color;
-          ctx.fillText(`منطقة حدث: ${evt.name} [G]`, p.sx, p.sy);
+          drawClampedLabel(p.sx, p.sy, `منطقة حدث: ${evt.name} [G]`, evt.color, 2);
         }
       }
     }

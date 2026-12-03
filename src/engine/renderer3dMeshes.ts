@@ -149,7 +149,10 @@ export function renderUnifiedFighterMesh(
     const dir = fighter.comboStep % 2 === 0 ? 1 : -1;
     rightArmPitch = -1.35 + swing * 2.55;
     torsoTwist = dir * (-0.38 + swing * 0.92);
-    leftArmPitch = av.weaponId === 'shadow_daggers' ? -1.05 + Math.cos(p * Math.PI) * 1.95 : -0.35;
+    leftArmPitch =
+      av.weaponId === 'shadow_daggers' || av.weaponId === 'chrono_twinblades'
+        ? -1.05 + Math.cos(p * Math.PI) * 1.95
+        : -0.35;
   } else if (isBlock) {
     rightArmPitch = -0.95;
     leftArmPitch = -0.95;
@@ -1105,16 +1108,16 @@ export function renderUnifiedWeaponMesh(
       unlit: true,
       alpha: 0.84,
     });
-  } else if (weaponId === 'bastion_mace' || weaponId === 'aegis_greatshield') {
+  } else if (weaponId === 'bastion_mace' || weaponId === 'aegis_greatshield' || weaponId === 'immortal_prism_shield') {
     const maceShaft = pointAlongRight(0.42);
     host.addTaperedCylinder(maceShaft, 0.05 * scale, 0.045 * scale, 1.05 * scale, yaw, 6, w.hiltColor, { rotX: weaponTilt });
     const maceHead = pointAlongRight(0.92);
     host.addEllipsoid(maceHead, 0.2 * scale, 0.22 * scale, 0.2 * scale, yaw, 6, 4, w.energyColor, { unlit: glowBoost });
 
-    const shSize = weaponId === 'aegis_greatshield' ? 1.25 : 0.92;
+    const shSize = weaponId === 'aegis_greatshield' ? 1.25 : weaponId === 'immortal_prism_shield' ? 1.32 : 0.92;
     const shPos = host.localToWorld(origin, yaw, leftWrist.x * 1.05, leftWrist.y + 0.1 * scale, leftWrist.z + 0.12 * scale);
     host.addEllipsoid(shPos, 0.38 * shSize * scale, 0.52 * shSize * scale, 0.1 * scale, yaw + 0.25, 8, 4, w.bladeColor, {
-      specular: 0.5,
+      specular: 0.55,
     });
     host.addEllipsoid(
       host.localToWorld(origin, yaw, leftWrist.x * 1.08, leftWrist.y + 0.1 * scale, leftWrist.z + 0.2 * scale),
@@ -1127,6 +1130,107 @@ export function renderUnifiedWeaponMesh(
       w.energyColor,
       { unlit: true }
     );
+  } else if (weaponId === 'soul_reaver_scythe') {
+    const shaft = pointAlongRight(0.68);
+    host.addTaperedCylinder(shaft, 0.052 * scale, 0.042 * scale, 2.15 * scale, yaw, 6, w.hiltColor, { rotX: weaponTilt });
+    const collar = pointAlongRight(1.66);
+    host.addEllipsoid(collar, 0.14 * scale, 0.14 * scale, 0.14 * scale, time * 2, 6, 4, w.energyColor, { unlit: true });
+    const arcPos = host.localToWorld(
+      origin,
+      yaw,
+      rightWrist.x + 0.28 * scale,
+      rightWrist.y + axisY * 1.66 * scale,
+      rightWrist.z + axisZ * 1.66 * scale + 0.18 * scale
+    );
+    host.addTaperedCylinder(arcPos, 0.14 * scale, 0.015 * scale, 0.95 * scale, yaw + 0.9, 5, w.bladeColor, {
+      rotX: weaponTilt - 1.15,
+      unlit: glowBoost,
+      specular: 0.72,
+    });
+  } else if (weaponId === 'celestial_halberd') {
+    const pole = pointAlongRight(0.66);
+    host.addTaperedCylinder(pole, 0.054 * scale, 0.044 * scale, 2.25 * scale, yaw, 6, w.hiltColor, { rotX: weaponTilt });
+    const spearHead = pointAlongRight(1.82);
+    host.addTaperedCylinder(spearHead, 0.13 * scale, 0, 0.68 * scale, yaw, 6, w.bladeColor, { rotX: weaponTilt, unlit: glowBoost });
+    const axeWing = host.localToWorld(
+      origin,
+      yaw,
+      rightWrist.x + 0.14 * scale,
+      rightWrist.y + axisY * 1.54 * scale,
+      rightWrist.z + axisZ * 1.54 * scale
+    );
+    host.addBox(axeWing, { x: 0.28 * scale, y: 0.34 * scale, z: 0.08 * scale }, yaw, w.energyColor, { rotX: weaponTilt, unlit: true });
+  } else if (weaponId === 'chrono_twinblades') {
+    const rTilt = rightPitch + 1.42;
+    const rPos = host.localToWorld(
+      origin,
+      yaw,
+      rightWrist.x,
+      rightWrist.y + Math.cos(rTilt) * 0.42 * scale,
+      rightWrist.z + Math.sin(rTilt) * 0.42 * scale
+    );
+    host.addTaperedCylinder(rPos, 0.075 * scale, 0, 0.96 * scale, yaw, 5, w.bladeColor, { rotX: rTilt, unlit: true });
+    host.addTorusRing(rPos, 0.14 * scale, 0.025 * scale, time * 3, rTilt, 8, w.energyColor, { unlit: true });
+    const lTilt = leftPitch + 1.42;
+    const lPos = host.localToWorld(
+      origin,
+      yaw,
+      leftWrist.x,
+      leftWrist.y + Math.cos(lTilt) * 0.42 * scale,
+      leftWrist.z + Math.sin(lTilt) * 0.42 * scale
+    );
+    host.addTaperedCylinder(lPos, 0.075 * scale, 0, 0.96 * scale, yaw, 5, w.bladeColor, { rotX: lTilt, unlit: true });
+  } else if (weaponId === 'abyssal_greatsword') {
+    const hilt = pointAlongRight(0.08);
+    host.addTaperedCylinder(hilt, 0.2 * scale, 0.16 * scale, 0.16 * scale, yaw, 6, w.hiltColor, { rotX: weaponTilt });
+    const blade = pointAlongRight(0.95);
+    host.addTaperedCylinder(blade, 0.15 * scale, 0.03 * scale, 1.85 * scale, yaw, 6, w.bladeColor, {
+      rotX: weaponTilt,
+      unlit: glowBoost,
+      specular: 0.7,
+    });
+    host.addTaperedCylinder(blade, 0.065 * scale, 0.015 * scale, 1.65 * scale, yaw, 4, w.energyColor, {
+      rotX: weaponTilt,
+      unlit: true,
+    });
+  } else if (weaponId === 'astral_grimoire') {
+    const tomePos = host.localToWorld(
+      origin,
+      yaw,
+      rightWrist.x,
+      rightWrist.y + 0.28 * scale + Math.sin(time * 4.2) * 0.08,
+      rightWrist.z + 0.2 * scale
+    );
+    host.addBox(tomePos, { x: 0.5 * scale, y: 0.14 * scale, z: 0.6 * scale }, yaw + 0.25, w.bladeColor, { rotX: -0.35 });
+    host.addTorusRing(
+      { x: tomePos.x, y: tomePos.y + 0.34 * scale, z: tomePos.z },
+      0.26 * scale,
+      0.035 * scale,
+      time * 2.5,
+      0.4,
+      8,
+      w.energyColor,
+      { unlit: true }
+    );
+  } else if (weaponId === 'eclipse_catalyst' || weaponId === 'phoenix_totem_staff') {
+    const staffTilt = rightPitch * 0.6 + 0.35;
+    const staff = host.localToWorld(
+      origin,
+      yaw,
+      rightWrist.x,
+      rightWrist.y + Math.cos(staffTilt) * 0.65 * scale,
+      rightWrist.z + Math.sin(staffTilt) * 0.65 * scale
+    );
+    host.addTaperedCylinder(staff, 0.055 * scale, 0.045 * scale, 1.9 * scale, yaw, 6, w.hiltColor, { rotX: staffTilt });
+    const orbPos = host.localToWorld(
+      origin,
+      yaw,
+      rightWrist.x,
+      rightWrist.y + Math.cos(staffTilt) * 1.6 * scale + Math.sin(time * 5) * 0.06,
+      rightWrist.z + Math.sin(staffTilt) * 1.6 * scale
+    );
+    host.addEllipsoid(orbPos, 0.22 * scale, 0.26 * scale, 0.22 * scale, time * 3, 6, 4, w.energyColor, { unlit: true });
+    host.addTorusRing(orbPos, 0.36 * scale, 0.045 * scale, yaw + time * 1.8, 0.5, 8, w.bladeColor, { unlit: true });
   }
 }
 

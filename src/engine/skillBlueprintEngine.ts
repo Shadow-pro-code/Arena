@@ -474,6 +474,11 @@ const PRESET_EFFECT_OVERRIDES: Partial<Record<PowerId, { effectTag: BlueprintEff
   holy_sanctuary: { effectTag: 'holy_heal' },
   iron_fortress: { effectTag: 'fortress_shield' },
   mind_overclock: { effectTag: 'time_overclock' },
+  chrono_stasis_field: { effectTag: 'vortex_freeze', secondaryElement: 'time' },
+  phoenix_rebirth_flare: { effectTag: 'holy_heal', secondaryElement: 'fire' },
+  astral_soul_resonance: { effectTag: 'crystal_ward', secondaryElement: 'light' },
+  golden_seraph_judgment: { effectTag: 'multi_fusion', secondaryElement: 'light' },
+  crimson_blood_ritual: { effectTag: 'multi_fusion', secondaryElement: 'darkness' },
   fusion_plasma_tempest: { effectTag: 'multi_fusion', secondaryElement: 'lightning' },
   fusion_eternal_glacier: { effectTag: 'multi_fusion', secondaryElement: 'light' },
   fusion_void_eclipse: { effectTag: 'multi_fusion', secondaryElement: 'fire' },
@@ -830,6 +835,19 @@ function mapSkillElToMatrix(el?: SkillElement): MatrixElementId {
   }
 }
 
+const PRESET_MATRIX_ROOT_OVERRIDES: Partial<Record<PowerId, MatrixElementId>> = {
+  soul_tempest: 'darkness',
+  dark_eclipse_slash: 'darkness',
+  chrono_stasis_field: 'time',
+  void_singularity: 'space',
+  golden_seraph_judgment: 'light',
+  living_thorn_dominion: 'wood',
+  heavenly_blade_barrage: 'metal',
+  crimson_blood_ritual: 'darkness',
+  phoenix_rebirth_flare: 'fire',
+  astral_soul_resonance: 'light',
+};
+
 /**
  * Generates or recovers a complete editable Blueprint Graph for ANY PowerId
  * (built-in Store presets, Fusion arts, or existing Custom Blueprint skills).
@@ -844,7 +862,7 @@ export function getBlueprintForPower(
   }
 
   const def: PowerDef = resolvePowerDef(powerId, customSkills);
-  const matrixEl = mapSkillElToMatrix(def.element);
+  const matrixEl = PRESET_MATRIX_ROOT_OVERRIDES[def.id] || mapSkillElToMatrix(def.element);
   const form: SkillMotionKind = def.motionKind || 'aoe_burst';
   const formInfo = EXECUTION_FORMS.find((f) => f.id === form) || EXECUTION_FORMS[0];
   const elDef = MATRIX_ELEMENTS[matrixEl];

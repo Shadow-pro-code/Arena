@@ -3,14 +3,16 @@ import type {
   ForbiddenElementId,
   MatrixElementId,
   SkillElement,
+  SoulArchetypeId,
 } from '../types/game';
+import { getSoulArchetype } from './soulCatalog';
 
 export interface MatrixElementDef {
   id: MatrixElementId;
   tier: 'base' | 'forbidden';
   nameAr: string;
   nameEn: string;
-  opposingId?: BaseElementId;
+  opposingId?: MatrixElementId;
   color: string;
   glowColor: string;
   shortLoreAr: string;
@@ -23,17 +25,28 @@ export const BASE_ELEMENT_PAIRS: [BaseElementId, BaseElementId][] = [
   ['earth', 'wind'],
 ];
 
-export const OPPOSING_ELEMENT_MAP: Record<BaseElementId, BaseElementId> = {
+export const OPPOSING_ELEMENT_MAP: Record<MatrixElementId, MatrixElementId> = {
   fire: 'ice',
   ice: 'fire',
   water: 'lightning',
   lightning: 'water',
   earth: 'wind',
   wind: 'earth',
+  light: 'darkness',
+  darkness: 'light',
+  space: 'time',
+  time: 'space',
+  wood: 'metal',
+  metal: 'wood',
 };
+
+export function getOpposingWeakElement(el: MatrixElementId): MatrixElementId {
+  return OPPOSING_ELEMENT_MAP[el] || 'ice';
+}
 
 export const BASE_ELEMENT_IDS: BaseElementId[] = ['fire', 'ice', 'water', 'lightning', 'earth', 'wind'];
 export const FORBIDDEN_ELEMENT_IDS: ForbiddenElementId[] = ['light', 'darkness', 'space', 'time', 'wood', 'metal'];
+export const ALL_MATRIX_ELEMENT_IDS: MatrixElementId[] = [...BASE_ELEMENT_IDS, ...FORBIDDEN_ELEMENT_IDS];
 
 export const MATRIX_ELEMENTS: Record<MatrixElementId, MatrixElementDef> = {
   fire: {
@@ -165,54 +178,127 @@ export const MATRIX_ELEMENTS: Record<MatrixElementId, MatrixElementDef> = {
 };
 
 export interface AffinityRollOutcome {
-  innateElement: BaseElementId;
-  weakElement: BaseElementId;
+  innateElement: MatrixElementId;
+  weakElement: MatrixElementId;
+  isForbiddenBirth: boolean;
+  forbiddenChancePct: number;
   resonanceBonusPct: number; // Luck-driven roll quality
-  rarityTier: 'standard' | 'resonant' | 'awakened';
+  rarityTier: 'standard' | 'resonant' | 'awakened' | 'forbidden_birth';
   bonusForbiddenSpark: ForbiddenElementId | null;
 }
 
 /**
- * محرك الحظ الفطري (Innate Affinity Engine)
- * Higher LCK boosts resonance potency and gives a rare chance to awaken a Forbidden Spark.
+ * Compute real Forbidden lottery probability (%) for Birth & Rituals.
+ * Base ~12%, boosted by LCK and Soul Archetypes (e.g. Dark Soul x3.2, Dao Soul x4.0).
+ */
+export function computeForbiddenLotteryChancePct(
+  lck: number,
+  soulArchetypeId?: SoulArchetypeId
+): number {
+  const safeLck = Math.max(1, lck || 1);
+  const soul = getSoulArchetype(soulArchetypeId);
+  const basePct = 11.5 + Math.min(10, (safeLck - 1) * 0.45);
+  return Number(Math.min(58, Math.max(6, basePct * soul.forbiddenLotteryBoost)).toFixed(1));
+}
+
+/**
+ * Pure Random Weighted Lottery across ALL 12 Matrix Elements (Base + Forbidden).
+ * No manual selection allowed — always randomized, with rare genuine odds for Forbidden traits!
+ */
+export function rollRandomMatrixElementFromPool(
+  pool: MatrixElementId[],
+  lck: number,
+  soulArchetypeId?: SoulArchetypeId,
+  excludeElement?: MatrixElementId
+): MatrixElementId {
+  const candidates =
+    excludeElement && pool.length > 1 ? pool.filter((e) => e !== excludeElement) : pool;
+  if (candidates.length === 0) return 'fire';
+
+  const soul = getSoulArchetype(soulArchetypeId);
+  const forbiddenPct = computeForbiddenLotteryChancePct(lck, soulArchetypeId);
+  const basePool = candidates.filter((e) => MATRIX_ELEMENTS[e].tier === 'base');
+  const forbPool = candidates.filter((e) => MATRIX_ELEMENTS[e].tier === 'forbidden');
+
+  let chosenPool: MatrixElementId[];
+  if (forbPool.length > 0 && basePool.length > 0) {
+    const rollForb = Math.random() * 100 < forbiddenPct;
+    chosenPool = rollForb ? forbPool : basePool;
+  } else {
+    chosenPool = candidates;
+  }
+
+  // Weight elements boosted by Soul Archetype slightly higher inside the chosen tier
+  const weighted = chosenPool.map((el) => ({
+    el,
+    w: soul.boostedElements.includes(el) ? 2.3 : 1.0,
+  }));
+  const total = weighted.reduce((acc, it) => acc + it.w, 0);
+  let r = Math.random() * total;
+  for (const it of weighted) {
+    r -= it.w;
+    if (r <= 0) return it.el;
+  }
+  return chosenPool[0];
+}
+
+/**
+ * محرك الحظ الفطري والقرعة العشوائية (Pure Random 12-Element Affinity Lottery)
+ * Always rolls randomly across Base + rare Forbidden Elements, influenced by LCK and Soul Archetype.
  */
 export function rollInnateAffinity(
   lck: number,
   preferredSeed?: number,
-  currentElement?: BaseElementId
+  currentElement?: MatrixElementId,
+  soulArchetypeId?: SoulArchetypeId
 ): AffinityRollOutcome {
   const safeLck = Math.max(1, lck || 1);
-  const rand = typeof preferredSeed === 'number'
-    ? Math.abs(Math.sin(preferredSeed * 12.9898) * 43758.5453) % 1
-    : Math.random();
+  const forbiddenChancePct = computeForbiddenLotteryChancePct(safeLck, soulArchetypeId);
 
-  // Slightly avoid rolling the exact same element on explicit reroll when possible
-  const candidates = currentElement && BASE_ELEMENT_IDS.length > 1
-    ? BASE_ELEMENT_IDS.filter((e) => e !== currentElement)
-    : BASE_ELEMENT_IDS;
+  let innateElement: MatrixElementId;
+  if (typeof preferredSeed === 'number') {
+    const seededRand = Math.abs(Math.sin(preferredSeed * 12.9898) * 43758.5453) % 1;
+    const isForb = seededRand * 100 < forbiddenChancePct;
+    const list = isForb ? FORBIDDEN_ELEMENT_IDS : BASE_ELEMENT_IDS;
+    innateElement = list[Math.floor((seededRand * 97) % list.length)] || 'fire';
+  } else {
+    innateElement = rollRandomMatrixElementFromPool(
+      ALL_MATRIX_ELEMENT_IDS,
+      safeLck,
+      soulArchetypeId,
+      currentElement
+    );
+  }
 
-  const pickedIndex = Math.min(candidates.length - 1, Math.floor(rand * candidates.length));
-  const innateElement = candidates[pickedIndex];
-  const weakElement = OPPOSING_ELEMENT_MAP[innateElement];
+  const weakElement = getOpposingWeakElement(innateElement);
+  const isForbiddenBirth = MATRIX_ELEMENTS[innateElement].tier === 'forbidden';
 
-  // LCK scales roll resonance quality (0%..+18% bonus potency above base +25%)
   const lckFactor = Math.min(1, safeLck / 40);
-  const qualityRoll = (typeof preferredSeed === 'number' ? ((preferredSeed * 7) % 100) / 100 : Math.random()) * 0.55 + lckFactor * 0.45;
-  const rarityTier: AffinityRollOutcome['rarityTier'] =
-    qualityRoll >= 0.82 ? 'awakened' : qualityRoll >= 0.52 ? 'resonant' : 'standard';
+  const qualityRoll = Math.random() * 0.55 + lckFactor * 0.45;
+  const rarityTier: AffinityRollOutcome['rarityTier'] = isForbiddenBirth
+    ? 'forbidden_birth'
+    : qualityRoll >= 0.82
+      ? 'awakened'
+      : qualityRoll >= 0.52
+        ? 'resonant'
+        : 'standard';
 
-  const resonanceBonusPct = rarityTier === 'awakened' ? 12 : rarityTier === 'resonant' ? 6 : 0;
+  const resonanceBonusPct =
+    rarityTier === 'forbidden_birth' ? 14 : rarityTier === 'awakened' ? 12 : rarityTier === 'resonant' ? 6 : 0;
 
-  // Ultra-rare LCK spark (requires LCK >= 12 or lucky high roll >= 0.96)
   let bonusForbiddenSpark: ForbiddenElementId | null = null;
-  if (safeLck >= 12 && qualityRoll >= 0.94) {
-    const fIdx = Math.floor((rand * 97) % FORBIDDEN_ELEMENT_IDS.length);
+  if (isForbiddenBirth) {
+    bonusForbiddenSpark = innateElement as ForbiddenElementId;
+  } else if (Math.random() * 100 < Math.min(24, forbiddenChancePct * 0.45)) {
+    const fIdx = Math.floor(Math.random() * FORBIDDEN_ELEMENT_IDS.length);
     bonusForbiddenSpark = FORBIDDEN_ELEMENT_IDS[fIdx];
   }
 
   return {
     innateElement,
     weakElement,
+    isForbiddenBirth,
+    forbiddenChancePct,
     resonanceBonusPct,
     rarityTier,
     bonusForbiddenSpark,
@@ -327,8 +413,8 @@ export function getInnateRitualRequirement(
   let minBlueprintNodes = 12;
   let minLevel = 3;
   let minStats: InnateRitualRequirement['minStats'] = { int: 4, lck: 3 };
-  let baseSuccessPct = 78;
-  let allowedElements: MatrixElementId[] = [...BASE_ELEMENT_IDS];
+  let baseSuccessPct = 82;
+  let allowedElements: MatrixElementId[] = [...ALL_MATRIX_ELEMENT_IDS];
 
   if (mode === 'expand') {
     if (targetTier === 2) {
@@ -338,8 +424,8 @@ export function getInnateRitualRequirement(
       minBlueprintNodes = 18;
       minLevel = 5;
       minStats = { spr: 5, int: 5, vit: 4 };
-      baseSuccessPct = 68;
-      allowedElements = [...BASE_ELEMENT_IDS];
+      baseSuccessPct = 70;
+      allowedElements = [...ALL_MATRIX_ELEMENT_IDS];
     } else if (targetTier === 3) {
       goldCost = 1450;
       materials = { crystal: 8, ore: 6, awakening_crystal: 2, void_essence: 1 };
@@ -347,8 +433,8 @@ export function getInnateRitualRequirement(
       minBlueprintNodes = 24;
       minLevel = 8;
       minStats = { spr: 9, int: 9, vit: 7, lck: 5 };
-      baseSuccessPct = 56;
-      allowedElements = [...BASE_ELEMENT_IDS, 'light', 'darkness', 'wood', 'metal'];
+      baseSuccessPct = 58;
+      allowedElements = [...ALL_MATRIX_ELEMENT_IDS];
     } else if (targetTier === 4) {
       goldCost = 2400;
       materials = { crystal: 12, ore: 10, awakening_crystal: 3, void_essence: 2 };
@@ -356,8 +442,8 @@ export function getInnateRitualRequirement(
       minBlueprintNodes = 30;
       minLevel = 12;
       minStats = { spr: 14, int: 14, vit: 11, lck: 8 };
-      baseSuccessPct = 44;
-      allowedElements = [...BASE_ELEMENT_IDS, ...FORBIDDEN_ELEMENT_IDS];
+      baseSuccessPct = 46;
+      allowedElements = [...ALL_MATRIX_ELEMENT_IDS];
     } else {
       goldCost = 3800;
       materials = { crystal: 16, ore: 14, herb: 12, awakening_crystal: 4, void_essence: 3 };
@@ -365,13 +451,15 @@ export function getInnateRitualRequirement(
       minBlueprintNodes = 36;
       minLevel = 16;
       minStats = { spr: 20, int: 20, vit: 16, lck: 12 };
-      baseSuccessPct = 34;
-      allowedElements = [...BASE_ELEMENT_IDS, ...FORBIDDEN_ELEMENT_IDS];
+      baseSuccessPct = 36;
+      allowedElements = [...ALL_MATRIX_ELEMENT_IDS];
     }
-  } else if (currentCount >= 3) {
-    allowedElements = [...BASE_ELEMENT_IDS, ...FORBIDDEN_ELEMENT_IDS];
-    materials = { crystal: 5, ore: 4, awakening_crystal: 2, void_essence: currentCount >= 4 ? 1 : 0 };
-    if (materials.void_essence === 0) delete materials.void_essence;
+  } else {
+    allowedElements = [...ALL_MATRIX_ELEMENT_IDS];
+    if (currentCount >= 3) {
+      materials = { crystal: 5, ore: 4, awakening_crystal: 2, void_essence: currentCount >= 4 ? 1 : 0 };
+      if (materials.void_essence === 0) delete materials.void_essence;
+    }
   }
 
   const lckBonusPct = Math.round(Math.min(28, lck * 0.9));
@@ -423,17 +511,23 @@ export interface ElementalAffinityModifier {
 export function evaluateElementalCast(
   element: MatrixElementId,
   baseManaCost: number,
-  innateElement: BaseElementId,
-  weakElement: BaseElementId,
+  innateElement: MatrixElementId,
+  weakElement: MatrixElementId,
   unlockedForbidden: ForbiddenElementId[] = [],
   unlockedMentalSkills: string[] = [],
-  innateElements?: MatrixElementId[]
+  innateElements?: MatrixElementId[],
+  soulArchetypeId?: SoulArchetypeId
 ): ElementalAffinityModifier {
   const def = MATRIX_ELEMENTS[element];
+  const soul = getSoulArchetype(soulArchetypeId);
   const masteryBonus = unlockedMentalSkills.includes(`elem_${element}`) ? 0.14 : 0;
   const activeInnates: MatrixElementId[] =
     innateElements && innateElements.length > 0 ? innateElements : [innateElement];
   const isBondedInnate = activeInnates.includes(element);
+  const soulAllMult = soul.allDamageMult || 1.0;
+
+  // Check if player unlocked Soul Vessel Tempering to reduce Forbidden drain
+  const vesselDrainMult = unlockedMentalSkills.includes('soul_vessel_tempering') ? 0.65 : 1.0;
 
   if (def.tier === 'forbidden') {
     const isAuthorized =
@@ -445,25 +539,24 @@ export function evaluateElementalCast(
         element,
         isForbidden: true,
         relation: 'forbidden_authorized',
-        costMult: isBondedInnate ? 0.8 : 1.0,
-        damageMult: (isBondedInnate ? 1.4 : 1.35) + masteryBonus,
+        costMult: (isBondedInnate ? 0.78 : 0.96) * soul.manaCostMult,
+        damageMult: ((isBondedInnate ? 1.4 : 1.35) + masteryBonus) * soul.forbiddenDamageMult,
         bloodBacklashCost: 0,
         soulBacklashCost: 0,
       };
     }
 
-    // LAW OF DEATH (قانون الموت للمحرمات):
-    // Casting an unlearned Forbidden Element converts Mana cost directly into lethal Blood + Soul drain!
-    // Cosmic scale: 1 Blood = 10 Mana (amplified x3.5 forbidden backlash), plus 1 Soul (or extra lethal Blood bleed if 0 Soul).
+    // Balanced Forbidden Recoil: tactical risk without destroying account or insta-wiping Blood!
     const safeCost = Math.max(10, baseManaCost);
-    const bloodBacklashCost = Math.max(12, Math.round((safeCost / 10) * 3.5));
-    const soulBacklashCost = 1;
+    const backlashMult = soul.forbiddenBacklashMult * vesselDrainMult;
+    const bloodBacklashCost = Math.max(4, Math.round(safeCost * 0.22 * backlashMult));
+    const soulBacklashCost = Number(Math.max(0.05, 0.35 * backlashMult).toFixed(2));
     return {
       element,
       isForbidden: true,
       relation: 'forbidden_law_of_death',
-      costMult: 0, // Mana is bypassed -> hits Blood & Soul instead!
-      damageMult: 1.45,
+      costMult: 0.45 * soul.manaCostMult,
+      damageMult: 1.48 * soul.forbiddenDamageMult,
       bloodBacklashCost,
       soulBacklashCost,
     };
@@ -474,8 +567,8 @@ export function evaluateElementalCast(
       element,
       isForbidden: false,
       relation: 'innate',
-      costMult: 0.8,
-      damageMult: 1.25 + masteryBonus,
+      costMult: 0.8 * soul.manaCostMult,
+      damageMult: (1.25 + masteryBonus) * soulAllMult,
       bloodBacklashCost: 0,
       soulBacklashCost: 0,
     };
@@ -486,8 +579,8 @@ export function evaluateElementalCast(
       element,
       isForbidden: false,
       relation: 'weak',
-      costMult: 1.3,
-      damageMult: Math.max(0.65, 0.75 + masteryBonus * 0.5),
+      costMult: 1.25 * soul.manaCostMult,
+      damageMult: Math.max(0.68, (0.78 + masteryBonus * 0.5) * soulAllMult),
       bloodBacklashCost: 0,
       soulBacklashCost: 0,
     };
@@ -497,8 +590,8 @@ export function evaluateElementalCast(
     element,
     isForbidden: false,
     relation: 'neutral',
-    costMult: 1.0,
-    damageMult: 1.0 + masteryBonus,
+    costMult: 1.0 * soul.manaCostMult,
+    damageMult: (1.0 + masteryBonus) * soulAllMult,
     bloodBacklashCost: 0,
     soulBacklashCost: 0,
   };

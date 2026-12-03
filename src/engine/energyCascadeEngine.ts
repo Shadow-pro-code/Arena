@@ -1,4 +1,5 @@
-import type { AvatarStats, BodyPartId, FourBarSnapshot, MentalSkillId } from '../types/game';
+import type { AvatarStats, BodyPartId, FourBarSnapshot, MentalSkillId, SoulArchetypeId } from '../types/game';
+import { getSoulArchetype } from '../data/soulCatalog';
 
 /**
  * STRICT COSMIC RATIO CONSTANTS (الميزان الكوني)
@@ -16,13 +17,14 @@ export const COSMIC_RATIO = {
 } as const;
 
 export const PARALYSIS_DURATION_SEC = 3.0;
-export const SOUL_PASSIVE_REGEN_PER_SEC = 0.00001; // +1 point per 100,000 seconds out of combat
+export const SOUL_PASSIVE_REGEN_PER_SEC = 0.015; // Realistic baseline out-of-combat Soul recovery
 
 export interface FourBarCapacityInput {
   stats: AvatarStats;
   bodyLevels?: Partial<Record<BodyPartId, number>>;
   unlockedMentalSkills?: MentalSkillId[];
   mentalSkillLevels?: Partial<Record<MentalSkillId, number>>;
+  soulArchetypeId?: SoulArchetypeId;
   manaBreathingActive?: boolean;
   inCombat?: boolean;
   armorHpBonus?: number;
@@ -74,6 +76,8 @@ export function computeFourBarCapacity(input: FourBarCapacityInput): FourBarSnap
     ((10 + spr * 0.75 + heartLv * 1.4 + chestLv * 0.8) * (input.staminaRegenMult || 1)).toFixed(2)
   );
 
+  const soulDef = getSoulArchetype(input.soulArchetypeId);
+
   // 3. Mana / Aether (المانا): scales dynamically with INT & SPR
   const maxMana = Math.round(
     60 + intStat * 14 + spr * 16 + (input.bonusMana || 0)
@@ -82,10 +86,32 @@ export function computeFourBarCapacity(input: FourBarCapacityInput): FourBarSnap
   const baseManaRegen = (1 + spr * 0.35 + intStat * 0.12) * (input.manaRegenMult || 1);
   const manaRegenPerSec = Number((baseManaRegen * breathingMult).toFixed(2));
 
-  // 4. Soul (الروح): scales dynamically with SPR & INT (starts small, uncapped)
-  const maxSoul = Math.max(3, Math.round(2 + spr * 1.2 + intStat * 0.6));
-  // 0% during active combat; +0.00001 / sec out of combat
-  const soulRegenPerSec = input.inCombat ? 0 : SOUL_PASSIVE_REGEN_PER_SEC;
+  // 4. Soul (الروح): capacity scales strictly with SPR & INT, specialized by Birth Soul Archetype
+  const rawBaseSoul = 2 + spr * 1.2 + intStat * 0.6;
+  const maxSoul = Math.max(3, Math.round(rawBaseSoul * soulDef.maxSoulMult));
+
+  let skillPassiveSoulBonus = 0;
+  let skillCombatSoulBonus = 0;
+  if (mental.includes('soul_breathing_suturing')) {
+    skillPassiveSoulBonus += 0.025;
+    skillCombatSoulBonus += 0.008;
+  }
+  if (mental.includes('soul_vessel_tempering')) {
+    skillPassiveSoulBonus += 0.02;
+    skillCombatSoulBonus += 0.01;
+  }
+  if (mental.includes('soul_phoenix_revival')) {
+    skillPassiveSoulBonus += 0.04;
+    skillCombatSoulBonus += 0.022;
+  }
+  if (mental.includes('soul_active_recovery')) {
+    skillPassiveSoulBonus += 0.08;
+    skillCombatSoulBonus += 0.055;
+  }
+
+  const soulRegenPerSec = input.inCombat
+    ? Number((soulDef.inCombatSoulRegen + skillCombatSoulBonus).toFixed(4))
+    : Number((SOUL_PASSIVE_REGEN_PER_SEC + soulDef.passiveSoulRegenBonus + skillPassiveSoulBonus).toFixed(4));
 
   return {
     blood: maxBlood,
@@ -128,6 +154,7 @@ export interface CascadeSpendOutcome {
   paralysisSeconds: number;
   drainedBloodAsFuel: boolean;
   lethalSacrifice: boolean;
+  soulExhausted: boolean;
   nextState: {
     blood: number;
     stamina: number;
@@ -166,6 +193,7 @@ export function spendResourceWithCascade(req: CascadeSpendRequest): CascadeSpend
       paralysisSeconds: 0,
       drainedBloodAsFuel: false,
       lethalSacrifice: false,
+      soulExhausted: false,
       nextState: next,
     };
   }
@@ -243,19 +271,21 @@ export function spendResourceWithCascade(req: CascadeSpendRequest): CascadeSpend
     bloodSpent = actualBlood;
   } else if (req.kind === 'soul') {
     if (next.soul >= amount) {
-      next.soul -= amount;
+      next.soul = Number(Math.max(0, next.soul - amount).toFixed(4));
       soulSpent = amount;
     } else {
       const missingSoul = amount - Math.max(0, next.soul);
       soulSpent = Math.max(0, next.soul);
       next.soul = 0;
-      // Missing soul converts into severe Cosmic Ratio Blood debt (lethal outside Safe Cities)
-      drainedBloodAsFuel = true;
-      const bloodDebt = missingSoul * 250;
-      const floor = req.inSafeCity ? 1 : 0;
-      const actualBlood = Math.min(Math.max(0, next.blood - floor), bloodDebt);
-      next.blood = Math.max(floor, next.blood - bloodDebt);
-      bloodSpent = actualBlood;
+      // Non-lethal Soul Exhaustion recoil: moderate Blood strain floored safely at 1 HP (NEVER deletes account or instakills)
+      if (missingSoul > 0.05) {
+        drainedBloodAsFuel = true;
+        const bloodDebt = Math.max(4, Math.round(missingSoul * 28));
+        const safeFloor = Math.max(1, Math.min(next.blood, 1));
+        const actualBlood = Math.min(Math.max(0, next.blood - safeFloor), bloodDebt);
+        next.blood = Math.max(safeFloor, next.blood - bloodDebt);
+        bloodSpent = actualBlood;
+      }
     }
   }
 
@@ -269,6 +299,7 @@ export function spendResourceWithCascade(req: CascadeSpendRequest): CascadeSpend
     paralysisSeconds: triggeredParalysis ? PARALYSIS_DURATION_SEC : 0,
     drainedBloodAsFuel,
     lethalSacrifice: next.blood <= 0.01 && !req.inSafeCity,
+    soulExhausted: req.kind === 'soul' && next.soul <= 0.0001,
     nextState: next,
   };
 }

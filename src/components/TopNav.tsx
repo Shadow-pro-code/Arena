@@ -9,9 +9,11 @@ import {
   Swords,
   Trophy,
   UserCog,
+  Users,
 } from 'lucide-react';
 import type { AppDestination, AppLanguage, SystemTheme } from '../types/game';
 import { getRankLabel } from '../data/gameCatalog';
+import { sanitizeDimensionCode } from '../lib/authClient';
 import { t } from '../i18n/translations';
 
 interface TopNavProps {
@@ -28,6 +30,10 @@ interface TopNavProps {
   onOpenSettings: () => void;
   onOpenGuide: () => void;
   onQuickFight: () => void;
+  heroName?: string;
+  serverUsername?: string;
+  dimensionCode?: string;
+  onOpenAccounts?: () => void;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -44,8 +50,15 @@ export const TopNav: React.FC<TopNavProps> = ({
   onOpenSettings,
   onOpenGuide,
   onQuickFight,
+  heroName,
+  serverUsername,
+  dimensionCode,
+  onOpenAccounts,
 }) => {
   if (active === 'combat') return null;
+
+  const isEn = language === 'en';
+  const cleanDim = sanitizeDimensionCode(dimensionCode);
 
   const navItems: {
     id: AppDestination;
@@ -89,24 +102,24 @@ export const TopNav: React.FC<TopNavProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#080C18]/92 backdrop-blur-md">
-        <div className="max-w-[var(--ui-shell-max)] mx-auto px-[var(--ui-pad-x)] h-16 flex items-center justify-between gap-2 sm:gap-3 xl:gap-5 landscape-phone-header-inner">
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#080C18]/94 backdrop-blur-md">
+        <div className="max-w-[var(--ui-shell-max)] mx-auto px-[var(--ui-pad-x)] h-16 flex items-center justify-between lg:grid lg:grid-cols-[auto_minmax(0,1fr)_auto] gap-2 sm:gap-3 lg:gap-4 landscape-phone-header-inner">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
             onClick={() => onNavigate('hub')}
-            className="flex items-center gap-2 text-start min-w-0 shrink-0 group whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-2.5 text-start min-w-0 shrink-0 group whitespace-nowrap cursor-pointer"
           >
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center bg-gradient-to-br from-[#1D2D4E] to-[#0B1325] border border-[#38BDF8]/40 text-[#38BDF8] group-hover:border-[#38BDF8] transition-colors shrink-0">
+            <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-gradient-to-br from-[#1D2D4E] to-[#0B1325] border border-[#38BDF8]/40 text-[#38BDF8] group-hover:border-[#38BDF8] transition-colors shrink-0">
               <Crown className="w-4 h-4" />
             </div>
-            <span className="font-black text-xs sm:text-sm xl:text-base tracking-tight text-white whitespace-nowrap truncate max-w-[125px] sm:max-w-none landscape-hide-brand-text">
+            <span className="font-black text-xs sm:text-sm xl:text-base tracking-tight text-white whitespace-nowrap truncate max-w-[115px] sm:max-w-[165px] xl:max-w-none landscape-hide-brand-text">
               {t(language, 'brandName')}
             </span>
           </button>
 
-          {/* Zone 2: Clean Single-Line Navigation Links (bounded, scrollable fallback, zero overlap) */}
-          <nav className="hidden lg:flex flex-1 min-w-0 overflow-x-auto no-scrollbar items-center [justify-content:safe_center] gap-2 xl:gap-4 px-2 landscape-phone-inline-nav">
+          {/* Zone 2: True Dead-Center Single-Line Navigation Links */}
+          <nav className="hidden lg:flex min-w-0 overflow-x-auto no-scrollbar items-center [justify-content:safe_center] gap-1 xl:gap-2.5 px-2 landscape-phone-inline-nav">
             {navItems.map((item) => {
               const isActive = active === item.id;
               return (
@@ -115,32 +128,28 @@ export const TopNav: React.FC<TopNavProps> = ({
                   type="button"
                   title={item.label}
                   onClick={() => onNavigate(item.id)}
-                  className={`relative h-16 px-2 text-xs xl:text-sm font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer landscape-phone-nav-link ${
+                  className={`relative h-16 px-2.5 xl:px-3 text-xs xl:text-sm font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer landscape-phone-nav-link ${
                     isActive
                       ? 'text-[#38BDF8]'
                       : 'text-[#94A3B8] hover:text-white'
                   }`}
                 >
-                  <span className="shrink-0 opacity-85">{item.icon}</span>
+                  <span className="shrink-0 opacity-90">{item.icon}</span>
                   <span>{item.shortLabel}</span>
                   {isActive && (
-                    <span className="absolute inset-x-0 top-nav-active-bar h-0.5 bg-[#38BDF8]" />
+                    <span className="absolute inset-x-1 top-nav-active-bar h-0.5 rounded-full bg-[#38BDF8]" />
                   )}
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: Currencies + Compact Utilities + Primary Action */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-            <div className="hidden md:flex lg:hidden xl:flex items-center gap-2 text-xs text-[#CBD5E1] tabular-nums pe-2 border-e border-white/10 whitespace-nowrap shrink-0 landscape-hide-util">
-              <span>
-                <span className="text-[#94A3B8]">{t(language, 'level')}</span>{' '}
-                <strong className="text-white font-mono">{level}</strong>
-              </span>
-              <span aria-hidden="true" className="hidden 2xl:inline text-white/20">·</span>
-              <span className="hidden 2xl:inline text-[#38BDF8] font-bold">{rankLabel}</span>
-              <span aria-hidden="true" className="text-white/20">·</span>
+          {/* Zone 3: Balanced Uniform-Height Utilities, Account/Dimension & Primary Action */}
+          <div className="flex items-center justify-end gap-1.5 shrink-0">
+            <div
+              title={`${t(language, 'level')} ${level} · ${rankLabel}`}
+              className="hidden 2xl:flex items-center gap-2 text-xs text-[#CBD5E1] tabular-nums pe-2.5 me-0.5 border-e border-white/10 whitespace-nowrap shrink-0 landscape-hide-util"
+            >
               <span>
                 <strong className="text-[#FDE047] font-mono">{gold.toLocaleString()}</strong>{' '}
                 <span className="text-[#94A3B8]">{t(language, 'gold')}</span>
@@ -155,8 +164,8 @@ export const TopNav: React.FC<TopNavProps> = ({
             <button
               type="button"
               onClick={onToggleLanguage}
-              title={language === 'ar' ? 'Switch to English' : 'التحويل إلى العربية'}
-              className="px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-black text-[#E2E8F0] whitespace-nowrap shrink-0 transition-colors flex items-center justify-center"
+              title={isEn ? 'التحويل إلى العربية' : 'Switch to English'}
+              className="px-2.5 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-black text-[#E2E8F0] whitespace-nowrap shrink-0 transition-colors flex items-center justify-center cursor-pointer"
             >
               {t(language, 'langSwitch')}
             </button>
@@ -165,7 +174,7 @@ export const TopNav: React.FC<TopNavProps> = ({
               type="button"
               onClick={onToggleTheme}
               title={theme === 'royal_cyan' ? t(language, 'themeRoyal') : t(language, 'themeAbyss')}
-              className="hidden sm:flex landscape-hide-util w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#CBD5E1] items-center justify-center shrink-0 transition-colors"
+              className="hidden sm:flex landscape-hide-util w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#CBD5E1] items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               <Palette className="w-4 h-4 text-[#E6B85C]" />
             </button>
@@ -174,16 +183,34 @@ export const TopNav: React.FC<TopNavProps> = ({
               type="button"
               onClick={onOpenGuide}
               title={t(language, 'guideBtn')}
-              className="hidden sm:flex landscape-hide-util w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#CBD5E1] items-center justify-center shrink-0 transition-colors"
+              className="hidden sm:flex landscape-hide-util w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#CBD5E1] items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               <HelpCircle className="w-4 h-4 text-[#38BDF8]" />
             </button>
+
+            {onOpenAccounts && (
+              <button
+                type="button"
+                onClick={onOpenAccounts}
+                title={
+                  isEn
+                    ? `Accounts & Dimension (${cleanDim})`
+                    : `الحسابات وكود البُعد (${cleanDim})`
+                }
+                className="px-2.5 h-9 rounded-lg border border-[#34D399]/35 bg-[#34D399]/10 hover:bg-[#34D399]/20 text-xs font-bold text-[#A7F3D0] flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                <span className="hidden xl:inline max-w-[92px] truncate">
+                  {serverUsername ? `@${serverUsername}` : heroName || (isEn ? 'Accounts' : 'الحسابات')}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={onOpenSettings}
               title={t(language, 'settingsBtn')}
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#CBD5E1] flex items-center justify-center shrink-0 transition-colors"
+              className="w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#CBD5E1] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               <Sliders className="w-4 h-4 text-[#A78BFA]" />
             </button>
@@ -191,9 +218,9 @@ export const TopNav: React.FC<TopNavProps> = ({
             <button
               type="button"
               onClick={onQuickFight}
-              className="system-btn-primary px-2.5 sm:px-4 h-8 sm:h-9 rounded-lg text-xs font-black flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="system-btn-primary px-3 sm:px-3.5 h-9 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Compass className="w-3.5 h-3.5" />
+              <Compass className="w-3.5 h-3.5 shrink-0" />
               <span>{t(language, 'enterWorldNav')}</span>
             </button>
           </div>
@@ -209,7 +236,7 @@ export const TopNav: React.FC<TopNavProps> = ({
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+              className={`flex flex-col items-center justify-center gap-0.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 isActive ? 'text-[#38BDF8] bg-[#38BDF8]/10' : 'text-[#94A3B8]'
               }`}
             >

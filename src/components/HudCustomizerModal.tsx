@@ -78,6 +78,7 @@ interface HudCustomizerModalProps {
   onChangeKeyBindings: (next: KeyBindingsConfig) => void;
   onResetKeyBindings: () => void;
   onOpenTouchLayoutEditor?: () => void;
+  onOpenAccountsModal?: () => void;
 }
 
 type SettingsTab = 'display' | 'audio_lang' | 'hud' | 'keys' | 'mobile' | 'about';
@@ -132,6 +133,7 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
   onChangeKeyBindings,
   onResetKeyBindings,
   onOpenTouchLayoutEditor,
+  onOpenAccountsModal,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('display');
   const [listeningAction, setListeningAction] = useState<KeyActionId | null>(null);
@@ -960,9 +962,9 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setListeningAction(isListening ? null : item.id)}
-                        className={`min-w-[84px] px-3 py-1.5 rounded-lg font-mono text-xs font-black whitespace-nowrap shrink-0 transition-colors ${
+                        className={`min-w-[84px] min-h-[36px] px-3 py-1.5 rounded-lg font-mono text-xs font-black whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                           isListening
-                            ? 'bg-[#F59E0B] text-[#090D16] animate-pulse'
+                            ? 'bg-[#F59E0B] text-[#090D16] ring-2 ring-[#FDE68A]/70'
                             : 'bg-[#0D1628] border border-[#38BDF8]/35 text-[#38BDF8] hover:border-[#38BDF8]'
                         }`}
                       >
@@ -1687,6 +1689,32 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                   );
                 })}
               </div>
+
+              {/* Character Accounts & Slots Management Shortcut */}
+              {onOpenAccountsModal && (
+                <div className="isekai-card p-4 rounded-xl border border-[#34D399]/35 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="space-y-0.5">
+                    <div className="font-black text-[#A7F3D0]">
+                      {isEn ? 'Hero Accounts, Switching & Fresh Restart' : 'إدارة حسابات الشخصيات والبدء من جديد'}
+                    </div>
+                    <p className="text-[11px] text-[#94A3B8]">
+                      {isEn
+                        ? 'Create new heroes, switch between saved slots, delete characters, or reset your current account.'
+                        : 'أنشئ شخصيات جديدة، بدّل بين الحسابات، احذف شخصية قديمة، أو أعد حسابك للبداية.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenAccountsModal();
+                    }}
+                    className="px-4 py-2 rounded-lg bg-[#34D399] hover:bg-[#6EE7B7] text-[#052E16] font-black whitespace-nowrap cursor-pointer"
+                  >
+                    {isEn ? 'Manage Hero Accounts' : 'إدارة الحسابات'}
+                  </button>
+                </div>
+              )}
 
               {/* Release & Controls Note */}
               <div className="isekai-card p-4 rounded-xl border border-[#38BDF8]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">

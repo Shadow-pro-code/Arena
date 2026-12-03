@@ -266,6 +266,22 @@ export const STORAGE_ITEM_META: Record<string, StorageItemMetaDef> = {
     nameEn: 'Imperial Targeted Scroll',
     color: '#E6B85C',
   },
+  soul_elixir: {
+    id: 'soul_elixir',
+    category: 'consumable',
+    volumeM3: 0.06,
+    nameAr: 'إكسير ترميم الروح النقي',
+    nameEn: 'Pure Soul Restoration Elixir',
+    color: '#C084FC',
+  },
+  phoenix_soul_crystal: {
+    id: 'phoenix_soul_crystal',
+    category: 'consumable',
+    volumeM3: 0.05,
+    nameAr: 'بلورة العنقاء لكسر التجمد',
+    nameEn: 'Phoenix Soul Unfreeze Crystal',
+    color: '#FB7185',
+  },
 };
 
 export function getStorageItemVolumeM3(itemId: string): number {
@@ -961,6 +977,14 @@ const WEAPON_LABEL_META: Record<
   astral_censer: { nounAr: 'مبخرة النجوم', nounEn: 'Astral Censer Nova', motionKind: 'sanctuary_ward', baseDmg: 155, radius: 7.5 },
   bastion_mace: { nounAr: 'صولجان الحصن', nounEn: 'Bastion Smash', motionKind: 'aoe_burst', baseDmg: 182, radius: 6.5 },
   aegis_greatshield: { nounAr: 'درع القلعة', nounEn: 'Aegis Shield Breaker', motionKind: 'sanctuary_ward', baseDmg: 170, radius: 6.8 },
+  soul_reaver_scythe: { nounAr: 'منجل الأرواح', nounEn: 'Soul Reaver Cleave', motionKind: 'aoe_burst', baseDmg: 205, radius: 7.4 },
+  celestial_halberd: { nounAr: 'مطرد السماء', nounEn: 'Celestial Halberd Thrust', motionKind: 'dash_strike', baseDmg: 192, radius: 7.6 },
+  chrono_twinblades: { nounAr: 'نصلا الزمن', nounEn: 'Chrono Twin Slash', motionKind: 'dash_strike', baseDmg: 185, radius: 6.8 },
+  abyssal_greatsword: { nounAr: 'سيف الهاوية العظيم', nounEn: 'Abyssal Greatsword Rend', motionKind: 'aoe_burst', baseDmg: 215, radius: 7.8 },
+  astral_grimoire: { nounAr: 'مجلد النجوم', nounEn: 'Astral Grimoire Barrage', motionKind: 'beam', baseDmg: 194, radius: 8.2 },
+  eclipse_catalyst: { nounAr: 'محفز الكسوف', nounEn: 'Eclipse Forbidden Nova', motionKind: 'sky_rain', baseDmg: 208, radius: 8.4 },
+  phoenix_totem_staff: { nounAr: 'طوطم العنقاء', nounEn: 'Phoenix Spirit Surge', motionKind: 'sanctuary_ward', baseDmg: 176, radius: 7.8 },
+  immortal_prism_shield: { nounAr: 'درع المنشور الخالد', nounEn: 'Prism Aegis Radiance', motionKind: 'sanctuary_ward', baseDmg: 184, radius: 7.2 },
 };
 
 export const FEATURED_COMBAT_FORGE_RECIPES: CombatForgeArtRecipe[] = [

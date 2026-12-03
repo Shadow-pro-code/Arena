@@ -52,6 +52,7 @@ import {
   computeGatekeeperTollGold,
 } from '../data/worldLaws';
 import { trEntity } from '../i18n/translations';
+import { formatEtheriaHourHHMM, getEtheriaClockSnapshot } from '../engine/worldClock';
 
 interface WorldMapModalProps {
   open: boolean;
@@ -337,26 +338,29 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   ? 'Etheria Master World Atlas & Exploration Map (20,000m)'
                   : 'الأطلس المرجعي لعالم إيثيريا — القارتان وشبه القارة والأنهار والمدن الـ 100'}
               </h2>
-              <p className="text-[11px] text-[#94A3B8] truncate">
+              <p className="landscape-modal-subtitle text-[11px] text-[#94A3B8] truncate tabular-nums">
                 {isEn ? 'Sector' : 'القطاع'}{' '}
                 <span dir="ltr" className="inline-block font-mono-num text-[#38BDF8]">[{currentChunkKey}]</span> ·{' '}
                 {isEn ? 'Explored' : 'المستكشف'}{' '}
                 <span className="font-mono-num text-[#E6B85C]">{explorationPct}%</span> ·{' '}
                 {isEn ? 'Cities' : 'المدن'}{' '}
                 <span className="font-mono-num text-[#34D399]">{discoveredCitiesCount}/100</span>
-                {worldTimeHour !== undefined && (
-                  <>
-                    {' · '}
+                {' · '}
+                {(() => {
+                  const snap = getEtheriaClockSnapshot();
+                  const displayTime =
+                    worldTimeHour !== undefined ? formatEtheriaHourHHMM(worldTimeHour) : snap.formattedTime;
+                  return (
                     <span dir="ltr" className="font-mono-num text-[#FDE68A]">
-                      {String(Math.floor(worldTimeHour)).padStart(2, '0')}:00
+                      {displayTime} · {isEn ? snap.watchLabelEn : snap.watchLabelAr} ({snap.cycleOfDay}/4)
                     </span>
-                  </>
-                )}
+                  );
+                })()}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 shrink-0 max-w-full overflow-x-auto no-scrollbar">
             {inCombat && onTargetedScrollTeleport && (
               <button
                 type="button"
@@ -437,9 +441,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
         {/* Body */}
         <div className="landscape-modal-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 landscape-split-12 gap-4 items-start">
             {/* Interactive World Map Canvas */}
-            <div className="lg:col-span-7 bg-[#060B15] border border-white/10 rounded-xl p-3 flex flex-col items-center gap-2.5">
+            <div className="lg:col-span-7 landscape-span-7 bg-[#060B15] border border-white/10 rounded-xl p-3 flex flex-col items-center gap-2.5">
               <div className="w-full flex flex-wrap items-center gap-2 text-xs">
                 <button
                   type="button"
@@ -507,7 +511,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   ref={svgRef}
                   onClick={handleSvgClick}
                   viewBox="-720 -720 1440 1440"
-                  className={`w-full max-w-[460px] aspect-square rounded-full ${placingPin ? 'cursor-crosshair' : ''}`}
+                  className={`w-full max-w-[460px] landscape-map-svg aspect-square rounded-full ${placingPin ? 'cursor-crosshair' : ''}`}
                 >
                   <defs>
                     <mask id="kingdom-fog-mask">
@@ -760,7 +764,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   ref={svgRef}
                   onClick={handleSvgClick}
                   viewBox={`${-halfSpan} ${-halfSpan} ${WORLD_VIEW_SPAN} ${WORLD_VIEW_SPAN}`}
-                  className={`w-full max-w-[490px] aspect-square rounded-full ${placingPin ? 'cursor-crosshair' : ''}`}
+                  className={`w-full max-w-[490px] landscape-map-svg aspect-square rounded-full ${placingPin ? 'cursor-crosshair' : ''}`}
                 >
                   <defs>
                     <clipPath id="world-circle-clip">
@@ -1106,7 +1110,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
 
             {/* Right Column: World Stats + Realms Filter + City Inspector + Pin Editor + Waystones */}
-            <div className="lg:col-span-5 space-y-3">
+            <div className="lg:col-span-5 landscape-span-5 space-y-3">
               {/* Exploration Progress & World Stats Card */}
               <div className="bg-[#0B1222] border border-white/10 rounded-xl p-3 space-y-2 text-[11px]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1482,7 +1486,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </div>
 
               {/* Guarded Regional Waystones Fast Travel Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 landscape-grid-2 gap-2">
                 {OVERWORLD_MAP.worldWaystones?.map((ws) => {
                   const unlocked =
                     ws.regionId === 'haven_village' || profile.discoveredRegions.includes(ws.regionId);

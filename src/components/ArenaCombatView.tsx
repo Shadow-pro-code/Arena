@@ -65,6 +65,7 @@ import type {
   CustomSkillDef,
   DeathPenaltyResult,
   DeviceMode,
+  DimensionExplorerSnapshot,
   DisplaySettings,
   DungeonDifficulty,
   DungeonId,
@@ -108,7 +109,10 @@ import {
 import { MATRIX_ELEMENTS } from '../data/elementsMatrix';
 import { findGeneratedCityNpcById } from '../data/worldPopulation';
 import { DEFAULT_MARTIAL_COMBOS } from '../engine/martialNodeEngine';
-import type { ForbiddenConversionMode } from '../engine/energyCascadeEngine';
+import {
+  computeFourBarCapacity,
+  type ForbiddenConversionMode,
+} from '../engine/energyCascadeEngine';
 import {
   GATEKEEPER_FREE_WAYSTONE_ID,
   WORLD_BUILDINGS,
@@ -120,6 +124,11 @@ import {
 import { ATLAS_CITIES } from '../data/etheriaWorldAtlas';
 import { SoftwareRenderer3D } from '../engine/renderer3d';
 import { WebGLRenderer3D } from '../engine/webglRenderer3d';
+import {
+  formatEtheriaHourHHMM,
+  getEtheriaClockSnapshot,
+  getMedievalWatchName,
+} from '../engine/worldClock';
 import { WebGLHybridAtmospherePass } from '../engine/hybridBooster';
 import { resolveRenderEngine } from '../engine/webglCapability';
 import { CombatSimulation, HudSnapshot } from '../engine/combatSimulation';
@@ -127,6 +136,7 @@ import { audioSynth } from '../engine/audioSynth';
 import type { OnlineDamageEvent, OnlineVfxEvent } from '../hooks/useMultiplayerSocket';
 import { SystemChatPanel } from './SystemChatPanel';
 import { copyTextSafe } from '../utils/clipboard';
+import { generateRandomDimensionCode, sanitizeDimensionCode } from '../lib/authClient';
 import { HudCustomizerModal } from './HudCustomizerModal';
 import { WorldMapModal } from './WorldMapModal';
 import { StorageAndBagModal } from './StorageAndBagModal';
@@ -164,6 +174,32 @@ interface ArenaCombatViewProps {
   onlineSelfId?: string;
   onlineFighters?: OnlineFighterSnapshot[];
   koAnnouncement?: string;
+  dimensionCode?: string;
+  activeDimension?: string | null;
+  dimensionExplorers?: DimensionExplorerSnapshot[];
+  dimensionMessages?: ChatMessage[];
+  dimensionError?: string;
+  onJoinDimension?: (params: {
+    code: string;
+    avatar: AvatarConfig;
+    weaponLevel: number;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    regionName?: string;
+  }) => void;
+  onLeaveDimension?: () => void;
+  onDimensionStateSend?: (state: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    animState: OnlineFighterSnapshot['animState'];
+    animTimer: number;
+    regionName?: string;
+  }) => void;
+  onChangeDimensionCode?: (code: string) => Promise<{ ok: boolean; code: string; message: string }>;
   systemTheme?: SystemTheme;
   onToggleSystemTheme?: () => void;
   onChangeLanguage?: (lang: AppLanguage) => void;
@@ -172,7 +208,7 @@ interface ArenaCombatViewProps {
   worldMessages?: ChatMessage[];
   roomMessages?: ChatMessage[];
   onSendChat?: (
-    channel: 'world' | 'room',
+    channel: 'world' | 'room' | 'dimension',
     text: string,
     senderName: string,
     senderRank: string,
@@ -274,6 +310,7 @@ interface ArenaCombatViewProps {
   onUpgradeSpatialStorage?: () => { ok: boolean; message: string };
   onClaimTempleBlessing?: (templeId: WorldTempleId) => { ok: boolean; message: string };
   onSyncSoul?: (nextSoul: number) => void;
+  onSoulFreezeTriggered?: () => void;
   onDeathPenalty?: (rule: ZoneDeathRule) => DeathPenaltyResult;
   onToggleManaBreathing?: (active: boolean) => void;
   onToggleEyeOfTruth?: (active: boolean) => void;
@@ -330,15 +367,7 @@ function getQualityLabel(q: GraphicsQuality, isEn: boolean): string {
 const SKILL_ACCENTS = ['#38BDF8', '#C084FC', '#10B981', '#F59E0B'] as const;
 
 function getMedievalWatchLabel(hour: number, isEn: boolean): string {
-  const h = ((hour % 24) + 24) % 24;
-  if (h >= 4.5 && h < 7) return isEn ? 'Dawn Watch' : 'الفجر';
-  if (h >= 7 && h < 10.5) return isEn ? 'Morning Watch' : 'الضحى';
-  if (h >= 10.5 && h < 14) return isEn ? 'High Noon' : 'الظهيرة';
-  if (h >= 14 && h < 17.5) return isEn ? 'Afternoon Watch' : 'العصر';
-  if (h >= 17.5 && h < 19.5) return isEn ? 'Dusk Watch' : 'المغرب';
-  if (h >= 19.5 && h < 23) return isEn ? 'Nightfall' : 'العشاء';
-  if (h >= 23 || h < 3) return isEn ? 'Deep Night' : 'جوف الليل';
-  return isEn ? 'Pre-Dawn' : 'السَّحَر';
+  return getMedievalWatchName(hour, isEn);
 }
 
 export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
@@ -356,6 +385,15 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   onlineSelfId,
   onlineFighters,
   koAnnouncement,
+  dimensionCode = 'ETHERIA-PRIME',
+  activeDimension,
+  dimensionExplorers,
+  dimensionMessages = [],
+  dimensionError,
+  onJoinDimension,
+  onLeaveDimension,
+  onDimensionStateSend,
+  onChangeDimensionCode,
   systemTheme = 'royal_cyan',
   onToggleSystemTheme,
   onChangeLanguage,
@@ -430,6 +468,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   onUpgradeSpatialStorage,
   onClaimTempleBlessing,
   onSyncSoul,
+  onSoulFreezeTriggered,
   onDeathPenalty,
   onToggleManaBreathing,
   onToggleEyeOfTruth,
@@ -504,6 +543,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   const [showWorldMap, setShowWorldMap] = useState(false);
   const [showTeleportDrawer, setShowTeleportDrawer] = useState(false);
   const [teleportDrawerNotice, setTeleportDrawerNotice] = useState<{ text: string; kind: 'ok' | 'warn' } | null>(null);
+  const [dimensionDraft, setDimensionDraft] = useState(dimensionCode);
+  const [dimCodeCopied, setDimCodeCopied] = useState(false);
   const [roomCodeCopied, setRoomCodeCopied] = useState(false);
   const [showStorageModal, setShowStorageModal] = useState(false);
   const [showChatDrawer, setShowChatDrawer] = useState(false);
@@ -544,6 +585,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
   showUtilityDrawerRef.current = showUtilityDrawer;
   const showQuickSwapRef = useRef(showQuickSwap);
   showQuickSwapRef.current = showQuickSwap;
+  const onDimensionStateSendRef = useRef(onDimensionStateSend);
+  onDimensionStateSendRef.current = onDimensionStateSend;
   const quickSwapOpenedAtRef = useRef(0);
   const [quickSwapNotice, setQuickSwapNotice] = useState<{ text: string; kind: 'ok' | 'warn' } | null>(null);
   const [recentNotices, setRecentNotices] = useState<string[]>([]);
@@ -670,6 +713,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       treasure_compass: profile.consumables.treasure_compass || 0,
       scroll_tp_random: profile.consumables.scroll_tp_random || 0,
       scroll_tp_targeted: profile.consumables.scroll_tp_targeted || 0,
+      soul_elixir: profile.consumables.soul_elixir || 0,
+      phoenix_soul_crystal: profile.consumables.phoenix_soul_crystal || 0,
     },
     isOverworld: mode === 'world_explore',
     currentRegionName: mode === 'world_explore' ? (isEn ? 'Haven Sanctuary' : 'قرية الملاذ الآمنة') : undefined,
@@ -697,14 +742,20 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     cartographyActive: Boolean(profile.cartographySkillActive),
     manaInfusionActive: false,
     transmuteCd: 0,
-    worldTimeHour: 9.5,
-    worldTimePhase: 'day',
+    worldTimeHour: getEtheriaClockSnapshot().worldTimeHour,
+    worldTimePhase: getEtheriaClockSnapshot().phase,
     worldForgedCount: 0,
     // V0.008 Live HUD Telemetry
     blood: 200,
     maxBlood: 200,
-    soul: profile.soulEnergy || 1,
-    maxSoul: 4,
+    soul: profile.soulEnergy ?? 1,
+    maxSoul: computeFourBarCapacity({
+      stats: profile.avatar.stats,
+      bodyLevels: profile.martialBodyLevels,
+      unlockedMentalSkills: profile.unlockedMentalSkills,
+      mentalSkillLevels: profile.mentalSkillLevels,
+      soulArchetypeId: profile.soulArchetypeId,
+    }).maxSoul,
     bloodDrainingWarning: false,
     paralysisSeconds: 0,
     innateElement: profile.innateElement || 'fire',
@@ -929,6 +980,37 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     }
   }, [mode, onlineFighters]);
 
+  // Sync Dimension Explorers & maintain active Dimension realm in Open World
+  useEffect(() => {
+    setDimensionDraft(dimensionCode);
+  }, [dimensionCode]);
+
+  useEffect(() => {
+    if (mode === 'world_explore' && simRef.current && dimensionExplorers) {
+      simRef.current.syncDimensionExplorers(dimensionExplorers, onlineSelfId);
+    }
+  }, [mode, dimensionExplorers, onlineSelfId]);
+
+  useEffect(() => {
+    if (mode !== 'world_explore' || !onJoinDimension) return;
+    const p1 = simRef.current?.getRenderPayload().fighters[0];
+    onJoinDimension({
+      code: sanitizeDimensionCode(dimensionCode),
+      avatar: profile.avatar,
+      weaponLevel: profile.weaponLevels[profile.avatar.weaponId] || 1,
+      x: p1?.x ?? initialWorldPos?.x ?? 0,
+      y: p1?.y ?? 0,
+      z: p1?.z ?? initialWorldPos?.z ?? 0,
+      yaw: p1?.yaw ?? 0,
+      regionName: simRef.current?.getHudSnapshot().currentRegionName,
+    });
+    return () => {
+      onLeaveDimension?.();
+    };
+    // Re-join when socket connects, mode switches to world_explore, or dimensionCode changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, dimensionCode, chatConnected]);
+
   // Initialize simulation & Dual-Engine 3D Loop (WebGL 1/2 OR Canvas2D)
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1107,9 +1189,11 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       martialBodyLevels: profile.martialBodyLevels,
       customMartialCombos: profile.customMartialCombos,
       equippedMartialSlotIds: profile.equippedMartialSlotIds,
+      soulArchetypeId: profile.soulArchetypeId,
       soulEnergy: profile.soulEnergy,
       lastSparkWarning: profile.lastSparkWarning,
       onSyncSoul,
+      onSoulFreezeTriggered,
       onDeathPenalty,
       onToggleManaBreathing,
       onToggleEyeOfTruth,
@@ -1326,6 +1410,11 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
     let disposedLoop = false;
     let lastTime = performance.now();
     let hudTimer = 0;
+    let dimSyncTimer = 0;
+    let lastDimX = 0;
+    let lastDimZ = 0;
+    let lastDimYaw = 0;
+    let lastDimAnim = '';
     let lastQuality = sim.quality;
 
     const frame = () => {
@@ -1381,6 +1470,36 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
       if (hudTimer >= 0.08 && !hardPausedRef.current) {
         hudTimer = 0;
         setHud(sim.getHudSnapshot());
+      }
+
+      if (mode === 'world_explore' && onDimensionStateSendRef.current) {
+        dimSyncTimer += dt;
+        if (dimSyncTimer >= 0.16) {
+          const p1 = payload.fighters[0];
+          if (p1) {
+            const moved =
+              Math.hypot(p1.x - lastDimX, p1.z - lastDimZ) > 0.08 ||
+              Math.abs(p1.yaw - lastDimYaw) > 0.05 ||
+              p1.animState !== lastDimAnim ||
+              dimSyncTimer >= 0.9;
+            if (moved) {
+              dimSyncTimer = 0;
+              lastDimX = p1.x;
+              lastDimZ = p1.z;
+              lastDimYaw = p1.yaw;
+              lastDimAnim = p1.animState;
+              onDimensionStateSendRef.current({
+                x: p1.x,
+                y: p1.y,
+                z: p1.z,
+                yaw: p1.yaw,
+                animState: p1.animState,
+                animTimer: p1.animTime,
+                regionName: sim.getHudSnapshot().currentRegionName,
+              });
+            }
+          }
+        }
       }
 
       if (activeWebGL) {
@@ -1677,9 +1796,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         />
       )}
 
-      {/* Crimson Blood-Drain Cascade Heartbeat Pulse Overlay */}
+      {/* Crimson Blood-Drain Cascade Warning Overlay */}
       {hud.bloodDrainingWarning && !matchResult && (
-        <div className="pointer-events-none absolute inset-0 z-[5] border-4 border-rose-500/75 shadow-[inset_0_0_65px_rgba(244,63,94,0.48)] animate-pulse" />
+        <div className="pointer-events-none absolute inset-0 z-[5] border-4 border-rose-500/80 shadow-[inset_0_0_56px_rgba(244,63,94,0.45)]" />
       )}
 
       {/* Engine Failover Notice & Dungeon Gate Block Toast */}
@@ -1871,7 +1990,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   : isEn ? 'Wilds · ½ Core Death' : 'برية · تنصيف عند الموت'}
               </span>
               {hud.bloodDrainingWarning && (
-                <span className="text-rose-300 font-black animate-pulse">
+                <span className="px-1.5 py-0.5 rounded bg-rose-950/90 border border-rose-400/50 text-rose-200 font-black">
                   {isEn ? 'BLOOD FUEL!' : 'استنزاف الدم!'}
                 </span>
               )}
@@ -2163,14 +2282,14 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               })}
             </svg>
 
-            {/* Compact Medieval Sundial Time Counter directly below Minimap */}
+            {/* Compact Medieval Real-Time Sundial Time Counter directly below Minimap */}
             <div className="w-full px-1.5 py-0.5 rounded-lg bg-[#070B14]/92 border border-[#E6B85C]/25 flex items-center justify-between gap-1 text-[9.5px] font-bold">
               <span className="flex items-center gap-1 text-[#FDE68A] truncate">
                 <Clock className="w-2.5 h-2.5 text-[#E6B85C] shrink-0" />
                 <span className="truncate">{getMedievalWatchLabel(hud.worldTimeHour, isEn)}</span>
               </span>
               <span dir="ltr" className="font-mono-num text-[#94A3B8] shrink-0 tabular-nums">
-                ~{String(Math.floor(hud.worldTimeHour)).padStart(2, '0')}:00
+                {formatEtheriaHourHHMM(hud.worldTimeHour)} · {getEtheriaClockSnapshot().cycleOfDay}/4
               </span>
             </div>
 
@@ -2241,7 +2360,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               isCompactLandscape ? 'px-2 py-1 text-[10px]' : 'px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs'
             }`}
           >
-            <span className="font-display font-bold text-[#E6B85C] truncate max-w-[115px] sm:max-w-none">
+            <span className="font-display font-bold text-[#E6B85C] shrink-0 max-w-[235px] sm:max-w-[320px] md:max-w-none truncate">
               {hud.isOverworld
                 ? hud.currentRegionName || trEntity(language, displayMap.id, displayMap.name)
                 : trEntity(language, displayMap.id, displayMap.name)}
@@ -2249,12 +2368,24 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             <span className="text-[#475569]">·</span>
             {hud.isOverworld ? (
               <>
-                <span className="font-mono-num text-[#38BDF8] truncate">
+                <span dir="ltr" className="font-mono-num text-[#38BDF8] shrink-0">
                   [{hud.currentChunkKey || '0,0'}] · {hud.discoveredRegionsCount}/{hud.totalRegionsCount}
                 </span>
-                <span className="hidden sm:inline text-[#475569]">·</span>
-                <span className="hidden sm:inline font-mono-num text-[#FDE68A]">
-                  {String(Math.floor(hud.worldTimeHour)).padStart(2, '0')}:00{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTeleportDrawerNotice(null);
+                    setShowTeleportDrawer(true);
+                  }}
+                  title={isEn ? 'Active Open-World Dimension (Isolated from PvP)' : 'بُعد العالم المفتوح الحالي (منفصل عن غرف القتال)'}
+                  className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0E1E36] hover:bg-[#163052] border border-[#38BDF8]/40 text-[10px] font-mono font-bold text-[#7DD3FC] cursor-pointer shrink-0"
+                >
+                  <span dir="ltr">{activeDimension || sanitizeDimensionCode(dimensionCode)}</span>
+                  <span className="text-[#34D399]">({(dimensionExplorers?.length || 0) + 1})</span>
+                </button>
+                <span className="hidden md:inline text-[#475569]">·</span>
+                <span className="hidden md:inline font-mono-num text-[#FDE68A] tabular-nums shrink-0">
+                  {formatEtheriaHourHHMM(hud.worldTimeHour)}{' '}
                   {hud.worldTimePhase === 'dawn'
                     ? isEn ? 'Dawn' : 'فجر'
                     : hud.worldTimePhase === 'day'
@@ -2307,8 +2438,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             )}
             {hudConfig.widgets.fps && (
               <>
-                <span className="hidden sm:inline text-[#475569]">·</span>
-                <span className="hidden sm:inline font-mono-num text-[#94A3B8]">
+                <span className="hidden xl:inline text-[#475569]">·</span>
+                <span className="hidden xl:inline font-mono-num text-[#94A3B8] shrink-0">
                   {hud.fps} FPS · {resolvedEngine === 'hybrid' ? (isEn ? 'Dual' : 'مزدوج') : resolvedEngine === 'webgl' ? 'WebGL' : '2D'}
                 </span>
               </>
@@ -2370,7 +2501,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
           {/* Total Paralysis Warning (3.0s) & Rear-Threat / Sensory Scan Alert */}
           {hud.paralysisSeconds > 0 && (
-            <div className="bg-[#230E2D]/95 border border-purple-400/70 rounded-lg px-3 py-1 text-[11px] font-black text-purple-100 animate-pulse">
+            <div className="bg-[#2B1038]/95 border border-purple-400/80 rounded-lg px-3 py-1 text-[11px] font-black text-purple-100">
               {isEn
                 ? `TOTAL PARALYSIS (${hud.paralysisSeconds.toFixed(1)}s) — Unlock Vitality Root!`
                 : `شلل تام (${hud.paralysisSeconds.toFixed(1)}ث) — فعّل جذر تعويض الحياة لتفادي الشلل!`}
@@ -3712,6 +3843,30 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                   <span className="font-mono-num font-bold text-[#FDE047]">×{hud.consumables.loot_elixir}</span>
                 </div>
               )}
+
+              {(hud.consumables.soul_elixir || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => simRef.current?.triggerConsumable('soul_elixir')}
+                  title={trEntity(language, 'soul_elixir', CONSUMABLES.soul_elixir.name)}
+                  className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#1C1030] hover:bg-[#291745] border border-[#C084FC]/45 text-[11px] cursor-pointer transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#C084FC] shrink-0" />
+                  <span className="font-mono-num font-bold text-[#E9D5FF]">×{hud.consumables.soul_elixir}</span>
+                </button>
+              )}
+
+              {(hud.consumables.phoenix_soul_crystal || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => simRef.current?.triggerConsumable('phoenix_soul_crystal')}
+                  title={trEntity(language, 'phoenix_soul_crystal', CONSUMABLES.phoenix_soul_crystal.name)}
+                  className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#2B120C] hover:bg-[#411B11] border border-[#FB923C]/50 text-[11px] cursor-pointer transition-colors"
+                >
+                  <Flame className="w-3.5 h-3.5 text-[#FB923C] shrink-0" />
+                  <span className="font-mono-num font-bold text-[#FED7AA]">×{hud.consumables.phoenix_soul_crystal}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -3901,17 +4056,17 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             onClick={(e) => {
               if (e.target === e.currentTarget) setShowTeleportDrawer(false);
             }}
-            className="absolute inset-0 z-40 bg-[#050812]/88 backdrop-blur-sm flex flex-col p-3 sm:p-5 overflow-y-auto overscroll-contain"
+            className="absolute inset-0 z-40 bg-[#050812]/88 backdrop-blur-sm flex flex-col p-2.5 sm:p-5 overflow-y-auto overscroll-contain"
           >
-            <div className="m-auto w-full max-w-xl isekai-panel rounded-2xl border border-[#E6B85C]/45 bg-[#080F1D] overflow-hidden shadow-2xl">
-              <div className="px-4 py-3 border-b border-white/10 bg-[#0C1426] flex items-center justify-between gap-2">
+            <div className="m-auto w-full max-w-3xl max-h-full landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#E6B85C]/45 bg-[#080F1D] overflow-hidden shadow-2xl">
+              <div className="landscape-modal-header px-4 py-3 border-b border-white/10 bg-[#0C1426] flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <Compass className="w-5 h-5 text-[#E6B85C] shrink-0" />
                   <div className="min-w-0">
                     <h3 className="font-display text-sm sm:text-base font-black text-[#F8FAFC] truncate">
                       {isEn ? 'Instant Teleport & Spatial Scrolls' : 'الانتقال الآني ولفائف التنقل'}
                     </h3>
-                    <p className="text-[11px] text-[#94A3B8] truncate font-mono-num">
+                    <p className="landscape-modal-subtitle text-[11px] text-[#94A3B8] truncate font-mono-num">
                       {isEn ? 'Gold:' : 'الذهب:'} {profile.gold}G ·{' '}
                       {isEn ? `Random: ×${randQty} · Targeted: ×${targQty}` : `عشوائية: ×${randQty} · محدّدة: ×${targQty}`}
                     </p>
@@ -3920,7 +4075,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowTeleportDrawer(false)}
-                  className="p-2 rounded-lg bg-[#16223A] hover:bg-[#243658] text-[#CBD5E1] cursor-pointer"
+                  className="p-2 rounded-lg bg-[#16223A] hover:bg-[#243658] text-[#CBD5E1] cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -3928,7 +4083,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
 
               {teleportDrawerNotice && (
                 <div
-                  className={`px-4 py-2 text-xs font-bold border-b ${
+                  className={`px-4 py-2 text-xs font-bold border-b shrink-0 ${
                     teleportDrawerNotice.kind === 'warn'
                       ? 'bg-[#2A1318] border-rose-500/40 text-rose-200'
                       : 'bg-[#0D2821] border-emerald-500/40 text-emerald-200'
@@ -3938,21 +4093,91 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                 </div>
               )}
 
-              <div className="p-4 space-y-3.5 max-h-[75vh] overflow-y-auto">
-                {/* 1. Scrolls Tier Comparison & Instant Activation */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="p-3 rounded-xl bg-[#101829] border border-[#C084FC]/35 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-xs font-bold text-[#E9D5FF]">
-                        {isEn ? 'Random Warp Scroll' : 'لفافة انتقال عشوائي'}
-                      </span>
-                      <span className="font-mono-num text-xs font-bold text-[#C084FC]">×{randQty}</span>
+              <div className="landscape-modal-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3.5">
+                {/* 0. Dimension Realm Portal (Peaceful Exploration Code — Isolated from PvP Rooms) */}
+                {onChangeDimensionCode && (
+                  <div className="p-3 rounded-xl bg-[#0A1629] border border-[#38BDF8]/40 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-[#7DD3FC] flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                          <span>
+                            {isEn
+                              ? 'Open-World Dimension Code (Peaceful Shared Realm)'
+                              : 'كود بُعد الاستكشاف (عالم مشترك سلمي بعيداً عن غرف القتال)'}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] text-[#94A3B8] mt-0.5">
+                          {isEn
+                            ? `Active: ${activeDimension || sanitizeDimensionCode(dimensionCode)} · ${(dimensionExplorers?.length || 0) + 1} explorer(s) in this realm`
+                            : `البُعد النشط: ${activeDimension || sanitizeDimensionCode(dimensionCode)} · ${(dimensionExplorers?.length || 0) + 1} مستكشف حالياً في هذا البُعد`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = await copyTextSafe(activeDimension || sanitizeDimensionCode(dimensionCode));
+                          if (ok) {
+                            setDimCodeCopied(true);
+                            window.setTimeout(() => setDimCodeCopied(false), 1600);
+                          }
+                        }}
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#132540] hover:bg-[#1B3459] border border-[#38BDF8]/35 text-[11px] font-bold text-[#E0F2FE] flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        {dimCodeCopied ? <Check className="w-3 h-3 text-[#34D399]" /> : <Copy className="w-3 h-3 text-[#38BDF8]" />}
+                        <span>{dimCodeCopied ? (isEn ? 'Copied' : 'نُسخ') : (isEn ? 'Copy Code' : 'نسخ الكود')}</span>
+                      </button>
                     </div>
-                    <p className="text-[10.5px] text-[#94A3B8] leading-relaxed">
-                      {isEn
-                        ? 'Cheap wild escape (45G). Costs 18 Mana, warps 450–2200m onto dry land, 1.2s spatial dizziness.'
-                        : 'هروب رخيص (45 ذهب). يستهلك 18 مانا، ينقلك عشوائياً ليابسة (450–2200م) مع دوار 1.2ث.'}
-                    </p>
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        maxLength={20}
+                        value={dimensionDraft}
+                        onChange={(e) => setDimensionDraft(e.target.value.toUpperCase())}
+                        placeholder="ETHERIA-PRIME"
+                        className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-lg bg-[#060C18] border border-white/15 font-mono text-xs text-white focus:outline-none focus:border-[#38BDF8]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setDimensionDraft(generateRandomDimensionCode())}
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/15 text-[11px] font-bold text-[#CBD5E1] whitespace-nowrap cursor-pointer shrink-0"
+                      >
+                        {isEn ? 'Random' : 'عشوائي'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await onChangeDimensionCode(dimensionDraft);
+                          setTeleportDrawerNotice({
+                            text: dimensionError || res.message,
+                            kind: dimensionError ? 'warn' : 'ok',
+                          });
+                        }}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#06101E] text-xs font-black whitespace-nowrap cursor-pointer shrink-0"
+                      >
+                        {isEn ? 'Switch Dimension' : 'دخول البُعد'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 1. Scrolls Tier Comparison & Instant Activation */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 landscape-grid-2 gap-2.5">
+                  <div className="p-3 rounded-xl bg-[#101829] border border-[#C084FC]/35 space-y-2 flex flex-col justify-between">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-xs font-bold text-[#E9D5FF]">
+                          {isEn ? 'Random Warp Scroll' : 'لفافة انتقال عشوائي'}
+                        </span>
+                        <span className="font-mono-num text-xs font-bold text-[#C084FC]">×{randQty}</span>
+                      </div>
+                      <p className="text-[10.5px] text-[#94A3B8] leading-relaxed">
+                        {isEn
+                          ? 'Cheap wild escape (45G). Costs 18 Mana, warps 450–2200m onto dry land, 1.2s spatial dizziness.'
+                          : 'هروب رخيص (45 ذهب). يستهلك 18 مانا، ينقلك عشوائياً ليابسة (450–2200م) مع دوار 1.2ث.'}
+                      </p>
+                    </div>
                     <button
                       type="button"
                       disabled={randQty <= 0}
@@ -3973,18 +4198,20 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     </button>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-[#17130A] border border-[#E6B85C]/50 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-xs font-bold text-[#FEF3C7]">
-                        {isEn ? 'Imperial Targeted Scroll' : 'لفافة انتقال محدّد إمبراطورية'}
-                      </span>
-                      <span className="font-mono-num text-xs font-bold text-[#E6B85C]">×{targQty}</span>
+                  <div className="p-3 rounded-xl bg-[#17130A] border border-[#E6B85C]/50 space-y-2 flex flex-col justify-between">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-xs font-bold text-[#FEF3C7]">
+                          {isEn ? 'Imperial Targeted Scroll' : 'لفافة انتقال محدّد إمبراطورية'}
+                        </span>
+                        <span className="font-mono-num text-xs font-bold text-[#E6B85C]">×{targQty}</span>
+                      </div>
+                      <p className="text-[10.5px] text-[#CBD5E1] leading-relaxed">
+                        {isEn
+                          ? 'High-tier precision warp (480G). 0 Stagger, waives Gatekeeper tolls, grants 3s Shield & +20% Mana!'
+                          : 'لفافة فاخرة (480 ذهب). بلا دوار، تتجاوز رسوم الحراس، وتمنحك درع 3ث و+20% مانا!'}
+                      </p>
                     </div>
-                    <p className="text-[10.5px] text-[#CBD5E1] leading-relaxed">
-                      {isEn
-                        ? 'High-tier precision warp (480G). 0 Stagger, waives Gatekeeper tolls, grants 3s Shield & +20% Mana!'
-                        : 'لفافة فاخرة (480 ذهب). بلا دوار، تتجاوز رسوم الحراس، وتمنحك درع 3ث و+20% مانا!'}
-                    </p>
                     <button
                       type="button"
                       disabled={targQty <= 0}
@@ -4021,7 +4248,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                       {isEn ? 'Open Continent Map' : 'فتح خريطة القارة'}
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 landscape-grid-2 gap-1.5">
                     {unlockedWaystones.map((ws) => {
                       const isFree = ws.id === GATEKEEPER_FREE_WAYSTONE_ID;
                       const toll = isFree ? 0 : computeGatekeeperTollGold(hud.playerX, hud.playerZ, ws.x, ws.z, 'waystone');
@@ -4516,7 +4743,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     <span className="flex items-center gap-1.5 text-[#C084FC]">
                       <Gift className="w-3.5 h-3.5" /> {isEn ? 'Mythic Chest' : 'صندوق أسطوري'}
                     </span>
-                    <span className="font-mono-num text-[#94A3B8]">65 {isEn ? 'Marks' : 'وسام'}</span>
+                    <span className="font-mono-num text-[#94A3B8]">85 {isEn ? 'Marks' : 'وسام'}</span>
                   </button>
                 </div>
               </div>
@@ -4541,6 +4768,8 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                       'elixir_heal',
                       'scroll_energy',
                       'treasure_compass',
+                      'soul_elixir',
+                      'phoenix_soul_crystal',
                     ] as ConsumableId[]
                   ).map((itemId) => {
                     const itemDef = CONSUMABLES[itemId];
@@ -4604,8 +4833,10 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
             connected={chatConnected}
             connectionMode={chatMode}
             activeRoom={onlineRoom}
+            activeDimension={mode === 'world_explore' ? (activeDimension || sanitizeDimensionCode(dimensionCode)) : null}
             worldMessages={worldMessages}
             roomMessages={roomMessages}
+            dimensionMessages={dimensionMessages}
             onSendChat={onSendChat}
             manaCostPerSend={WORLD_MANA_STAMINA_LAWS.whisperCrystalManaCost}
             currentMana={hud.mana}
@@ -5350,13 +5581,14 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
               </div>
             )}
 
-            <div className="landscape-modal-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="landscape-modal-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 grid grid-cols-1 sm:grid-cols-2 landscape-grid-2 gap-2.5">
               {profile.unlockedPowers.map((pid) => {
                 const pw = resolvePowerDef(pid, profile.customSkills);
                 const pwName = trEntity(language, pw.id, pw.name);
                 const rank = getPowerRank(pid, profile.powerLevels[pid] || 1, profile.customSkills);
                 const rMeta = RANK_META[rank];
                 const req = checkPowerRequirements(pw, profile.avatar.stats, profile.level, language);
+                const isStarterOrOwned = true; // All entries in unlockedPowers are already owned/inherited by the hero
                 const equippedInIdx = editedDeckSlots.findIndex((s) => s === pid);
                 const isEquippedInSelected = equippedInIdx === quickSwapSlot;
                 return (
@@ -5365,7 +5597,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     type="button"
                     onClick={() => {
                       if (performance.now() - quickSwapOpenedAtRef.current < 260) return;
-                      if (!req.met) {
+                      if (!isStarterOrOwned && !req.met) {
                         setQuickSwapNotice({
                           text: isEn
                             ? `Requirements unmet for "${pwName}": ${req.missingLabels.join(' · ')}`
@@ -5403,20 +5635,14 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     }}
                     style={isEquippedInSelected ? { borderColor: '#E6B85C' } : undefined}
                     className={`text-start p-3 rounded-xl border transition-colors flex flex-col justify-between gap-1.5 cursor-pointer ${
-                      !req.met
-                        ? 'bg-[#191015] border-[#EF4444]/30 text-[#94A3B8] opacity-80'
-                        : isEquippedInSelected
-                          ? 'bg-[#182845] text-[#F8FAFC]'
-                          : 'bg-[#0D1526] hover:bg-[#15213A] border-white/10 text-[#CBD5E1]'
+                      isEquippedInSelected
+                        ? 'bg-[#182845] text-[#F8FAFC]'
+                        : 'bg-[#0D1526] hover:bg-[#15213A] border-white/10 text-[#CBD5E1]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-display font-bold text-xs sm:text-sm text-[#F8FAFC] truncate flex items-center gap-1.5">
-                        {!req.met ? (
-                          <Lock className="w-3.5 h-3.5 text-[#EF4444] shrink-0" />
-                        ) : (
-                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: pw.color }} />
-                        )}
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: pw.color }} />
                         <span className="truncate">{pwName}</span>
                       </span>
                       <span
@@ -5428,7 +5654,7 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                     </div>
                     <p className="text-[11px] text-[#94A3B8] line-clamp-1">
                       {!req.met
-                        ? `${isEn ? 'Requires' : 'ينقصك'}: ${req.missingLabels.join(' · ')}`
+                        ? `${trTagline(language, pw.id, pw.tagline)} (${isEn ? 'Birth Skill' : 'فطرية/مملوكة'})`
                         : trTagline(language, pw.id, pw.tagline)}
                     </p>
                     <div className="flex items-center justify-between text-[10px] font-mono-num pt-1 border-t border-white/5">
@@ -5436,18 +5662,14 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
                         {pw.energyCost} {isEn ? 'Mana' : 'مانا'} · {isEn ? 'Range' : 'مدى'} {pw.radius}
                         {isEn ? 'm' : 'م'}
                       </span>
-                      <span className={!req.met ? 'text-[#FCA5A5]' : equippedInIdx >= 0 ? 'text-[#10B981] font-bold' : 'text-[#E6B85C]'}>
-                        {!req.met
+                      <span className={equippedInIdx >= 0 ? 'text-[#10B981] font-bold' : 'text-[#E6B85C]'}>
+                        {equippedInIdx >= 0
                           ? isEn
-                            ? 'Locked'
-                            : 'مقفلة'
-                          : equippedInIdx >= 0
-                            ? isEn
-                              ? `Equipped (Slot ${equippedInIdx + 1})`
-                              : `مجهزة (خانة ${equippedInIdx + 1})`
-                            : isEn
-                              ? 'Click to equip'
-                              : 'اضغط للتجهيز هنا'}
+                            ? `Equipped (Slot ${equippedInIdx + 1})`
+                            : `مجهزة (خانة ${equippedInIdx + 1})`
+                          : isEn
+                            ? 'Click to equip'
+                            : 'اضغط للتجهيز هنا'}
                       </span>
                     </div>
                   </button>
@@ -5510,9 +5732,9 @@ export const ArenaCombatView: React.FC<ArenaCombatViewProps> = ({
         <div
           dir={isEn ? 'ltr' : 'rtl'}
           onPointerDown={(e) => e.stopPropagation()}
-          className="absolute inset-0 z-50 bg-[#050811]/88 flex items-center justify-center p-4"
+          className="absolute inset-0 z-50 bg-[#050811]/88 flex flex-col p-3 sm:p-5 overflow-y-auto overscroll-contain"
         >
-          <div className="w-full max-w-md isekai-panel rounded-2xl border border-rose-500/55 p-5 space-y-3.5 shadow-2xl">
+          <div className="m-auto w-full max-w-md max-h-full landscape-modal-card overflow-y-auto isekai-panel rounded-2xl border border-rose-500/55 p-4 sm:p-5 space-y-3.5 shadow-2xl">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-base sm:text-lg font-black text-white">
                 {deathPenaltyModal.trueResetTriggered

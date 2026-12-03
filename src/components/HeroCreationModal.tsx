@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Check, RotateCcw, Shield, Sparkles, Swords, User } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, RotateCcw, Shield, Sparkles, Swords, User, X } from 'lucide-react';
 import type {
   AppLanguage,
   ArmorStyle,
@@ -8,6 +8,7 @@ import type {
   BasePowerId,
   BodyBuild,
   HeadStyle,
+  MatrixElementId,
   PlayerProfile,
   PowerId,
   StatKey,
@@ -24,15 +25,22 @@ import {
 } from '../data/gameCatalog';
 import { AvatarPreview3D } from './AvatarPreview3D';
 import { trEntity, trStatDef } from '../i18n/translations';
-import { MATRIX_ELEMENTS, type AffinityRollOutcome } from '../data/elementsMatrix';
+import { MATRIX_ELEMENTS, computeForbiddenLotteryChancePct, type AffinityRollOutcome } from '../data/elementsMatrix';
+import { getSoulArchetype, type SoulArchetypeDef } from '../data/soulCatalog';
 import { computeFourBarCapacity } from '../engine/energyCascadeEngine';
 
 interface HeroCreationModalProps {
   open: boolean;
   profile: PlayerProfile;
   language: AppLanguage;
-  onRollAffinity?: (isReroll?: boolean, lckOverride?: number) => { ok: boolean; message: string; outcome?: AffinityRollOutcome };
+  onRollAffinity?: (isReroll?: boolean, lckOverride?: number) => {
+    ok: boolean;
+    message: string;
+    outcome?: AffinityRollOutcome;
+    soulDef?: SoulArchetypeDef;
+  };
   onComplete: (avatar: AvatarConfig, stats: AvatarStats, remainingPoints: number, starterPowerId?: PowerId) => void;
+  onClose?: () => void;
 }
 
 const STARTER_WEAPONS: { id: WeaponId; roleAr: string; roleEn: string }[] = [
@@ -76,12 +84,86 @@ const BASE_ONES: AvatarStats = {
 
 const STARTING_POINTS = 8;
 
-const STARTER_SKILLS: { id: BasePowerId; roleAr: string; roleEn: string }[] = [
-  { id: 'inferno_nova', roleAr: 'انفجار ناري محيطي', roleEn: 'Fire AoE Burst' },
-  { id: 'holy_sanctuary', roleAr: 'شفاء وحماية مباركة', roleEn: 'Healing Sanctuary' },
-  { id: 'thunder_strike', roleAr: 'صاعقة سحرية متسلسلة', roleEn: 'Lightning Chain' },
-  { id: 'shadow_blink', roleAr: 'اندفاع ظل خاطف', roleEn: 'Swift Shadow Dash' },
-];
+interface SuggestedSkillOption {
+  id: BasePowerId;
+  roleAr: string;
+  roleEn: string;
+}
+
+const SUGGESTED_STARTER_SKILLS_BY_ELEMENT: Record<MatrixElementId, SuggestedSkillOption[]> = {
+  fire: [
+    { id: 'inferno_nova', roleAr: 'نار مطابقة · انفجار محيطي', roleEn: 'Innate Match · Fire Burst' },
+    { id: 'meteor_rain', roleAr: 'قصف نيازك نارية', roleEn: 'Meteor Fire Bombard' },
+    { id: 'phoenix_rebirth_flare', roleAr: 'لهب عنقاء شافٍ', roleEn: 'Phoenix Healing Flame' },
+    { id: 'crimson_blood_ritual', roleAr: 'موجة قرمزية هجومية', roleEn: 'Crimson Blood Blast' },
+  ],
+  ice: [
+    { id: 'frost_vortex', roleAr: 'جليد مطابق · إعصار تجميد', roleEn: 'Innate Match · Frost Vortex' },
+    { id: 'chrono_stasis_field', roleAr: 'مجال تجميد وإبطاء', roleEn: 'Stasis Freeze Field' },
+    { id: 'crystal_aegis', roleAr: 'درع بلوري صلب', roleEn: 'Crystal Shield Guard' },
+    { id: 'holy_sanctuary', roleAr: 'هالة تعافٍ وحماية', roleEn: 'Recovery Sanctuary' },
+  ],
+  water: [
+    { id: 'holy_sanctuary', roleAr: 'ماء مطابق · استشفاء متدفق', roleEn: 'Innate Match · Flowing Heal' },
+    { id: 'frost_vortex', roleAr: 'زوبعة برودة وإبطاء', roleEn: 'Chilling Tide Vortex' },
+    { id: 'crystal_aegis', roleAr: 'درع حماية مرن', roleEn: 'Protective Ward' },
+    { id: 'astral_soul_resonance', roleAr: 'رنين استعادة الطاقة', roleEn: 'Astral Energy Flow' },
+  ],
+  lightning: [
+    { id: 'thunder_strike', roleAr: 'برق مطابق · صاعقة متسلسلة', roleEn: 'Innate Match · Chain Bolt' },
+    { id: 'mind_overclock', roleAr: 'تسريع إدراك خاطف', roleEn: 'Hyper Reflex Overclock' },
+    { id: 'heavenly_blade_barrage', roleAr: 'وابل نصال مشحون', roleEn: 'Charged Blade Barrage' },
+    { id: 'shadow_blink', roleAr: 'اندفاعة صاعقة سريعة', roleEn: 'Flash Dash Strike' },
+  ],
+  earth: [
+    { id: 'crystal_aegis', roleAr: 'أرض مطابقة · حصن بلوري', roleEn: 'Innate Match · Stone Aegis' },
+    { id: 'iron_fortress', roleAr: 'صمود أرضي ودفع', roleEn: 'Iron Ground Slam' },
+    { id: 'titan_overdrive', roleAr: 'تضخم جسدي جبّار', roleEn: 'Titan Force Surge' },
+    { id: 'living_thorn_dominion', roleAr: 'انبثاق أشواك أرضية', roleEn: 'Earth Thorn Eruption' },
+  ],
+  wind: [
+    { id: 'shadow_blink', roleAr: 'ريح مطابقة · اندفاع قاطع', roleEn: 'Innate Match · Gale Dash' },
+    { id: 'thunder_strike', roleAr: 'عاصفة رعدية بعيدة', roleEn: 'Storm Strike' },
+    { id: 'heavenly_blade_barrage', roleAr: 'نصال رياح مخترقة', roleEn: 'Piercing Wind Blades' },
+    { id: 'arcane_beam', roleAr: 'طلقات متدفقة عن بُعد', roleEn: 'Focused Gale Shots' },
+  ],
+  light: [
+    { id: 'golden_seraph_judgment', roleAr: 'ضوء محرم · حكم السرافيم', roleEn: 'Innate Match · Seraph Rain' },
+    { id: 'holy_sanctuary', roleAr: 'نور شافٍ وطرد للأعداء', roleEn: 'Sacred Heal & Push' },
+    { id: 'astral_soul_resonance', roleAr: 'هالة طهر وشحن روح', roleEn: 'Pure Soul Resonance' },
+    { id: 'crystal_aegis', roleAr: 'درع نوراني عاكس', roleEn: 'Radiant Guard Shield' },
+  ],
+  darkness: [
+    { id: 'dark_eclipse_slash', roleAr: 'ظلام محرم · شق الكسوف', roleEn: 'Innate Match · Eclipse Dash' },
+    { id: 'soul_tempest', roleAr: 'دوامة هاوية روحية', roleEn: 'Abyss Soul Tempest' },
+    { id: 'shadow_blink', roleAr: 'اختراق ظلي فوري', roleEn: 'Shadow Blink Strike' },
+    { id: 'crimson_blood_ritual', roleAr: 'نزف ظلام وسرقة حياة', roleEn: 'Abyss Leech Ritual' },
+  ],
+  space: [
+    { id: 'void_singularity', roleAr: 'فراغ محرم · ثقب الجاذبية', roleEn: 'Innate Match · Void Pull' },
+    { id: 'arcane_beam', roleAr: 'أشعة فراغية بعيدة', roleEn: 'Void Focus Beam' },
+    { id: 'shadow_blink', roleAr: 'طي مسافة خاطف', roleEn: 'Spatial Warp Strike' },
+    { id: 'soul_tempest', roleAr: 'تمزق بُعدي محيطي', roleEn: 'Dimensional Rupture' },
+  ],
+  time: [
+    { id: 'chrono_stasis_field', roleAr: 'زمن محرم · تجميد الساعة', roleEn: 'Innate Match · Chrono Stasis' },
+    { id: 'mind_overclock', roleAr: 'إبطاء الزمن حولك 32%', roleEn: 'Time Dilation Field' },
+    { id: 'astral_soul_resonance', roleAr: 'تسريع تعافي الموارد', roleEn: 'Temporal Flow Restore' },
+    { id: 'arcane_beam', roleAr: 'رشقات زمنية دقيقة', roleEn: 'Chrono Precision Bolt' },
+  ],
+  wood: [
+    { id: 'living_thorn_dominion', roleAr: 'خشب محرم · سيادة الأشواك', roleEn: 'Innate Match · Living Thorns' },
+    { id: 'holy_sanctuary', roleAr: 'تجدد حيوي طبيعي', roleEn: 'Vitality Bloom Heal' },
+    { id: 'crystal_aegis', roleAr: 'درع جذور حيّة', roleEn: 'Living Bark Shield' },
+    { id: 'titan_overdrive', roleAr: 'اندفاعة نمو هائلة', roleEn: 'Wild Growth Surge' },
+  ],
+  metal: [
+    { id: 'heavenly_blade_barrage', roleAr: 'معدن محرم · وابل السيوف', roleEn: 'Innate Match · Steel Blades' },
+    { id: 'iron_fortress', roleAr: 'حصن الفولاذ المنيع', roleEn: 'Steel Fortress Guard' },
+    { id: 'titan_overdrive', roleAr: 'بأس معدن قاطع', roleEn: 'Tempered Might Surge' },
+    { id: 'dark_eclipse_slash', roleAr: 'ضربة نصل قاطعة', roleEn: 'Absolute Edge Slash' },
+  ],
+};
 
 export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
   open,
@@ -89,8 +171,16 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
   language,
   onRollAffinity,
   onComplete,
+  onClose,
 }) => {
   const isEn = language === 'en';
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const suggestedSkills = useMemo(
+    () => SUGGESTED_STARTER_SKILLS_BY_ELEMENT[profile.innateElement] || SUGGESTED_STARTER_SKILLS_BY_ELEMENT.fire,
+    [profile.innateElement]
+  );
+
   const [name, setName] = useState(profile.avatar.name || (isEn ? 'Wanderer' : 'الرحّال'));
   const [build, setBuild] = useState<BodyBuild>(profile.avatar.build || 'balanced');
   const [headStyle, setHeadStyle] = useState<HeadStyle>(profile.avatar.headStyle || 'spiky_hair');
@@ -99,9 +189,41 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
   const [primaryColor, setPrimaryColor] = useState(profile.avatar.primaryColor || DEFAULT_AVATAR.primaryColor);
   const [accentColor, setAccentColor] = useState(profile.avatar.accentColor || DEFAULT_AVATAR.accentColor);
   const [weaponId, setWeaponId] = useState<WeaponId>(profile.avatar.weaponId || 'vanguard_sword');
-  const [starterPowerId, setStarterPowerId] = useState<BasePowerId>('inferno_nova');
+  const [starterPowerId, setStarterPowerId] = useState<BasePowerId>(suggestedSkills[0].id);
   const [stats, setStats] = useState<AvatarStats>({ ...BASE_ONES });
   const [pointsLeft, setPointsLeft] = useState<number>(STARTING_POINTS);
+
+  // Sync suggested #1 starter skill whenever innateElement rolls/changes
+  useEffect(() => {
+    setStarterPowerId(suggestedSkills[0].id);
+  }, [suggestedSkills]);
+
+  // Support Escape close when onClose is provided
+  useEffect(() => {
+    if (!open || !onCloseRef.current) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current?.();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [open]);
+
+  // Reset local form state cleanly when switching/creating a new character slot
+  useEffect(() => {
+    setName(profile.avatar.name || (isEn ? 'Wanderer' : 'الرحّال'));
+    setBuild(profile.avatar.build || 'balanced');
+    setHeadStyle(profile.avatar.headStyle || 'spiky_hair');
+    setArmorStyle(profile.avatar.armorStyle || 'tunic');
+    setSkinTone(profile.avatar.skinTone || SKIN_TONES[0].color);
+    setPrimaryColor(profile.avatar.primaryColor || DEFAULT_AVATAR.primaryColor);
+    setAccentColor(profile.avatar.accentColor || DEFAULT_AVATAR.accentColor);
+    setWeaponId(profile.avatar.weaponId || 'vanguard_sword');
+    setStats({ ...BASE_ONES });
+    setPointsLeft(STARTING_POINTS);
+  }, [profile.accountId, open]);
 
   const draftAvatar: AvatarConfig = useMemo(
     () => ({
@@ -121,8 +243,11 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
   );
 
   const previewStats = useMemo(
-    () => computeFighterDerivedStats(draftAvatar, 1),
-    [draftAvatar]
+    () =>
+      computeFighterDerivedStats(draftAvatar, 1, undefined, undefined, undefined, {
+        soulArchetypeId: profile.soulArchetypeId,
+      }),
+    [draftAvatar, profile.soulArchetypeId]
   );
 
   const fourBars = useMemo(
@@ -132,8 +257,9 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
         bodyLevels: profile.martialBodyLevels,
         unlockedMentalSkills: profile.unlockedMentalSkills,
         mentalSkillLevels: profile.mentalSkillLevels,
+        soulArchetypeId: profile.soulArchetypeId,
       }),
-    [stats, profile.martialBodyLevels, profile.unlockedMentalSkills, profile.mentalSkillLevels]
+    [stats, profile.martialBodyLevels, profile.unlockedMentalSkills, profile.mentalSkillLevels, profile.soulArchetypeId]
   );
 
   if (!open) return null;
@@ -156,41 +282,55 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
 
   const innateDef = MATRIX_ELEMENTS[profile.innateElement];
   const weakDef = MATRIX_ELEMENTS[profile.weakElement];
+  const soulDef = getSoulArchetype(profile.soulArchetypeId);
+  const forbOddsPct = computeForbiddenLotteryChancePct(stats.lck, profile.soulArchetypeId);
 
   return (
     <div
       dir={isEn ? 'ltr' : 'rtl'}
-      className="fixed inset-0 z-[60] bg-[#040812]/95 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-[60] bg-[#040812]/95 backdrop-blur-md flex flex-col p-2.5 sm:p-5 overflow-y-auto overscroll-contain"
     >
-      <div className="my-auto w-full max-w-5xl isekai-panel rounded-2xl border border-[#E6B85C]/40 overflow-hidden shadow-2xl">
+      <div className="m-auto w-full max-w-5xl max-h-full landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#E6B85C]/40 overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#0A1120] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#E6B85C]/15 border border-[#E6B85C]/40 flex items-center justify-center text-[#E6B85C]">
+        <div className="landscape-modal-header px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#0A1120] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#E6B85C]/15 border border-[#E6B85C]/40 flex items-center justify-center text-[#E6B85C] shrink-0">
               <User className="w-5 h-5" />
             </div>
-            <div>
-              <h1 className="font-display text-base sm:text-xl font-extrabold text-[#F8FAFC]">
+            <div className="min-w-0">
+              <h1 className="font-display text-sm sm:text-xl font-extrabold text-[#F8FAFC] truncate">
                 {isEn ? 'Awaken Your Hero — Character Creation' : 'تأسيس بطلك — بداية الرحلة في قارة إيثيريا'}
               </h1>
-              <p className="text-[11px] sm:text-xs text-[#94A3B8]">
+              <p className="landscape-modal-subtitle text-[11px] sm:text-xs text-[#94A3B8]">
                 {isEn
-                  ? 'All 8 base attributes start at 1 (uncapped). Shape your appearance, roll elemental affinity, and allocate 8 points.'
-                  : 'تبدأ جميع السمات الثماني من (1) بلا سقف أقصى. اختر المظهر واسحب سمتك العنصرية ووزّع نقاطك الثماني.'}
+                  ? 'All 8 base attributes start at 1 (uncapped). Shape your appearance, roll random Soul & Affinity, and allocate 8 points.'
+                  : 'تبدأ جميع السمات الثماني من (1) بلا سقف أقصى. اختر المظهر واسحب قرعة الروح والعنصر ووزّع نقاطك الثماني.'}
               </p>
             </div>
           </div>
-          <div className="px-3 py-1 rounded-lg bg-[#0F172A] border border-[#38BDF8]/40 text-xs font-bold text-[#38BDF8] tabular-nums whitespace-nowrap shrink-0">
-            {isEn ? `Points Left: ${pointsLeft}` : `النقاط المتاحة: ${pointsLeft}`}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="min-h-[40px] px-3 flex items-center rounded-lg bg-[#0F172A] border border-[#38BDF8]/40 text-xs font-bold text-[#38BDF8] tabular-nums whitespace-nowrap shrink-0">
+              {isEn ? `Points Left: ${pointsLeft}` : `النقاط المتاحة: ${pointsLeft}`}
+            </div>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={isEn ? 'Close' : 'رجوع'}
+                className="w-10 h-10 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-[#CBD5E1] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 
         {/* Body Split */}
-        <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 max-h-[82dvh] overflow-y-auto">
+        <div className="landscape-modal-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 landscape-split-12 gap-5">
           {/* Left: Live 3D Avatar + Derived 4-Bar Combat Preview */}
-          <div className="lg:col-span-4 space-y-3">
+          <div className="lg:col-span-4 landscape-span-4 space-y-3">
             <div className="bg-[#080D19] border border-white/10 rounded-xl p-3 flex flex-col items-center">
-              <div className="w-full h-56 sm:h-64 rounded-lg overflow-hidden bg-[#050912]">
+              <div className="w-full h-56 sm:h-64 landscape-preview-box rounded-lg overflow-hidden bg-[#050912]">
                 <AvatarPreview3D
                   avatar={draftAvatar}
                   quality={profile.quality}
@@ -223,11 +363,11 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
                 <span className="font-mono-num font-bold text-[#F87171] tabular-nums">{previewStats.attackDamage}</span>
               </div>
 
-              {/* Innate Affinity Awakening Card */}
+              {/* Random Birth Soul Archetype & 12-Element Affinity Card */}
               <div className="w-full mt-2.5 p-2.5 rounded-xl bg-[#0B1222] border border-[#E6B85C]/30 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-[#E6B85C]">
-                    {isEn ? '12-Element Affinity' : 'السمة العنصرية الفطرية'}
+                    {isEn ? 'Random Soul & 12-Element Birth' : 'قرعة الروح والسمة الفطرية'}
                   </span>
                   {onRollAffinity && (
                     <button
@@ -236,11 +376,26 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
                       className="px-2.5 py-1 rounded-lg bg-[#E6B85C]/20 hover:bg-[#E6B85C]/35 border border-[#E6B85C]/50 text-[11px] font-black text-[#FDE68A] cursor-pointer whitespace-nowrap"
                     >
                       {profile.hasRolledAffinity
-                        ? isEn ? 'Re-roll' : 'إعادة سحب'
-                        : isEn ? 'Roll (LCK)' : 'سحب (LCK)'}
+                        ? isEn ? 'Re-roll Fate' : 'إعادة القرعة'
+                        : isEn ? 'Roll Fate' : 'سحب القرعة'}
                     </button>
                   )}
                 </div>
+
+                {/* Birth Soul Readout */}
+                <div
+                  className="p-2 rounded-lg bg-[#080D1B] border text-[11px] space-y-0.5"
+                  style={{ borderColor: `${soulDef.color}55` }}
+                >
+                  <div className="flex items-center justify-between gap-1 font-bold" style={{ color: soulDef.glowColor }}>
+                    <span className="truncate">{isEn ? soulDef.nameEn : soulDef.nameAr}</span>
+                    <span className="text-[10px] uppercase font-mono opacity-85 shrink-0">{soulDef.rarity}</span>
+                  </div>
+                  <div className="text-[10px] text-[#94A3B8] leading-snug">
+                    {isEn ? soulDef.shortDescEn : soulDef.shortDescAr}
+                  </div>
+                </div>
+
                 {profile.hasRolledAffinity ? (
                   <div className="flex items-center justify-between text-[11px] gap-2">
                     <span className="font-bold text-emerald-300">
@@ -253,8 +408,8 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
                 ) : (
                   <p className="text-[11px] text-[#94A3B8]">
                     {isEn
-                      ? 'Roll your innate element before entering Etheria (free roll on confirmation).'
-                      : 'اسحب عنصرك الفطري الآن أو سيتم إيقاظه تلقائياً عند التأكيد.'}
+                      ? `Pure random roll (Forbidden birth odds: ${forbOddsPct}%). Auto-rolls on confirmation.`
+                      : `قرعة عشوائية 100% (فرصة سمة محرّمة: ${forbOddsPct}%) — تُسحب تلقائياً عند التأكيد.`}
                   </p>
                 )}
               </div>
@@ -268,9 +423,9 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
           </div>
 
           {/* Right: Name, Appearance, Weapon, and Base-1 Stat Allocator */}
-          <div className="lg:col-span-8 space-y-4">
+          <div className="lg:col-span-8 landscape-span-8 space-y-4">
             {/* Name & Build */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 landscape-grid-2 gap-3">
               <div className="bg-[#0B1222] border border-white/10 rounded-xl p-3 space-y-1.5">
                 <label className="text-xs font-bold text-[#CBD5E1] block">
                   {isEn ? 'Hero Name' : 'اسم البطل'}
@@ -433,12 +588,24 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
             </div>
 
             <div className="bg-[#0B1222] border border-white/10 rounded-xl p-3 space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#38BDF8]">
-                <Sparkles className="w-4 h-4" />
-                <span>{isEn ? 'Starter Active Skill (Slot 1)' : 'مهارة البداية الأولى (الخانة 1)'}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#38BDF8]">
+                <span className="flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isEn
+                      ? 'Element-Suggested Starter Skills (Slot 1)'
+                      : 'مهارات البداية المقترحة حسب عنصرك الفطري (الخانة 1)'}
+                  </span>
+                </span>
+                <span
+                  className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#070B14] border"
+                  style={{ borderColor: `${innateDef.color}55`, color: innateDef.glowColor }}
+                >
+                  {isEn ? `Tuned to ${innateDef.nameEn}` : `متناغمة مع ${innateDef.nameAr}`}
+                </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {STARTER_SKILLS.map((sk) => {
+                {suggestedSkills.map((sk, idx) => {
                   const pDef = POWERS[sk.id];
                   const active = starterPowerId === sk.id;
                   return (
@@ -452,10 +619,17 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
                           : 'bg-[#070B14] border-white/10 text-[#94A3B8] hover:border-white/25'
                       }`}
                     >
-                      <div className="text-xs font-bold truncate" style={{ color: active ? pDef.color : undefined }}>
-                        {trEntity(language, sk.id, pDef.name)}
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="text-xs font-bold truncate" style={{ color: active ? pDef.color : undefined }}>
+                          {trEntity(language, sk.id, pDef.name)}
+                        </div>
+                        {idx === 0 && (
+                          <span className="text-[9px] font-black px-1 rounded bg-[#E6B85C]/20 text-[#FDE68A] shrink-0">
+                            ★
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[10px] opacity-80 truncate mt-0.5">
+                      <div className="text-[10px] opacity-85 truncate mt-0.5">
                         {isEn ? sk.roleEn : sk.roleAr}
                       </div>
                     </button>
@@ -502,18 +676,18 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
                           type="button"
                           disabled={val <= 1}
                           onClick={() => adjustStat(def.key, -1)}
-                          className="w-6 h-6 rounded bg-[#162034] hover:bg-[#22314F] disabled:opacity-35 text-xs font-bold text-[#F8FAFC] cursor-pointer"
+                          className="w-8 h-8 rounded-md bg-[#162034] hover:bg-[#22314F] disabled:opacity-35 text-sm font-bold text-[#F8FAFC] flex items-center justify-center cursor-pointer"
                         >
                           -
                         </button>
-                        <span className="w-6 text-center font-mono-num text-sm font-extrabold text-[#E6B85C] tabular-nums">
+                        <span className="w-7 text-center font-mono-num text-sm font-extrabold text-[#E6B85C] tabular-nums">
                           {val}
                         </span>
                         <button
                           type="button"
                           disabled={pointsLeft <= 0}
                           onClick={() => adjustStat(def.key, 1)}
-                          className="w-6 h-6 rounded bg-[#162034] hover:bg-[#22314F] disabled:opacity-35 text-xs font-bold text-[#38BDF8] cursor-pointer"
+                          className="w-8 h-8 rounded-md bg-[#162034] hover:bg-[#22314F] disabled:opacity-35 text-sm font-bold text-[#38BDF8] flex items-center justify-center cursor-pointer"
                         >
                           +
                         </button>
@@ -527,7 +701,7 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-4 sm:px-6 py-3.5 border-t border-white/10 bg-[#0A1120] flex flex-wrap items-center justify-between gap-3">
+        <div className="landscape-modal-footer px-4 sm:px-6 py-3.5 border-t border-white/10 bg-[#0A1120] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <Shield className="w-4 h-4 text-[#10B981] shrink-0" />
             <span>
@@ -543,7 +717,7 @@ export const HeroCreationModal: React.FC<HeroCreationModalProps> = ({
           <button
             type="button"
             onClick={handleSubmit}
-            className="system-btn-primary px-5 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            className="system-btn-primary min-h-[42px] px-5 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Check className="w-4 h-4" />
             <span>{isEn ? 'Confirm Hero & Begin' : 'تأكيد الهوية وبداية الرحلة'}</span>

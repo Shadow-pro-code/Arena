@@ -236,14 +236,14 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
               <button
                 type="button"
                 onClick={() => showToast(onBuyGuildMarks('small').message)}
-                className="px-2.5 py-2 rounded-xl bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-[#6EE7B7] font-black whitespace-nowrap cursor-pointer"
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-[#6EE7B7] font-black whitespace-nowrap cursor-pointer"
               >
                 {isEn ? '+5 Marks (150G)' : '+5 وسام (150G)'}
               </button>
               <button
                 type="button"
                 onClick={() => showToast(onBuyGuildMarks('large').message)}
-                className="px-2.5 py-2 rounded-xl bg-[#10B981]/20 hover:bg-[#10B981]/30 border border-[#10B981]/50 text-[#A7F3D0] font-black whitespace-nowrap cursor-pointer"
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-[#10B981]/20 hover:bg-[#10B981]/30 border border-[#10B981]/50 text-[#A7F3D0] font-black whitespace-nowrap cursor-pointer"
               >
                 {isEn ? '+20 Marks (550G)' : '+20 وسام (550G)'}
               </button>
@@ -275,7 +275,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#38BDF8] text-[#06101E]'
                     : 'bg-[#0C1426] text-[#CBD5E1] border border-white/10 hover:bg-white/10'
@@ -295,7 +295,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setRoleFilter(f.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   roleFilter === f.id
                     ? 'bg-[#E6B85C] text-[#080C16]'
                     : 'bg-white/5 text-[#94A3B8] hover:text-white'
@@ -979,16 +979,16 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                     showToast(
                       ok
                         ? isEn
-                          ? 'Purchased Warrior Supply Chest (-260G)!'
-                          : 'تم شراء صندوق المحارب الذهبي (-260 ذهب)!'
+                          ? 'Purchased Warrior Supply Chest (-480G)!'
+                          : 'تم شراء صندوق المحارب الذهبي (-480 ذهب)!'
                         : isEn
-                        ? 'Need 260 Gold to buy this chest.'
-                        : 'تحتاج إلى 260 ذهب لشراء الصندوق.'
+                        ? 'Need 480 Gold to buy this chest.'
+                        : 'تحتاج إلى 480 ذهب لشراء الصندوق.'
                     );
                   }}
                   className="flex-1 py-2 px-3 rounded-lg bg-[#E6B85C] text-[#06101E] text-xs font-black"
                 >
-                  {isEn ? 'Buy (260G)' : 'شراء (260 ذهب)'}
+                  {isEn ? 'Buy (480G)' : 'شراء (480 ذهب)'}
                 </button>
                 <button
                   type="button"
@@ -1032,16 +1032,16 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                     showToast(
                       ok
                         ? isEn
-                          ? 'Purchased Mythic Sovereign Chest (-18 💎)!'
-                          : 'تم شراء الصندوق الأسطوري الملكي (-18 جوهرة)!'
+                          ? 'Purchased Mythic Sovereign Chest (-45 💎)!'
+                          : 'تم شراء الصندوق الأسطوري الملكي (-45 جوهرة)!'
                         : isEn
-                        ? 'Need 18 Gems to buy this chest.'
-                        : 'تحتاج إلى 18 جوهرة لشراء الصندوق.'
+                        ? 'Need 45 Gems to buy this chest.'
+                        : 'تحتاج إلى 45 جوهرة لشراء الصندوق.'
                     );
                   }}
                   className="flex-1 py-2 px-3 rounded-lg bg-[#A855F7] text-white text-xs font-black"
                 >
-                  {isEn ? 'Buy (18 💎)' : 'شراء (18 جوهرة)'}
+                  {isEn ? 'Buy (45 💎)' : 'شراء (45 جوهرة)'}
                 </button>
                 <button
                   type="button"

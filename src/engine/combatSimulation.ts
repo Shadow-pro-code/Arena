@@ -13,6 +13,7 @@ import type {
   CompanionUnlockKind,
   ConsumableId,
   CustomSkillDef,
+  DimensionExplorerSnapshot,
   DisplaySettings,
   DungeonDifficulty,
   DungeonId,
@@ -48,6 +49,7 @@ import type {
   MartialComboSlot,
   MatrixElementId,
   MentalSkillId,
+  SoulArchetypeId,
   ZoneDeathRule,
 } from '../types/game';
 import {
@@ -57,9 +59,12 @@ import {
   mapSkillElementToMatrix,
   matrixToSkillElement,
 } from '../data/elementsMatrix';
+import { getEtheriaClockSnapshot, resolveWorldTimePhase } from './worldClock';
+import { getSoulArchetype } from '../data/soulCatalog';
 import {
   PARALYSIS_DURATION_SEC,
   SOUL_PASSIVE_REGEN_PER_SEC,
+  computeFourBarCapacity,
   executeForbiddenConversion,
   spendResourceWithCascade,
   type ForbiddenConversionMode,
@@ -407,9 +412,9 @@ export interface HudSnapshot {
   maxSoul: number;
   bloodDrainingWarning: boolean;
   paralysisSeconds: number;
-  innateElement: BaseElementId;
+  innateElement: MatrixElementId;
   innateElements: MatrixElementId[];
-  weakElement: BaseElementId;
+  weakElement: MatrixElementId;
   manaBreathingActive: boolean;
   canManaBreathing: boolean;
   eyeOfTruthActive: boolean;
@@ -504,9 +509,9 @@ export interface CombatInitOptions {
   localP2Avatar?: AvatarConfig;
   onlineSelfId?: string;
   // V0.008 Init Options & Callbacks
-  innateElement?: BaseElementId;
+  innateElement?: MatrixElementId;
   innateElements?: MatrixElementId[];
-  weakElement?: BaseElementId;
+  weakElement?: MatrixElementId;
   unlockedForbiddenElements?: ForbiddenElementId[];
   unlockedMentalSkills?: MentalSkillId[];
   mentalSkillLevels?: Partial<Record<MentalSkillId, number>>;
@@ -516,9 +521,11 @@ export interface CombatInitOptions {
   martialBodyLevels?: Partial<Record<BodyPartId, number>>;
   customMartialCombos?: MartialComboSlot[];
   equippedMartialSlotIds?: [string, string, string];
+  soulArchetypeId?: SoulArchetypeId;
   soulEnergy?: number;
   lastSparkWarning?: boolean;
   onSyncSoul?: (nextSoul: number) => void;
+  onSoulFreezeTriggered?: () => void;
   onDeathPenalty?: (rule: ZoneDeathRule) => DeathPenaltyResult;
   onToggleManaBreathing?: (active: boolean) => void;
   onToggleEyeOfTruth?: (active: boolean) => void;
@@ -708,9 +715,9 @@ export class CombatSimulation {
   } | null = null;
   private roundResetTimer: ReturnType<typeof setTimeout> | null = null;
   // V0.008 Combat State
-  private innateElement: BaseElementId = 'fire';
+  private innateElement: MatrixElementId = 'fire';
   private innateElements: MatrixElementId[] = ['fire'];
-  private weakElement: BaseElementId = 'ice';
+  private weakElement: MatrixElementId = 'ice';
   private activeCombatDeckId = 'deck_1';
   private luckySurvivesTriggered = 0;
   private unlockedForbiddenElements: ForbiddenElementId[] = [];
@@ -727,11 +734,15 @@ export class CombatSimulation {
     DEFAULT_MARTIAL_COMBOS[2].id,
   ];
   public activeStanceIndex: 0 | 1 | 2 = 0;
+  private soulArchetypeId?: SoulArchetypeId;
+  private immortalAnchorUsed = false;
+  private soulFreezeTriggeredInMatch = false;
   private soulSyncAccum = 0;
   private sensoryAlertTimer = 0;
   private sensoryNoteText = '';
   private lastSparkWarning = false;
   private lastDeathPenaltyResult: DeathPenaltyResult | null = null;
+  private dimensionExplorers: DimensionExplorerSnapshot[] = [];
 
   constructor(opts: CombatInitOptions) {
     this.opts = opts;
@@ -802,6 +813,7 @@ export class CombatSimulation {
         this.activeStanceIndex = sIdx;
       }
     }
+    this.soulArchetypeId = opts.soulArchetypeId;
     this.lastSparkWarning = Boolean(opts.lastSparkWarning);
     if (opts.initialDiscoveredRegions) {
       opts.initialDiscoveredRegions.forEach((id) => this.discoveredRegions.add(id));
@@ -833,17 +845,11 @@ export class CombatSimulation {
       treasure_compass: (this.localBagItems.treasure_compass || 0) + (this.localSpatialItems.treasure_compass || 0) || (opts.consumables?.treasure_compass ?? 0),
       scroll_tp_random: (this.localBagItems.scroll_tp_random || 0) + (this.localSpatialItems.scroll_tp_random || 0) || (opts.consumables?.scroll_tp_random ?? 0),
       scroll_tp_targeted: (this.localBagItems.scroll_tp_targeted || 0) + (this.localSpatialItems.scroll_tp_targeted || 0) || (opts.consumables?.scroll_tp_targeted ?? 0),
+      soul_elixir: (this.localBagItems.soul_elixir || 0) + (this.localSpatialItems.soul_elixir || 0) || (opts.consumables?.soul_elixir ?? 0),
+      phoenix_soul_crystal: (this.localBagItems.phoenix_soul_crystal || 0) + (this.localSpatialItems.phoenix_soul_crystal || 0) || (opts.consumables?.phoenix_soul_crystal ?? 0),
     };
 
-    try {
-      const savedHourRaw = window.localStorage.getItem('etheria_world_time_v8');
-      const savedHour = savedHourRaw ? Number(savedHourRaw) : NaN;
-      if (Number.isFinite(savedHour) && savedHour >= 0 && savedHour < 24) {
-        this.worldTimeHour = savedHour;
-      }
-    } catch {
-      // Ignore storage access errors in headless tests
-    }
+    this.worldTimeHour = getEtheriaClockSnapshot().worldTimeHour;
 
     if (this.mode === 'world_explore') {
       this.chunkStreamer = new ChunkWorldStreamer(OVERWORLD_MAP, opts.initialExploredChunks || ['0,0']);
@@ -899,6 +905,7 @@ export class CombatSimulation {
             unlockedMentalSkills: this.unlockedMentalSkills,
             mentalSkillLevels: this.mentalSkillLevels,
             manaBreathingActive: this.manaBreathingActive,
+            soulArchetypeId: this.soulArchetypeId,
           }
         : undefined
     );
@@ -1164,7 +1171,13 @@ export class CombatSimulation {
     const sample = sampleAtlasPoint(x, z);
     const sp = pickOverworldSpecies(x, z, sample.biomeId, sample.realmId, archetype, this.idCounter);
     const en = this.language === 'en';
-    const scaledHp = Math.round(def.maxHp * (sp.hpMult || 1));
+    const dist = Math.hypot(x, z);
+    const isNoviceRing = dist <= 165 && !def.isBoss;
+    const level = isNoviceRing
+      ? Math.max(1, Math.min(4, 1 + Math.floor(Math.max(0, dist - 82) / 26)))
+      : Math.min(65, Math.max(def.isBoss ? 18 : 3, Math.round((def.tier || 1) * 3 + dist / 185)));
+    const hpTierFactor = isNoviceRing ? 0.58 + level * 0.12 : sp.hpMult || 1;
+    const scaledHp = Math.max(45, Math.round(def.maxHp * hpTierFactor));
 
     this.monsters.push({
       id: this.nextId('wmon'),
@@ -1174,8 +1187,15 @@ export class CombatSimulation {
       scaleMult: sp.scaleMult,
       customBodyColor: sp.bodyColor,
       customAccentColor: sp.accentColor,
-      dmgMult: sp.dmgMult,
-      name: en ? `[${sp.rank}] ${sp.nameEn}` : `[${sp.rank}] ${sp.nameAr}`,
+      dmgMult: isNoviceRing ? 0.72 + level * 0.06 : sp.dmgMult,
+      name: isNoviceRing
+        ? en
+          ? sp.nameEn
+          : sp.nameAr
+        : en
+          ? `[${sp.rank}] ${sp.nameEn}`
+          : `[${sp.rank}] ${sp.nameAr}`,
+      level,
       x,
       y: this.getTerrainHeight(x, z),
       z,
@@ -1254,6 +1274,53 @@ export class CombatSimulation {
     fighter.stamina = res.nextState.stamina;
     fighter.energy = res.nextState.mana;
     fighter.soul = res.nextState.soul;
+
+    if (kind === 'soul' && isP1 && fighter.soul <= 0.0001) {
+      if (this.unlockedMentalSkills.includes('soul_immortal_anchor') && !this.immortalAnchorUsed) {
+        this.immortalAnchorUsed = true;
+        fighter.soul = Math.max(0.5, Number((fighter.maxSoul * 0.28).toFixed(2)));
+        this.opts.onSyncSoul?.(fighter.soul);
+        audioSynth.playAchievementUnlock();
+        this.rings.push({
+          x: fighter.x,
+          y: fighter.y + 0.16,
+          z: fighter.z,
+          radius: 0.5,
+          maxRadius: 5.5,
+          color: '#FDE047',
+          alpha: 0.98,
+          life: 0.6,
+          maxLife: 0.6,
+          growSpeed: 12,
+        });
+        this.spawnFloatingText(
+          fighter.x,
+          fighter.y + 2.9,
+          fighter.z,
+          this.language === 'en' ? 'Immortal Soul Anchor! +28% Soul' : 'مرساة الروح الخالدة! +28% روح',
+          '#FDE047',
+          1.3
+        );
+      } else {
+        const soulDef = getSoulArchetype(this.soulArchetypeId);
+        const canBypassFreeze =
+          Boolean(soulDef.immuneToSoulFreeze) ||
+          this.unlockedMentalSkills.includes('soul_active_recovery');
+        if (!canBypassFreeze && !this.soulFreezeTriggeredInMatch) {
+          this.soulFreezeTriggeredInMatch = true;
+          this.opts.onSyncSoul?.(0);
+          this.showBanner(
+            this.language === 'en'
+              ? 'Soul Exhausted (0)! Entering 27-Hour Soul Recovery Stasis until 100%...'
+              : 'نفدت الروح تماماً (0)! دخول تجمد الاستعادة لـ 27 ساعة حتى تعود 100%...',
+            3.0
+          );
+          window.setTimeout(() => {
+            this.opts.onSoulFreezeTriggered?.();
+          }, 320);
+        }
+      }
+    }
 
     if (kind === 'stamina') {
       fighter.staminaRegenDelayTimer = WORLD_MANA_STAMINA_LAWS.staminaRegenDelaySec;
@@ -1397,6 +1464,10 @@ export class CombatSimulation {
 
   public zoomCamera(delta: number) {
     this.camZoom = Math.max(0.65, Math.min(1.5, this.camZoom + delta));
+  }
+
+  public syncDimensionExplorers(explorers: DimensionExplorerSnapshot[], selfId?: string) {
+    this.dimensionExplorers = explorers.filter((ex) => ex && ex.id !== selfId);
   }
 
   public syncOnlineFighters(remoteSnapshots: OnlineFighterSnapshot[]) {
@@ -2371,6 +2442,8 @@ export class CombatSimulation {
       'treasure_compass',
       'scroll_tp_random',
       'scroll_tp_targeted',
+      'soul_elixir',
+      'phoenix_soul_crystal',
     ];
     for (const k of keys) {
       this.localConsumables[k] = (this.localBagItems[k] || 0) + (this.localSpatialItems[k] || 0);
@@ -3022,6 +3095,32 @@ export class CombatSimulation {
           : 'تم تفعيل اللفافة المحدّدة: عودة فورية آمنة للملاذ الآمن + درع 3ث!',
         2.6
       );
+    } else if (id === 'soul_elixir') {
+      p1.soul = Math.min(p1.maxSoul, Number((p1.soul + 1.5).toFixed(2)));
+      this.opts.onSyncSoul?.(p1.soul);
+      audioSynth.playReward();
+      this.spawnFloatingText(
+        p1.x,
+        p1.y + 2.6,
+        p1.z,
+        en ? '+1.5 Pure Soul!' : '+1.5 روح نقية!',
+        def.color,
+        1.25
+      );
+    } else if (id === 'phoenix_soul_crystal') {
+      p1.soul = p1.maxSoul;
+      p1.hp = Math.min(p1.maxHp, p1.hp + Math.round(p1.maxHp * 0.25));
+      p1.energy = Math.min(p1.maxEnergy, p1.energy + Math.round(p1.maxEnergy * 0.25));
+      this.opts.onSyncSoul?.(p1.soul);
+      audioSynth.playAchievementUnlock();
+      this.spawnFloatingText(
+        p1.x,
+        p1.y + 2.8,
+        p1.z,
+        en ? '100% Soul Restored!' : 'استعادة الروح 100%!',
+        def.color,
+        1.32
+      );
     }
 
     this.spawnBurst(p1.x, p1.y + 1.1, p1.z, def.color, 14);
@@ -3080,7 +3179,9 @@ export class CombatSimulation {
       this.innateElement,
       this.weakElement,
       this.unlockedForbiddenElements,
-      this.unlockedMentalSkills
+      this.unlockedMentalSkills,
+      this.innateElements,
+      this.soulArchetypeId
     );
 
     if (affinityMod.relation === 'forbidden_law_of_death') {
@@ -3221,9 +3322,9 @@ export class CombatSimulation {
       }
     } else {
       audioSynth.playSwing(
-        weapon.id === 'shadow_daggers' || weapon.id === 'crimson_wand'
+        weapon.id === 'shadow_daggers' || weapon.id === 'chrono_twinblades' || weapon.id === 'crimson_wand' || weapon.id === 'eclipse_catalyst'
           ? 1.45
-          : weapon.id === 'storm_hammer' || weapon.id === 'aegis_greatshield'
+          : weapon.id === 'storm_hammer' || weapon.id === 'aegis_greatshield' || weapon.id === 'abyssal_greatsword' || weapon.id === 'immortal_prism_shield'
             ? 0.72
             : 1.0
       );
@@ -3236,13 +3337,13 @@ export class CombatSimulation {
       const speed =
         weapon.id === 'solar_bow'
           ? 23
-          : weapon.id === 'crimson_wand'
+          : weapon.id === 'crimson_wand' || weapon.id === 'eclipse_catalyst'
             ? 24
-            : weapon.id === 'arcane_tome'
-              ? 17
-              : 16;
+            : weapon.id === 'arcane_tome' || weapon.id === 'astral_grimoire'
+              ? 18
+              : 17;
 
-      if (weapon.id === 'arcane_tome') {
+      if (weapon.id === 'arcane_tome' || weapon.id === 'astral_grimoire') {
         [-0.12, 0.12].forEach((offset) => {
           const a = fighter.yaw + offset;
           this.projectiles.push({
@@ -3283,7 +3384,11 @@ export class CombatSimulation {
           damage: dmg,
           knockback: weapon.knockback * fighter.statsDerived.knockbackMult,
           life: 1.45,
-          homing: weapon.id === 'void_staff' || weapon.id === 'astral_censer',
+          homing:
+            weapon.id === 'void_staff' ||
+            weapon.id === 'astral_censer' ||
+            weapon.id === 'eclipse_catalyst' ||
+            weapon.id === 'phoenix_totem_staff',
           critical: isCrit,
           element: attackElement,
         });
@@ -3297,7 +3402,9 @@ export class CombatSimulation {
         fighter.vz -= Math.sin(fighter.yaw) * activeStance.sideImpulse * 0.42;
       }
       const stanceReachMult = activeStance ? Math.max(0.85, Math.min(1.42, activeStance.reachMult)) : 1.0;
-      const isFinisher360 = Boolean(activeStance?.spin360 && fighter.comboStep === 2);
+      const isFinisher360 =
+        Boolean(activeStance?.spin360 && fighter.comboStep === 2) ||
+        (weapon.id === 'soul_reaver_scythe' && fighter.comboStep === 2);
 
       this.slashes.push({
         x: fighter.x,
@@ -3305,7 +3412,11 @@ export class CombatSimulation {
         z: fighter.z,
         yaw: fighter.yaw,
         radius: weapon.range * (manaBladeActive ? 1.14 : 0.92) * stanceReachMult,
-        arcSpread: isFinisher360 ? Math.PI * 1.9 : weapon.id === 'dragon_spear' ? 0.85 : 2.15,
+        arcSpread: isFinisher360
+          ? Math.PI * 1.9
+          : weapon.id === 'dragon_spear' || weapon.id === 'celestial_halberd'
+            ? 0.95
+            : 2.15,
         color: slashCol,
         alpha: 0.9,
         tilt: fighter.comboStep === 1 ? -0.48 : 0.48,
@@ -3317,7 +3428,11 @@ export class CombatSimulation {
       this.applyMeleeHitCone(
         fighter,
         weapon.range * (manaBladeActive ? 1.15 : 1) * stanceReachMult,
-        isFinisher360 ? Math.PI : weapon.id === 'dragon_spear' ? 0.65 : 1.4,
+        isFinisher360
+          ? Math.PI
+          : weapon.id === 'dragon_spear' || weapon.id === 'celestial_halberd'
+            ? 0.72
+            : 1.4,
         dmg,
         weapon.knockback * fighter.statsDerived.knockbackMult * (activeStance?.guardBreak ? 1.25 : 1),
         isCrit,
@@ -3559,12 +3674,16 @@ export class CombatSimulation {
       // Heavy melee leap cleave / hammer quake / spear lunge
       fighter.vx += Math.sin(fighter.yaw) * 7.2;
       fighter.vz += Math.cos(fighter.yaw) * 7.2;
-      if (weapon.id === 'storm_hammer' || weapon.id === 'vanguard_sword') {
+      if (weapon.id === 'storm_hammer' || weapon.id === 'vanguard_sword' || weapon.id === 'abyssal_greatsword') {
         fighter.vy = 5.4; // Luxurious 3D airborne leap strike!
       }
       const stanceHeavyReach = activeStance ? Math.max(0.88, Math.min(1.4, activeStance.reachMult)) : 1.0;
-      const radius = (weapon.id === 'storm_hammer' ? 4.6 : weapon.range * 1.32) * stanceHeavyReach;
-      const isHeavy360 = Boolean(activeStance?.spin360) || weapon.id === 'storm_hammer';
+      const radius = (weapon.id === 'storm_hammer' || weapon.id === 'abyssal_greatsword' ? 4.8 : weapon.range * 1.32) * stanceHeavyReach;
+      const isHeavy360 =
+        Boolean(activeStance?.spin360) ||
+        weapon.id === 'storm_hammer' ||
+        weapon.id === 'soul_reaver_scythe' ||
+        weapon.id === 'abyssal_greatsword';
       this.slashes.push({
         x: fighter.x,
         y: fighter.y + 1.15,
@@ -3683,7 +3802,8 @@ export class CombatSimulation {
           this.weakElement,
           this.unlockedForbiddenElements,
           this.unlockedMentalSkills,
-          this.innateElements
+          this.innateElements,
+          this.soulArchetypeId
         )
       : { element: matrixEl, isForbidden: false, relation: 'neutral' as const, costMult: 1, damageMult: 1, bloodBacklashCost: 0, soulBacklashCost: 0 };
 
@@ -3741,11 +3861,14 @@ export class CombatSimulation {
       fighter.stamina = Math.min(fighter.maxStamina, fighter.stamina + 12);
     }
 
+    const soulCdMult = fighter.team === 'player1' && !fighter.isCompanion
+      ? getSoulArchetype(this.soulArchetypeId).cooldownMult
+      : 1.0;
     const cdFactor = Math.max(
-      0.35,
-      (1 - fighter.statsDerived.cooldownReduction - (netBonus ? netBonus.cdrMult : 0) - (skillLv - 1) * 0.06) * runeCdMult
+      0.32,
+      (1 - fighter.statsDerived.cooldownReduction - (netBonus ? netBonus.cdrMult : 0) - (skillLv - 1) * 0.06) * runeCdMult * soulCdMult
     );
-    const effCd = Math.max(0.4, power.cooldown * cdFactor);
+    const effCd = Math.max(0.35, power.cooldown * cdFactor);
     fighter.slotCooldowns[slotIdx] = effCd;
     if (slotIdx === 0) fighter.powerCooldown = effCd;
     if (slotIdx === 1) fighter.secondaryCooldown = effCd;
@@ -4003,6 +4126,20 @@ export class CombatSimulation {
       fighter.hp = Math.min(fighter.maxHp, fighter.hp + heal);
       fighter.energy = Math.min(fighter.maxEnergy, fighter.energy + 25);
       this.spawnFloatingText(fighter.x, fighter.y + 2.5, fighter.z, `+${heal} ${label}`, power.color, 1.22);
+    } else if (power.id === 'astral_soul_resonance') {
+      const soulGain = Math.min(Math.max(0, fighter.maxSoul - fighter.soul), 0.35);
+      fighter.soul = Number((fighter.soul + soulGain).toFixed(3));
+      fighter.energy = Math.min(fighter.maxEnergy, fighter.energy + 26);
+      fighter.stamina = Math.min(fighter.maxStamina, fighter.stamina + 28);
+      if (fighter.team === 'player1' && soulGain > 0.01) this.opts.onSyncSoul?.(fighter.soul);
+      this.spawnFloatingText(
+        fighter.x,
+        fighter.y + 2.6,
+        fighter.z,
+        en ? `+${soulGain.toFixed(2)} Soul & Mana` : `+${soulGain.toFixed(2)} روح ومانا`,
+        power.color,
+        1.25
+      );
     } else {
       this.spawnFloatingText(fighter.x, fighter.y + 2.6, fighter.z, `${label}!`, power.color, 1.28);
     }
@@ -4351,15 +4488,24 @@ export class CombatSimulation {
   private getWeaponElement(weaponId: WeaponId): ElementalType {
     switch (weaponId) {
       case 'void_staff':
+      case 'soul_reaver_scythe':
+      case 'abyssal_greatsword':
+      case 'astral_grimoire':
+      case 'eclipse_catalyst':
         return 'void';
       case 'arcane_tome':
       case 'solar_bow':
+      case 'phoenix_totem_staff':
         return 'fire';
       case 'crimson_wand':
       case 'storm_hammer':
         return 'lightning';
+      case 'chrono_twinblades':
+        return 'frost';
       case 'radiant_scepter':
       case 'astral_censer':
+      case 'celestial_halberd':
+      case 'immortal_prism_shield':
         return 'light';
       default:
         return 'physical';
@@ -4578,6 +4724,28 @@ export class CombatSimulation {
       this.advanceMissionProgress('kill', 1);
       audioSynth.playKo();
       this.spawnBurst(monster.x, monster.y + 1.2, monster.z, MONSTERS[monster.archetype].accentColor, 20);
+
+      const p1Killer = this.getPlayer1();
+      if (p1Killer && p1Killer.hp > 0) {
+        const soulDef = getSoulArchetype(this.soulArchetypeId);
+        const harvestSkillBonus = this.unlockedMentalSkills.includes('soul_siphon_harvest')
+          ? (monster.isBoss ? 0.5 : 0.18)
+          : 0;
+        const soulGain = soulDef.soulOnKill + harvestSkillBonus;
+        if (soulGain > 0 && p1Killer.soul < p1Killer.maxSoul) {
+          p1Killer.soul = Math.min(p1Killer.maxSoul, Number((p1Killer.soul + soulGain).toFixed(3)));
+          if (soulGain >= 0.08) {
+            this.spawnFloatingText(
+              p1Killer.x,
+              p1Killer.y + 2.35,
+              p1Killer.z,
+              this.language === 'en' ? `+${soulGain.toFixed(2)} Soul` : `+${soulGain.toFixed(2)} روح`,
+              '#C084FC',
+              1.02
+            );
+          }
+        }
+      }
 
       if (monster.secretBossId && !this.defeatedSecretBossIds.has(monster.secretBossId)) {
         const sb = SECRET_WORLD_BOSSES.find((b) => b.id === monster.secretBossId);
@@ -4931,6 +5099,7 @@ export class CombatSimulation {
             unlockedMentalSkills: this.unlockedMentalSkills,
             mentalSkillLevels: this.mentalSkillLevels,
             manaBreathingActive: this.manaBreathingActive,
+            soulArchetypeId: this.soulArchetypeId,
           }
         );
         defeated.maxHp = defeated.statsDerived.maxBlood;
@@ -5288,10 +5457,13 @@ export class CombatSimulation {
     const x = Math.cos(ang) * dist;
     const z = Math.sin(ang) * dist;
 
+    const level = Math.max(1, (def.tier || 1) * 2 + (waveNum - 1) * 2 + (def.isBoss ? 5 : 0));
+
     this.monsters.push({
       id: this.nextId('mon'),
       archetype,
       name: trEntity(this.language, archetype, def.name),
+      level,
       x,
       y: this.getTerrainHeight(x, z),
       z,
@@ -5331,11 +5503,6 @@ export class CombatSimulation {
     if (this.roundResetTimer) {
       clearTimeout(this.roundResetTimer);
       this.roundResetTimer = null;
-    }
-    try {
-      window.localStorage.setItem('etheria_world_time_v8', this.worldTimeHour.toFixed(3));
-    } catch {
-      // Ignore storage failures
     }
     this.finished = true;
   }
@@ -5492,16 +5659,7 @@ export class CombatSimulation {
 
     this.time += isQuickSwapSlowMo ? dt : wallDt;
     if (this.transmuteCooldown > 0) this.transmuteCooldown = Math.max(0, this.transmuteCooldown - wallDt);
-    this.worldTimeHour = (this.worldTimeHour + (isQuickSwapSlowMo ? dt : wallDt) / 900) % 24;
-    this.worldTimeSaveTimer += wallDt;
-    if (this.worldTimeSaveTimer >= 15) {
-      this.worldTimeSaveTimer = 0;
-      try {
-        window.localStorage.setItem('etheria_world_time_v8', this.worldTimeHour.toFixed(3));
-      } catch {
-        // Ignore storage failures
-      }
-    }
+    this.worldTimeHour = getEtheriaClockSnapshot().worldTimeHour;
     if (this.bannerTimer > 0) this.bannerTimer -= isQuickSwapSlowMo ? dt : wallDt;
     if (this.npcDialogueTimer > 0) {
       this.npcDialogueTimer -= wallDt;
@@ -6030,18 +6188,29 @@ export class CombatSimulation {
       f.stamina = Math.min(f.maxStamina, f.stamina + f.statsDerived.staminaRegen * dt);
     }
 
-    // Slow Blood passive regen (+0.1/s) & Soul passive out-of-combat regen (+0.00001/s)
+    // Slow Blood passive regen (+0.1/s) & Soul specialized regen (in-combat + out-of-combat)
     f.outOfCombatTimer += dt;
     f.hp = Math.min(f.maxHp, f.hp + (f.statsDerived.bloodRegenPerSec ?? 0.1) * dt);
-    if (f.outOfCombatTimer >= 4.0) {
-      f.soul = Math.min(f.maxSoul, f.soul + SOUL_PASSIVE_REGEN_PER_SEC * dt);
-    }
     if (isP1) {
+      const inCombatNow = f.outOfCombatTimer < 4.0;
+      const soulRate = computeFourBarCapacity({
+        stats: f.avatar.stats,
+        bodyLevels: this.martialBodyLevels,
+        unlockedMentalSkills: this.unlockedMentalSkills,
+        mentalSkillLevels: this.mentalSkillLevels,
+        soulArchetypeId: this.soulArchetypeId,
+        inCombat: inCombatNow,
+      }).soulRegenPerSec;
+      if (soulRate > 0) {
+        f.soul = Math.min(f.maxSoul, f.soul + soulRate * dt);
+      }
       this.soulSyncAccum += dt;
       if (this.soulSyncAccum >= 2.0) {
         this.soulSyncAccum = 0;
         this.opts.onSyncSoul?.(f.soul);
       }
+    } else if (f.outOfCombatTimer >= 4.0) {
+      f.soul = Math.min(f.maxSoul, f.soul + SOUL_PASSIVE_REGEN_PER_SEC * dt);
     }
 
     const safeCity = this.mode === 'world_explore' ? isInSafeCity(f.x, f.z) : null;
@@ -8097,12 +8266,38 @@ export class CombatSimulation {
           }
         : this.arena;
 
+    const dimRenderFighters: RenderFighter[] =
+      this.mode === 'world_explore' && this.dimensionExplorers.length > 0
+        ? this.dimensionExplorers.map((ex) => ({
+            id: `dim_${ex.id}`,
+            name: ex.name,
+            avatar: ex.avatar,
+            x: ex.x,
+            y: this.getTerrainHeight(ex.x, ex.z),
+            z: ex.z,
+            yaw: ex.yaw,
+            hp: 200,
+            maxHp: 200,
+            animState: ex.animState,
+            animTime: ex.animTimer,
+            walkPhase: ex.animState === 'run' ? this.time * 4 : 0,
+            comboStep: 0,
+            hitFlash: 0,
+            shieldActive: false,
+            overdriveActive: false,
+            frozenTimer: 0,
+            team: 'player2',
+            isDimensionExplorer: true,
+            weaponLevel: ex.weaponLevel,
+          }))
+        : [];
+
     return {
       arena: activeArena,
       time: this.time,
       quality: this.quality,
       displaySettings: this.displaySettings,
-      fighters: this.fighters,
+      fighters: dimRenderFighters.length > 0 ? [...this.fighters, ...dimRenderFighters] : this.fighters,
       monsters: this.monsters,
       projectiles: this.projectiles,
       rings: this.rings,
@@ -8371,15 +8566,8 @@ export class CombatSimulation {
       cartographyActive: this.cartographyActive,
       manaInfusionActive: this.manaInfusionActive,
       transmuteCd: Number(this.transmuteCooldown.toFixed(1)),
-      worldTimeHour: Number(this.worldTimeHour.toFixed(1)),
-      worldTimePhase:
-        this.worldTimeHour >= 5 && this.worldTimeHour < 8
-          ? 'dawn'
-          : this.worldTimeHour >= 8 && this.worldTimeHour < 17.5
-          ? 'day'
-          : this.worldTimeHour >= 17.5 && this.worldTimeHour < 20
-          ? 'dusk'
-          : 'night',
+      worldTimeHour: Number(this.worldTimeHour.toFixed(4)),
+      worldTimePhase: resolveWorldTimePhase(this.worldTimeHour),
       worldForgedCount: this.forgedCountSession,
       // V0.008 Live HUD Telemetry
       blood: p1 ? Math.round(p1.hp) : 0,

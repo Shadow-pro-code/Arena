@@ -162,11 +162,11 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
       showNotice(
         type === 'warrior'
           ? isEn
-            ? 'Need 260 Gold to buy a Warrior Chest.'
-            : 'تحتاج 260 ذهباً لشراء صندوق المحارب.'
+            ? 'Need 480 Gold to buy a Warrior Chest.'
+            : 'تحتاج 480 ذهباً لشراء صندوق المحارب.'
           : isEn
-          ? 'Need 18 Gems to buy a Mythic Chest.'
-          : 'تحتاج 18 جوهرة لشراء الصندوق الأسطوري.'
+          ? 'Need 45 Gems to buy a Mythic Chest.'
+          : 'تحتاج 45 جوهرة لشراء الصندوق الأسطوري.'
       );
     } else {
       showNotice(
@@ -648,7 +648,7 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
               </button>
               <button
                 type="button"
-                disabled={profile.guildMarks < 65}
+                disabled={profile.guildMarks < 85}
                 onClick={() => showNotice(onExchangeGuildMarks('mythic_chest').message)}
                 className="p-3 rounded-lg bg-[#121B2D] hover:bg-[#1A263E] disabled:opacity-45 border border-[#A855F7]/35 text-start space-y-1 cursor-pointer"
               >
@@ -657,7 +657,7 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
                   <Sparkles className="w-4 h-4" />
                 </div>
                 <div className="font-mono-num text-[11px] text-[#94A3B8]">
-                  {isEn ? 'Cost: 65 Marks' : 'التكلفة: 65 وسام'}
+                  {isEn ? 'Cost: 85 Marks' : 'التكلفة: 85 وسام'}
                 </div>
               </button>
             </div>
@@ -790,8 +790,8 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
               </div>
               <p className="text-xs text-[#9AA6B8] leading-relaxed">
                 {isEn
-                  ? 'Granted automatically every two victories and on quest completion. Contains 150–270 Gold, 4–8 Gems, XP, and +1 Stat Point.'
-                  : 'يُمنح تلقائياً كل انتصارين وعند إتمام المهام. يحتوي على 150–270 ذهب، 4–8 جواهر، خبرة، ونقطة قوة إضافية.'}
+                  ? 'Granted automatically every two victories and on quest completion. Contains 110–185 Gold, 1–3 Gems, 75 XP, and Catalyst chance.'
+                  : 'يُمنح تلقائياً كل انتصارين وعند إتمام المهام. يحتوي على 110–185 ذهب، 1–3 جواهر، خبرة، وفرصة بلورة إيقاظ.'}
               </p>
             </div>
             <div className="text-end shrink-0">
@@ -819,7 +819,7 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
               onClick={() => handleBuy('warrior')}
               className="py-2.5 px-4 text-xs font-semibold text-[#F2F4F8] bg-[#1C2330] hover:bg-[#263042] border border-white/10 rounded-lg whitespace-nowrap cursor-pointer"
             >
-              {isEn ? 'Buy (260 Gold)' : 'شراء (260 ذهب)'}
+              {isEn ? 'Buy (480 Gold)' : 'شراء (480 ذهب)'}
             </button>
           </div>
         </div>
@@ -835,8 +835,8 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
               </div>
               <p className="text-xs text-[#9AA6B8] leading-relaxed">
                 {isEn
-                  ? 'Awarded for boss victories and wide map challenges. Contains 360–600 Gold, 15–26 Gems, and +2 Stat Points.'
-                  : 'يُمنح عند هزيمة الزعماء وإتمام تحديات الخرائط الواسعة. يحتوي على 360–600 ذهب، 15–26 جوهرة، ونقطتي قوة.'}
+                  ? 'Awarded for boss victories and wide map challenges. Contains 240–380 Gold, 5–10 Gems, +1 Stat Point, and Awakening Crystal.'
+                  : 'يُمنح عند هزيمة الزعماء وإتمام تحديات الخرائط. يحتوي على 240–380 ذهب، 5–10 جواهر، +1 نقطة سمة، وبلورة إيقاظ.'}
               </p>
             </div>
             <div className="text-end shrink-0">
@@ -864,7 +864,7 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
               onClick={() => handleBuy('mythic')}
               className="py-2.5 px-4 text-xs font-semibold text-[#F2F4F8] bg-[#1C2330] hover:bg-[#263042] border border-white/10 rounded-lg whitespace-nowrap cursor-pointer"
             >
-              {isEn ? 'Buy (18 Gems)' : 'شراء (18 جوهرة)'}
+              {isEn ? 'Buy (45 Gems)' : 'شراء (45 جوهرة)'}
             </button>
           </div>
         </div>

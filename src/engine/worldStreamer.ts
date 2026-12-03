@@ -144,6 +144,19 @@ function createAtlasChunk(cx: number, cz: number, baseArena: ArenaDef): Streamed
         npcs.push(dn);
       }
     }
+    // Novice Starter Camps just outside Haven Sanctuary walls (Lv.1-Lv.4 safe training ring)
+    const noviceCandidates: Array<{ archetype: MonsterArchetype; x: number; z: number }> = [
+      { archetype: 'ash_stalker', x: 0, z: -98 },
+      { archetype: 'ember_imp', x: -92, z: -48 },
+      { archetype: 'venom_crawler', x: 94, z: -46 },
+      { archetype: 'ash_stalker', x: -64, z: 92 },
+    ];
+    for (const nc of noviceCandidates) {
+      const samplePt = sampleAtlasPoint(nc.x, nc.z);
+      if (samplePt.isLand && !isInsideAnyAtlasCity(nc.x, nc.z) && (!samplePt.riverHit || samplePt.bridgeHit)) {
+        patrolSpots.push(nc);
+      }
+    }
   } else {
     for (const p of baseArena.sceneryProps || []) {
       const pc = worldToChunkCoord(p.x, p.z);
@@ -290,22 +303,22 @@ function createAtlasChunk(cx: number, cz: number, baseArena: ArenaDef): Streamed
       }
     }
 
-    // 5. Fixed Treasure Caches on Wild/Outer Land Chunks
-    if (centerSample.isLand && !centerSample.isCivilized && detCoord(cx, cz, 701) > 0.68 && distCenter < OVERWORLD_STREAM_RADIUS_M - 60) {
+    // 5. Balanced Fixed Treasure Caches on Wild/Outer Land Chunks (exploit-safe spawn rate)
+    if (centerSample.isLand && !centerSample.isCivilized && detCoord(cx, cz, 701) > 0.78 && distCenter < OVERWORLD_STREAM_RADIUS_M - 60) {
       const tx = Math.round(centerX + (detCoord(cx, cz, 702) - 0.5) * 90);
       const tz = Math.round(centerZ + (detCoord(cx, cz, 703) - 0.5) * 90);
       const tSample = sampleAtlasPoint(tx, tz);
       if (tSample.isLand && !isInsideAnyAtlasCity(tx, tz)) {
-        const isMythic = distCenter > 2400 || detCoord(cx, cz, 704) > 0.72;
+        const isMythic = distCenter > 2600 || detCoord(cx, cz, 704) > 0.8;
         chests.push({
           id: `chk_${key}_chest`,
           x: tx,
           z: tz,
           tier: isMythic ? 'mythic' : 'standard',
           regionId: tSample.biomeId,
-          gold: isMythic ? 340 : 165,
-          gems: isMythic ? 12 : 4,
-          xp: isMythic ? 210 : 100,
+          gold: isMythic ? 240 : 120,
+          gems: isMythic ? 6 : 2,
+          xp: isMythic ? 160 : 80,
         });
       }
     }

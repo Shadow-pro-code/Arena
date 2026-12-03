@@ -10,11 +10,22 @@ import type {
   MatchResult,
   PowerId,
   RivalChampion,
+  ServerAccountSummary,
   StarterBlessing,
 } from './types/game';
 import { RIVAL_CHAMPIONS, computeFighterDerivedStats, computePowerRating } from './data/gameCatalog';
 import { usePlayerProgress } from './hooks/usePlayerProgress';
 import { useMultiplayerSocket } from './hooks/useMultiplayerSocket';
+import {
+  getAuthToken,
+  loadCloudProfileFromServer,
+  loginServerAccount,
+  logoutServerAccount,
+  registerServerAccount,
+  sanitizeDimensionCode,
+  syncCloudProfileToServer,
+  updateServerDimensionCode,
+} from './lib/authClient';
 import {
   getCurrentCloudUser,
   isSupabaseConfigured,
@@ -41,6 +52,10 @@ import { HudCustomizerModal } from './components/HudCustomizerModal';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { AffinityRollModal } from './components/AffinityRollModal';
 import { SkillBlueprintEditorModal } from './components/SkillBlueprintEditorModal';
+import { CharacterAccountsModal } from './components/CharacterAccountsModal';
+import { SoulFreezeModal } from './components/SoulFreezeModal';
+import { WelcomeGatewayModal } from './components/WelcomeGatewayModal';
+import { SOUL_FREEZE_BASE_MS, evaluateSoulFreezeStatus } from './data/soulCatalog';
 import { DEFAULT_DISPLAY_SETTINGS, DEFAULT_HUD_CONFIG, DEFAULT_KEY_BINDINGS, formatKeyCodeLabel } from './data/controlDefaults';
 import { APP_VERSION } from './data/appMeta';
 
@@ -49,6 +64,7 @@ export function App() {
     profile,
     replaceProfileFromCloud,
     importProfileJson,
+    enterAsGuest,
     completeHeroCreation,
     completeIntro,
     updateAvatar,
@@ -147,12 +163,22 @@ export function App() {
     saveCustomMartialCombo,
     equipMartialComboSlot,
     syncSoulEnergy,
+    triggerSoulFreezeNow,
+    useSoulRecoveryConsumable,
     applyDeathPenalty,
+    accountSlots,
+    activeAccountId,
+    maxCharacterSlots,
+    switchCharacterAccount,
+    createNewCharacterAccount,
+    deleteCharacterAccount,
+    resetCurrentAccountToScratch,
     buyGuildMarks,
     buyBlueprintScroll,
     compileAndSaveBlueprint,
     dismantleSkill,
     payGatekeeperToll,
+    setDimensionCode,
   } = usePlayerProgress();
 
   const mp = useMultiplayerSocket();
@@ -173,6 +199,9 @@ export function App() {
   const [showStorageModal, setShowStorageModal] = useState(false);
   const [showWorldMapModal, setShowWorldMapModal] = useState(false);
   const [showAffinityModal, setShowAffinityModal] = useState(false);
+  const [showAccountsModal, setShowAccountsModal] = useState(false);
+  const [showSoulFreezeModal, setShowSoulFreezeModal] = useState(false);
+  const [showHeroCreator, setShowHeroCreator] = useState(false);
   const [blueprintEditorState, setBlueprintEditorState] = useState<{
     open: boolean;
     powerId?: PowerId;
@@ -194,6 +223,9 @@ export function App() {
   const [cloudLastSavedAt, setCloudLastSavedAt] = useState<string | null>(null);
   const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
   const [cloudStatusKind, setCloudStatusKind] = useState<'ok' | 'error' | 'info'>('info');
+  const [serverAccount, setServerAccount] = useState<ServerAccountSummary | null>(null);
+  const [serverAuthBusy, setServerAuthBusy] = useState(false);
+  const [serverAuthNotice, setServerAuthNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const initialCloudLoadRef = useRef(false);
   const profileLatestRef = useRef(profile);
   profileLatestRef.current = profile;
@@ -208,14 +240,16 @@ export function App() {
     if (destination === 'combat') return;
     const anyModalOpen =
       !profile.hasCreatedHero ||
-      (!profile.hasSeenIntro || showStoryModal) ||
+      showHeroCreator ||
+      (profile.hasCreatedHero && (!profile.hasSeenIntro || showStoryModal)) ||
       showHubCustomizer ||
       showQuickGuide ||
       showStorageModal ||
       showWorldMapModal ||
       showAffinityModal ||
-      blueprintEditorState.open ||
-      (profile.hasCreatedHero && !profile.hasRolledAffinity);
+      showAccountsModal ||
+      showSoulFreezeModal ||
+      blueprintEditorState.open;
     if (anyModalOpen) return;
 
     const handleMenuKeyScroll = (e: KeyboardEvent) => {
@@ -266,6 +300,8 @@ export function App() {
     showStorageModal,
     showWorldMapModal,
     showAffinityModal,
+    showAccountsModal,
+    showSoulFreezeModal,
     blueprintEditorState.open,
     profile.hasRolledAffinity,
   ]);
@@ -448,6 +484,155 @@ export function App() {
     return res;
   };
 
+  const handleServerRegister = async (params: {
+    username: string;
+    email?: string;
+    password: string;
+    dimensionCode?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    setServerAuthBusy(true);
+    setServerAuthNotice(null);
+    const dim = sanitizeDimensionCode(params.dimensionCode || profileLatestRef.current.dimensionCode);
+    const res = await registerServerAccount({
+      username: params.username,
+      email: params.email,
+      password: params.password,
+      dimensionCode: dim,
+      profile: { ...profileLatestRef.current, isGuest: false, dimensionCode: dim },
+      customServerUrl: mp.customServerUrl,
+    });
+    setServerAuthBusy(false);
+    if (!res.ok || !res.account) {
+      const errMsg = res.error || (isEn ? 'Registration failed.' : 'تعذر إنشاء الحساب.');
+      setServerAuthNotice({ ok: false, text: errMsg });
+      return { ok: false, error: errMsg };
+    }
+    setServerAccount(res.account);
+    setDimensionCode(res.account.dimensionCode);
+    if (res.profile && Object.keys(res.profile).length > 0) {
+      replaceProfileFromCloud({ ...res.profile, isGuest: false, dimensionCode: res.account.dimensionCode });
+    } else if (!profileLatestRef.current.hasCreatedHero) {
+      enterAsGuest();
+    }
+    const okMsg = isEn
+      ? `Account @${res.account.username} linked · Dimension ${res.account.dimensionCode}`
+      : `تم إنشاء وربط حساب @${res.account.username} · البُعد: ${res.account.dimensionCode}`;
+    setServerAuthNotice({ ok: true, text: okMsg });
+    void mp.fetchLeaderboard();
+    return { ok: true };
+  };
+
+  const handleServerLogin = async (params: {
+    identifier: string;
+    password: string;
+    dimensionCode?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    setServerAuthBusy(true);
+    setServerAuthNotice(null);
+    const dimOverride = params.dimensionCode?.trim() ? sanitizeDimensionCode(params.dimensionCode) : undefined;
+    const res = await loginServerAccount({
+      identifier: params.identifier,
+      password: params.password,
+      dimensionCode: dimOverride,
+      customServerUrl: mp.customServerUrl,
+    });
+    setServerAuthBusy(false);
+    if (!res.ok || !res.account) {
+      const errMsg = res.error || (isEn ? 'Invalid credentials.' : 'بيانات الدخول غير صحيحة.');
+      setServerAuthNotice({ ok: false, text: errMsg });
+      return { ok: false, error: errMsg };
+    }
+    setServerAccount(res.account);
+    setDimensionCode(res.account.dimensionCode);
+    if (res.profile && Object.keys(res.profile).length > 0) {
+      replaceProfileFromCloud({ ...res.profile, isGuest: false, dimensionCode: res.account.dimensionCode });
+    } else if (!profileLatestRef.current.hasCreatedHero) {
+      enterAsGuest();
+    }
+    const okMsg = isEn
+      ? `Welcome back @${res.account.username} · Dimension ${res.account.dimensionCode}`
+      : `مرحباً بعودتك @${res.account.username} · البُعد: ${res.account.dimensionCode}`;
+    setServerAuthNotice({ ok: true, text: okMsg });
+    void mp.fetchLeaderboard();
+    return { ok: true };
+  };
+
+  const handleServerCloudSync = useCallback(async () => {
+    setServerAuthBusy(true);
+    const res = await syncCloudProfileToServer(
+      profileLatestRef.current,
+      profileLatestRef.current.dimensionCode,
+      mp.customServerUrl
+    );
+    setServerAuthBusy(false);
+    if (!res.ok) {
+      setServerAuthNotice({ ok: false, text: res.error || (isEn ? 'Sync failed.' : 'فشلت المزامنة.') });
+      return;
+    }
+    if (res.account) setServerAccount(res.account);
+    setServerAuthNotice({
+      ok: true,
+      text: isEn ? 'Cloud hero profile saved securely!' : 'تم حفظ ملف البطل سحابياً بنجاح!',
+    });
+  }, [isEn, mp.customServerUrl]);
+
+  const handleServerCloudLoad = useCallback(async () => {
+    setServerAuthBusy(true);
+    const res = await loadCloudProfileFromServer(mp.customServerUrl);
+    setServerAuthBusy(false);
+    if (!res.ok) {
+      setServerAuthNotice({ ok: false, text: res.error || (isEn ? 'Load failed.' : 'فشل التحميل.') });
+      return;
+    }
+    if (res.account) setServerAccount(res.account);
+    if (res.profile && Object.keys(res.profile).length > 0) {
+      replaceProfileFromCloud({
+        ...res.profile,
+        dimensionCode: res.account?.dimensionCode || profileLatestRef.current.dimensionCode,
+      });
+    }
+    setServerAuthNotice({
+      ok: true,
+      text: isEn ? 'Cloud save restored!' : 'تم استرجاع النسخة السحابية بنجاح!',
+    });
+  }, [isEn, mp.customServerUrl, replaceProfileFromCloud]);
+
+  const handleServerLogout = async () => {
+    setServerAuthBusy(true);
+    await logoutServerAccount(mp.customServerUrl);
+    setServerAuthBusy(false);
+    setServerAccount(null);
+    setServerAuthNotice({
+      ok: true,
+      text: isEn ? 'Signed out of server account.' : 'تم تسجيل الخروج من الحساب.',
+    });
+  };
+
+  const handleChangeDimensionCode = async (rawCode: string): Promise<{ ok: boolean; code: string; message: string }> => {
+    const clean = sanitizeDimensionCode(rawCode);
+    setDimensionCode(clean);
+    if (getAuthToken()) {
+      const res = await updateServerDimensionCode(clean, mp.customServerUrl);
+      if (res.account) setServerAccount(res.account);
+    }
+    if (destination === 'combat' && selectedMode === 'world_explore') {
+      mp.joinDimension({
+        code: clean,
+        avatar: profileLatestRef.current.avatar,
+        weaponLevel: profileLatestRef.current.weaponLevels[profileLatestRef.current.avatar.weaponId] || 1,
+        x: savedWorldPos?.x ?? 0,
+        y: 0,
+        z: savedWorldPos?.z ?? 0,
+        yaw: 0,
+      });
+    }
+    return {
+      ok: true,
+      code: clean,
+      message: isEn ? `Dimension tuned to ${clean}` : `تم ضبط بُعد الاستكشاف إلى: ${clean}`,
+    };
+  };
+
   const toggleArenaModifier = (id: ArenaModifierId) => {
     setActiveArenaModifiers((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -463,7 +648,24 @@ export function App() {
     }
   }, [mp.activeRoom, destination]);
 
+  const isCurrentlySoulFrozen = useCallback((): boolean => {
+    const p = profileLatestRef.current;
+    const status = evaluateSoulFreezeStatus({
+      soulFreezeUntil: p.soulFreezeUntil,
+      soulFrozenAt: p.soulFrozenAt,
+      soulFreezeDurationMs: p.soulFreezeDurationMs || SOUL_FREEZE_BASE_MS,
+      soulArchetypeId: p.soulArchetypeId,
+      unlockedMentalSkills: p.unlockedMentalSkills,
+    });
+    if (status.isFrozen) {
+      setShowSoulFreezeModal(true);
+      return true;
+    }
+    return false;
+  }, []);
+
   const handleEnterOpenWorld = () => {
+    if (isCurrentlySoulFrozen()) return;
     setHubNotice(null);
     setCombatFromWorld(false);
     setSavedWorldPos(null);
@@ -472,6 +674,7 @@ export function App() {
   };
 
   const handleChallengeChampion = (champion: RivalChampion, arenaId: ArenaId) => {
+    if (isCurrentlySoulFrozen()) return;
     setActiveRival(champion);
     setSelectedMode('pvp_ranked');
     setSelectedArena(arenaId);
@@ -479,6 +682,7 @@ export function App() {
   };
 
   const handleStartLocalPvp = (p2Champion: RivalChampion, arenaId: ArenaId) => {
+    if (isCurrentlySoulFrozen()) return;
     setLocalP2Avatar(p2Champion.avatar);
     setSelectedMode('pvp_local');
     setSelectedArena(arenaId);
@@ -486,13 +690,21 @@ export function App() {
   };
 
   const handleCreateOnlineRoom = (roomName: string, arenaId: ArenaId) => {
+    if (isCurrentlySoulFrozen()) return;
     const lv = profile.weaponLevels[profile.avatar.weaponId] || 1;
     const derived = computeFighterDerivedStats(
       profile.avatar,
       lv,
       profile.equippedGear,
       profile.gearLevels,
-      profile.unlockedNetworkNodes
+      profile.unlockedNetworkNodes,
+      {
+        bodyLevels: profile.martialBodyLevels,
+        unlockedMentalSkills: profile.unlockedMentalSkills,
+        mentalSkillLevels: profile.mentalSkillLevels,
+        manaBreathingActive: profile.manaBreathingEnabled,
+        soulArchetypeId: profile.soulArchetypeId,
+      }
     );
     mp.createRoom({
       roomName,
@@ -504,13 +716,21 @@ export function App() {
   };
 
   const handleJoinOnlineRoom = (codeOrId: string) => {
+    if (isCurrentlySoulFrozen()) return;
     const lv = profile.weaponLevels[profile.avatar.weaponId] || 1;
     const derived = computeFighterDerivedStats(
       profile.avatar,
       lv,
       profile.equippedGear,
       profile.gearLevels,
-      profile.unlockedNetworkNodes
+      profile.unlockedNetworkNodes,
+      {
+        bodyLevels: profile.martialBodyLevels,
+        unlockedMentalSkills: profile.unlockedMentalSkills,
+        mentalSkillLevels: profile.mentalSkillLevels,
+        manaBreathingActive: profile.manaBreathingEnabled,
+        soulArchetypeId: profile.soulArchetypeId,
+      }
     );
     mp.joinRoom({
       codeOrId,
@@ -539,6 +759,15 @@ export function App() {
         });
       }, 250);
     }
+    if (getAuthToken()) {
+      window.setTimeout(() => {
+        void syncCloudProfileToServer(
+          profileLatestRef.current,
+          profileLatestRef.current.dimensionCode,
+          mp.customServerUrl
+        );
+      }, 300);
+    }
   };
 
   const handleExitCombat = () => {
@@ -549,6 +778,16 @@ export function App() {
         });
       }
       mp.leaveRoom();
+    }
+    if (selectedMode === 'world_explore') {
+      mp.leaveDimension();
+    }
+    if (getAuthToken()) {
+      void syncCloudProfileToServer(
+        profileLatestRef.current,
+        profileLatestRef.current.dimensionCode,
+        mp.customServerUrl
+      );
     }
     setCombatFromWorld(false);
     setSavedWorldPos(null);
@@ -602,6 +841,12 @@ export function App() {
   };
 
   const handleEnterDungeonGate = (dgId: DungeonId): { ok: boolean; reason?: string } => {
+    if (isCurrentlySoulFrozen()) {
+      return {
+        ok: false,
+        reason: isEn ? 'Character is in Soul Exhaustion Freeze.' : 'الشخصية مجمدة حالياً لاستعادة الروح.',
+      };
+    }
     const gate = canEnterDungeon(dgId);
     if (!gate.ok) {
       return { ok: false, reason: gate.reason };
@@ -670,6 +915,10 @@ export function App() {
           onOpenSettings={() => setShowHubCustomizer(true)}
           onOpenGuide={() => setShowQuickGuide(true)}
           onQuickFight={handleEnterOpenWorld}
+          heroName={profile.avatar.name}
+          serverUsername={serverAccount?.username}
+          dimensionCode={profile.dimensionCode}
+          onOpenAccounts={() => setShowAccountsModal(true)}
         />
       )}
 
@@ -678,6 +927,7 @@ export function App() {
           profile={profile}
           language={language}
           onlinePlayers={mp.onlinePlayers}
+          serverAccount={serverAccount}
           hubNotice={hubNotice}
           onDismissHubNotice={() => setHubNotice(null)}
           onEnterOpenWorld={handleEnterOpenWorld}
@@ -702,6 +952,10 @@ export function App() {
           onOpenGuide={() => setShowQuickGuide(true)}
           onOpenStorage={() => setShowStorageModal(true)}
           onOpenWorldMap={() => setShowWorldMapModal(true)}
+          onOpenAccountsModal={() => setShowAccountsModal(true)}
+          onOpenSoulFreezeModal={() => setShowSoulFreezeModal(true)}
+          onCustomizeGuestHero={() => setShowHeroCreator(true)}
+          onExportSaveJson={handleExportSaveJson}
         />
       )}
 
@@ -837,6 +1091,11 @@ export function App() {
           leaderboard={mp.leaderboard}
           worldMessages={mp.worldMessages}
           roomMessages={mp.roomMessages}
+          dimensionMessages={mp.dimensionMessages}
+          activeDimension={mp.activeDimension || profile.dimensionCode}
+          serverAccount={serverAccount}
+          onOpenAccountsModal={() => setShowAccountsModal(true)}
+          onChangeDimensionCode={handleChangeDimensionCode}
           onRefreshRooms={mp.refreshRooms}
           onCreateOnlineRoom={handleCreateOnlineRoom}
           onJoinOnlineRoom={handleJoinOnlineRoom}
@@ -879,6 +1138,15 @@ export function App() {
           onlineSelfId={mp.playerId}
           onlineFighters={mp.roomFighters}
           koAnnouncement={mp.koAnnouncement}
+          dimensionCode={profile.dimensionCode || 'ETHERIA-PRIME'}
+          activeDimension={mp.activeDimension}
+          dimensionExplorers={mp.dimensionExplorers}
+          dimensionMessages={mp.dimensionMessages}
+          dimensionError={mp.dimensionError}
+          onJoinDimension={mp.joinDimension}
+          onLeaveDimension={mp.leaveDimension}
+          onDimensionStateSend={mp.sendDimensionState}
+          onChangeDimensionCode={handleChangeDimensionCode}
           systemTheme={profile.systemTheme}
           onToggleSystemTheme={handleToggleSystemTheme}
           onChangeLanguage={setLanguage}
@@ -957,6 +1225,11 @@ export function App() {
           onUpgradeSpatialStorage={upgradeSpatialStorage}
           onClaimTempleBlessing={claimTempleBlessing}
           onSyncSoul={syncSoulEnergy}
+          onSoulFreezeTriggered={() => {
+            triggerSoulFreezeNow();
+            handleExitCombat();
+            setShowSoulFreezeModal(true);
+          }}
           onDeathPenalty={applyDeathPenalty}
           onToggleManaBreathing={(active) => toggleManaBreathing(active)}
           onToggleEyeOfTruth={(active) => toggleEyeOfTruth(active)}
@@ -966,12 +1239,47 @@ export function App() {
         />
       )}
 
+      <WelcomeGatewayModal
+        open={!profile.hasCreatedHero && !showHeroCreator && destination !== 'combat'}
+        language={language}
+        defaultDimensionCode={profile.dimensionCode}
+        onEnterAsGuest={() => {
+          enterAsGuest();
+          setShowHeroCreator(false);
+        }}
+        onStartCustomHero={() => setShowHeroCreator(true)}
+        onOpenGuide={() => setShowQuickGuide(true)}
+        onOpenAccounts={() => setShowAccountsModal(true)}
+        hasExistingSlots={accountSlots.length > 0}
+        serverAuth={{
+          busy: serverAuthBusy,
+          notice: serverAuthNotice,
+          account: serverAccount,
+          onRegister: handleServerRegister,
+          onLogin: handleServerLogin,
+          onImportJson: handleImportSaveJson,
+        }}
+      />
+
       <HeroCreationModal
-        open={!profile.hasCreatedHero && destination !== 'combat'}
+        open={showHeroCreator && destination !== 'combat'}
         profile={profile}
         language={language}
         onRollAffinity={rollAffinity}
-        onComplete={completeHeroCreation}
+        onComplete={(avatar, stats, remaining, starterPower) => {
+          completeHeroCreation(avatar, stats, remaining, starterPower);
+          setShowHeroCreator(false);
+          if (getAuthToken()) {
+            window.setTimeout(() => {
+              void syncCloudProfileToServer(
+                profileLatestRef.current,
+                profileLatestRef.current.dimensionCode,
+                mp.customServerUrl
+              );
+            }, 150);
+          }
+        }}
+        onClose={() => setShowHeroCreator(false)}
       />
 
       <StoryPrologueModal
@@ -1041,9 +1349,10 @@ export function App() {
         onChangeHudConfig={setHudConfig}
         onResetHudConfig={resetHudConfig}
         keyBindings={profile.keyBindings || DEFAULT_KEY_BINDINGS}
-        onChangeKeyBindings={setKeyBindings}
-        onResetKeyBindings={resetKeyBindings}
-      />
+          onChangeKeyBindings={setKeyBindings}
+          onResetKeyBindings={resetKeyBindings}
+          onOpenAccountsModal={() => setShowAccountsModal(true)}
+        />
 
       <QuickGuideModal
         isOpen={showQuickGuide && destination !== 'combat'}
@@ -1052,15 +1361,52 @@ export function App() {
       />
 
       <AffinityRollModal
-        open={
-          (showAffinityModal || (profile.hasCreatedHero && !profile.hasRolledAffinity)) &&
-          destination !== 'combat'
-        }
+        open={showAffinityModal && destination !== 'combat'}
         profile={profile}
         language={language}
         onRollAffinity={rollAffinity}
         onPerformRitual={performInnateAffinityRitual}
         onClose={() => setShowAffinityModal(false)}
+      />
+
+      <CharacterAccountsModal
+        open={showAccountsModal && destination !== 'combat'}
+        onClose={() => setShowAccountsModal(false)}
+        language={language}
+        activeAccountId={activeAccountId}
+        accountSlots={accountSlots}
+        maxSlots={maxCharacterSlots}
+        activeProfile={profile}
+        onSwitchAccount={switchCharacterAccount}
+        onCreateAccount={createNewCharacterAccount}
+        onDeleteAccount={deleteCharacterAccount}
+        onResetCurrentAccount={resetCurrentAccountToScratch}
+        onExportJson={handleExportSaveJson}
+        onImportJson={handleImportSaveJson}
+        serverAuth={{
+          busy: serverAuthBusy,
+          notice: serverAuthNotice,
+          account: serverAccount,
+          onRegister: handleServerRegister,
+          onLogin: handleServerLogin,
+          onSyncCloud: handleServerCloudSync,
+          onLoadCloud: handleServerCloudLoad,
+          onLogout: handleServerLogout,
+          onChangeDimensionCode: handleChangeDimensionCode,
+        }}
+      />
+
+      <SoulFreezeModal
+        open={showSoulFreezeModal && destination !== 'combat'}
+        onClose={() => setShowSoulFreezeModal(false)}
+        language={language}
+        profile={profile}
+        onUseConsumable={useSoulRecoveryConsumable}
+        onOpenAccountsModal={() => setShowAccountsModal(true)}
+        onOpenMentalTree={() => {
+          setForgeInitialTab('mental');
+          setDestination('forge');
+        }}
       />
 
       <SkillBlueprintEditorModal

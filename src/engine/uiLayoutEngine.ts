@@ -128,11 +128,11 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
         ? 148
         : topBarDensity === 'compact'
           ? effectiveWidth >= 768
-            ? 272
+            ? 250
             : 184
           : effectiveWidth >= 1280
-            ? 388
-            : 348;
+            ? 316
+            : 292;
 
   let playerCardWidthPx = Math.round(
     tier === 'xs_portrait'
@@ -156,16 +156,18 @@ export function computeAdaptiveUiMetrics(input: AdaptiveUiInput): AdaptiveUiMetr
     centerStripMaxPx = clamp(effectiveWidth - 20, 220, 440);
   } else {
     let maxSideTrackPx = Math.max(col1WidthPx, estimatedCol3Px);
-    centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 32);
+    centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 28);
     if (centerStripMaxPx < 146 && isCompactLandscapeTop) {
       const deficit = 146 - centerStripMaxPx;
       const shrink = Math.min(deficit, Math.max(0, playerCardWidthPx - 118));
       playerCardWidthPx -= shrink;
       col1WidthPx -= shrink;
       maxSideTrackPx = Math.max(col1WidthPx, estimatedCol3Px);
-      centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 32);
+      centerStripMaxPx = Math.round(effectiveWidth - maxSideTrackPx * 2 - 28);
     }
-    centerStripMaxPx = clamp(centerStripMaxPx, 118, 440);
+    const maxDesktopCap =
+      effectiveWidth >= 1024 ? 600 : effectiveWidth >= 768 ? 480 : 440;
+    centerStripMaxPx = clamp(centerStripMaxPx, 118, maxDesktopCap);
   }
 
   // Bottom touch controls sizing: support independent joystick & action scaling

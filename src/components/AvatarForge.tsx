@@ -252,9 +252,27 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
         weaponLevel,
         profile.equippedGear,
         profile.gearLevels,
-        profile.unlockedNetworkNodes
+        profile.unlockedNetworkNodes,
+        {
+          bodyLevels: profile.martialBodyLevels,
+          unlockedMentalSkills: profile.unlockedMentalSkills,
+          mentalSkillLevels: profile.mentalSkillLevels,
+          manaBreathingActive: profile.manaBreathingEnabled,
+          soulArchetypeId: profile.soulArchetypeId,
+        }
       ),
-    [mergedAvatar, weaponLevel, profile.equippedGear, profile.gearLevels, profile.unlockedNetworkNodes]
+    [
+      mergedAvatar,
+      weaponLevel,
+      profile.equippedGear,
+      profile.gearLevels,
+      profile.unlockedNetworkNodes,
+      profile.martialBodyLevels,
+      profile.unlockedMentalSkills,
+      profile.mentalSkillLevels,
+      profile.manaBreathingEnabled,
+      profile.soulArchetypeId,
+    ]
   );
 
   const companionArchetype = useMemo(
@@ -337,12 +355,12 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 min-w-0 max-w-full">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
           {onOpenBlueprintEditor && (
             <button
               type="button"
               onClick={() => onOpenBlueprintEditor()}
-              className="px-3 py-2 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-xs font-black text-purple-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-xs font-black text-purple-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Workflow className="w-3.5 h-3.5 text-purple-300" />
               <span>{isEn ? 'Node Workbench' : 'محرر العقد الموحد'}</span>
@@ -357,7 +375,7 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
               <button
                 type="button"
                 onClick={onOpenAffinityModal}
-                className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 style={{ borderColor: `${innateEl.color}65`, color: innateEl.glowColor }}
               >
                 <span className="inline-flex items-center gap-0.5">
@@ -379,14 +397,14 @@ export const AvatarForge: React.FC<AvatarForgeProps> = ({
               </button>
             );
           })()}
-          <div className="px-3.5 py-2 rounded-xl bg-white/5 border border-white/10 text-xs tabular-nums">
+          <div className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/5 border border-white/10 text-xs tabular-nums flex items-center gap-1.5">
             <span className="text-[#94A3B8]">{t(language, 'powerRating')}: </span>
             <strong className="text-[#E6B85C] font-mono text-sm">{powerRating}</strong>
           </div>
           <button
             type="button"
             onClick={onStartCombat}
-            className="system-btn-primary px-4 py-2.5 rounded-xl text-xs font-black max-w-full sm:whitespace-nowrap flex items-center gap-1.5"
+            className="system-btn-primary min-h-[40px] px-4 py-2 rounded-xl text-xs font-black max-w-full sm:whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
           >
             <Swords className="w-4 h-4 shrink-0" />
             <span>{t(language, 'startSelectedCombat')}</span>

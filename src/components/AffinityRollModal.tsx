@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -23,9 +23,11 @@ import {
   FORBIDDEN_ELEMENT_IDS,
   INNATE_MAX_TRAITS,
   MATRIX_ELEMENTS,
+  computeForbiddenLotteryChancePct,
   getInnateRitualRequirement,
   type AffinityRollOutcome,
 } from '../data/elementsMatrix';
+import { getSoulArchetype } from '../data/soulCatalog';
 import { STORAGE_ITEM_META } from '../data/worldLaws';
 import { MENTAL_SKILLS_MAP } from '../data/mentalSkillsTree';
 
@@ -39,9 +41,8 @@ interface AffinityRollModalProps {
     outcome?: AffinityRollOutcome;
   };
   onPerformRitual?: (
-    mode: 'reforge' | 'expand',
-    chosenElement?: MatrixElementId
-  ) => { ok: boolean; succeeded?: boolean; message: string };
+    mode: 'reforge' | 'expand'
+  ) => { ok: boolean; succeeded?: boolean; rolledElement?: MatrixElementId; message: string };
   onClose: () => void;
 }
 
@@ -64,7 +65,6 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
   const isEn = language === 'en';
   const [rolling, setRolling] = useState(false);
   const [ritualMode, setRitualMode] = useState<'expand' | 'reforge'>('expand');
-  const [chosenElement, setChosenElement] = useState<MatrixElementId | ''>('');
   const [lastOutcome, setLastOutcome] = useState<AffinityRollOutcome | null>(null);
   const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -103,6 +103,21 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
     ]
   );
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
   if (!open) return null;
 
   const innateDef = MATRIX_ELEMENTS[currentInnates[0] || profile.innateElement];
@@ -134,9 +149,8 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
     hasLevel &&
     hasAllStats;
 
-  const selectableElements = ritualReq.allowedElements.filter(
-    (el) => effectiveMode === 'reforge' || !currentInnates.includes(el)
-  );
+  const soulDef = getSoulArchetype(profile.soulArchetypeId);
+  const forbiddenOddsPct = computeForbiddenLotteryChancePct(lck, profile.soulArchetypeId);
 
   const handleInitialAwaken = () => {
     setRolling(true);
@@ -154,11 +168,7 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
     if (!onPerformRitual) return;
     setRolling(true);
     window.setTimeout(() => {
-      const pick =
-        chosenElement && selectableElements.includes(chosenElement)
-          ? chosenElement
-          : undefined;
-      const res = onPerformRitual(effectiveMode, pick);
+      const res = onPerformRitual(effectiveMode);
       setRolling(false);
       setNotice({
         text: res.message,
@@ -170,9 +180,15 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
   return (
     <div
       dir={isEn ? 'ltr' : 'rtl'}
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-[70] bg-[#040812]/90 flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto"
     >
-      <div className="my-auto w-full max-w-4xl max-h-[92dvh] landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#E6B85C]/45 overflow-hidden shadow-2xl">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="my-auto w-full max-w-4xl max-h-[92dvh] landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#E6B85C]/45 overflow-hidden shadow-2xl"
+      >
         {/* Header */}
         <div className="landscape-modal-header px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#0A1120] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -192,16 +208,14 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
               </p>
             </div>
           </div>
-          {hasRolled && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-[#CBD5E1] cursor-pointer shrink-0"
-              aria-label={isEn ? 'Close' : 'إغلاق'}
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-w-[40px] min-h-[40px] p-2 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-[#CBD5E1] flex items-center justify-center cursor-pointer shrink-0"
+            aria-label={isEn ? 'Close (Esc)' : 'إغلاق (Esc)'}
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         {/* Scrollable Content */}
@@ -339,6 +353,24 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
             </div>
           )}
 
+          {/* Birth Soul Archetype Resonance Card */}
+          <div
+            className="p-4 rounded-xl bg-[#0B1222] border space-y-1.5"
+            style={{ borderColor: `${soulDef.color}65` }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-black" style={{ color: soulDef.glowColor }}>
+                {isEn ? `Birth Soul: ${soulDef.nameEn}` : `الروح الفطرية: ${soulDef.nameAr}`}
+              </span>
+              <span className="font-mono text-[#FDE047] tabular-nums">
+                {isEn
+                  ? `Forbidden Lottery Odds: ${forbiddenOddsPct}% (×${soulDef.forbiddenLotteryBoost})`
+                  : `احتمال سمة محرّمة بالقرعة: ${forbiddenOddsPct}% (×${soulDef.forbiddenLotteryBoost})`}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#CBD5E1]">{isEn ? soulDef.shortDescEn : soulDef.shortDescAr}</p>
+          </div>
+
           {/* Post-Creation Ritual Altar (Reforge Core OR Expand 1 -> 5 Traits) */}
           {isPostCreationLocked && onPerformRitual && (
             <div className="p-4 rounded-xl bg-[#090F1E] border border-[#38BDF8]/35 space-y-3.5">
@@ -346,13 +378,13 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
                 <div>
                   <h3 className="text-sm font-black text-white">
                     {isEn
-                      ? 'Ritual Altar — Affinity Reforge & Multi-Trait Expansion (Up to 5)'
-                      : 'مذبح الطقوس — إعادة الصياغة وتوسيع السمات (أحادية ← خماسية)'}
+                      ? 'Ritual Altar — Pure Random 12-Element Lottery (1 → 5 Traits)'
+                      : 'مذبح الطقوس — قرعة الـ 12 عنصراً العشوائية (أحادية ← خماسية)'}
                   </h3>
                   <p className="text-[11px] text-[#94A3B8]">
                     {isEn
-                      ? 'Dual, Triple, Quad & Quintuple traits carry severe backlash risk unless tempered by Gold, Rare Materials, Mental Skills, Blueprint Nodes & LCK.'
-                      : 'التحول من سمة أحادية إلى ثنائية أو ثلاثية أو خماسية يتطلب مواد نادرة ومهارات ذهنية ولفائف مع مخاطرة ارتداد حقيقية.'}
+                      ? 'All element awakenings are 100% pure random draws across Base and Forbidden traits—impossible to hand-pick. LCK and your Birth Soul shift Forbidden drop rates.'
+                      : 'إيقاظ أو إعادة صياغة السمات يتم دائماً عبر قرعة عشوائية 100% تشمل العناصر الأساسية والمحرّمة النادرة (بلا اختيار يدوي)، وتؤثر الروح والحظ في نسبتها.'}
                   </p>
                 </div>
 
@@ -360,10 +392,7 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
                   <button
                     type="button"
                     disabled={isMaxTraits}
-                    onClick={() => {
-                      setRitualMode('expand');
-                      setChosenElement('');
-                    }}
+                    onClick={() => setRitualMode('expand')}
                     className={`px-3 py-1.5 rounded-md text-xs font-black whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 ${
                       effectiveMode === 'expand'
                         ? 'bg-[#E6B85C] text-[#06101E]'
@@ -376,10 +405,7 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setRitualMode('reforge');
-                      setChosenElement('');
-                    }}
+                    onClick={() => setRitualMode('reforge')}
                     className={`px-3 py-1.5 rounded-md text-xs font-black whitespace-nowrap shrink-0 cursor-pointer ${
                       effectiveMode === 'reforge'
                         ? 'bg-[#38BDF8] text-[#06101E]'
@@ -391,48 +417,16 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
                 </div>
               </div>
 
-              {/* Target Element Selection */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-[#CBD5E1] block">
+              {/* Pure Random Lottery Odds Banner */}
+              <div className="p-3 rounded-xl bg-[#0A1326] border border-[#E6B85C]/30 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                <span className="font-bold text-[#E6B85C]">
+                  {isEn ? '100% Random Fate Draw Pool:' : 'قرعة القدر العشوائية (12 عنصراً):'}
+                </span>
+                <span className="text-[#CBD5E1] font-mono">
                   {isEn
-                    ? 'Target Element Affinity (or leave Random):'
-                    : 'اختر العنصر المستهدف للطقس (أو اتركه عشوائياً):'}
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setChosenElement('')}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer whitespace-nowrap shrink-0 ${
-                      chosenElement === ''
-                        ? 'bg-white/15 border-[#E6B85C] text-white'
-                        : 'bg-white/5 border-white/10 text-[#94A3B8]'
-                    }`}
-                  >
-                    {isEn ? 'Fated Random' : 'اختيار القدر (عشوائي)'}
-                  </button>
-                  {selectableElements.map((elId) => {
-                    const def = MATRIX_ELEMENTS[elId];
-                    const active = chosenElement === elId;
-                    return (
-                      <button
-                        key={elId}
-                        type="button"
-                        onClick={() => setChosenElement(elId)}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'bg-[#13203A] border-[#38BDF8] text-white'
-                            : 'bg-[#070B14] border-white/10 text-[#CBD5E1] hover:border-white/25'
-                        }`}
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: def.color }}
-                        />
-                        <span>{isEn ? def.nameEn : def.nameAr}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                    ? `Base Elements ${(100 - forbiddenOddsPct).toFixed(1)}% · Forbidden Elements ${forbiddenOddsPct}%`
+                    : `عناصر أساسية ${(100 - forbiddenOddsPct).toFixed(1)}% · عناصر محرّمة ${forbiddenOddsPct}%`}
+                </span>
               </div>
 
               {/* Ritual Requirements Checklist */}
@@ -706,14 +700,22 @@ export const AffinityRollModal: React.FC<AffinityRollModalProps> = ({
                 </span>
               </button>
             )}
-            {hasRolled && (
+            {hasRolled ? (
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl bg-emerald-500 text-[#052e16] text-xs font-black flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-500 text-[#052e16] text-xs font-black flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Check className="w-4 h-4" />
                 <span>{isEn ? 'Confirm & Continue' : 'تأكيد والمتابعة'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-xs font-bold text-[#CBD5E1] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isEn ? 'Later' : 'لاحقاً'}
               </button>
             )}
           </div>

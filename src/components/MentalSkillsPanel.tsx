@@ -22,6 +22,7 @@ import type {
 import { MENTAL_SKILLS_LIST, canUnlockMentalSkill, type MentalSkillDef } from '../data/mentalSkillsTree';
 import { BODY_PARTS_LIST, compileMartialCombo, DEFAULT_MARTIAL_COMBOS } from '../engine/martialNodeEngine';
 import { MATRIX_ELEMENTS } from '../data/elementsMatrix';
+import { computeSoulRecoverySpeedMultiplier, getSoulArchetype } from '../data/soulCatalog';
 import { computeFourBarCapacity } from '../engine/energyCascadeEngine';
 
 interface MentalSkillsPanelProps {
@@ -38,7 +39,7 @@ interface MentalSkillsPanelProps {
   onShowToast?: (msg: string) => void;
 }
 
-type TreeFilter = 'all' | 'foundation' | 'tactical' | 'arcane_law' | 'elemental_control' | 'body_martial';
+type TreeFilter = 'all' | 'foundation' | 'tactical' | 'arcane_law' | 'soul_mastery' | 'elemental_control' | 'body_martial';
 
 const MATRIX_LIST = Object.values(MATRIX_ELEMENTS);
 
@@ -65,9 +66,16 @@ export const MentalSkillsPanel: React.FC<MentalSkillsPanelProps> = ({
         bodyLevels: profile.martialBodyLevels,
         unlockedMentalSkills: profile.unlockedMentalSkills,
         mentalSkillLevels: profile.mentalSkillLevels,
+        soulArchetypeId: profile.soulArchetypeId,
         manaBreathingActive: profile.manaBreathingEnabled,
       }),
     [profile]
+  );
+
+  const soulDef = getSoulArchetype(profile.soulArchetypeId);
+  const recoveryProfile = useMemo(
+    () => computeSoulRecoverySpeedMultiplier(profile.soulArchetypeId, profile.unlockedMentalSkills),
+    [profile.soulArchetypeId, profile.unlockedMentalSkills]
   );
 
   const visibleSkills = useMemo(() => {
@@ -151,7 +159,33 @@ export const MentalSkillsPanel: React.FC<MentalSkillsPanelProps> = ({
             <div className="font-mono font-black text-base text-white">
               {Number(profile.soulEnergy.toFixed(2))} / {fourBars.maxSoul}
             </div>
-            <div className="text-[10px] text-[#94A3B8]">+0.00001/s {isEn ? 'Idle' : 'سكون'}</div>
+            <div className="text-[10px] text-[#94A3B8]">
+              +{fourBars.soulRegenPerSec}/s {isEn ? 'Idle' : 'سكون'}
+            </div>
+          </div>
+        </div>
+
+        {/* Birth Soul Archetype & 27h Freeze Immunity Strip */}
+        <div
+          className="p-3 rounded-xl bg-[#090F1E] border flex flex-wrap items-center justify-between gap-2 text-xs"
+          style={{ borderColor: `${soulDef.color}50` }}
+        >
+          <div className="space-y-0.5 min-w-0">
+            <div className="font-black" style={{ color: soulDef.glowColor }}>
+              {isEn ? soulDef.nameEn : soulDef.nameAr}
+            </div>
+            <div className="text-[11px] text-[#94A3B8]">
+              {isEn ? soulDef.shortDescEn : soulDef.shortDescAr}
+            </div>
+          </div>
+          <div className="text-[11px] font-mono tabular-nums text-[#CBD5E1] shrink-0">
+            {recoveryProfile.canBypassLockout
+              ? isEn
+                ? 'Active Recovery: Freeze Bypass ON'
+                : 'تعافٍ فائق: معفى من توقف التجمد'
+              : isEn
+                ? `Freeze Speed: ×${recoveryProfile.speedMultiplier.toFixed(2)}`
+                : `سرعة فك التجمد: ×${recoveryProfile.speedMultiplier.toFixed(2)}`}
           </div>
         </div>
 
@@ -233,10 +267,11 @@ export const MentalSkillsPanel: React.FC<MentalSkillsPanelProps> = ({
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
         {(
           [
-            { id: 'all', ar: `كل الذهنية (${MENTAL_SKILLS_LIST.length})`, en: `All 24 Mental` },
+            { id: 'all', ar: `كل الذهنية (${MENTAL_SKILLS_LIST.length})`, en: `All ${MENTAL_SKILLS_LIST.length} Mental` },
             { id: 'foundation', ar: 'الأساسيات', en: 'Foundation' },
             { id: 'tactical', ar: 'التكتيكية', en: 'Tactical' },
             { id: 'arcane_law', ar: 'القوانين العليا', en: 'Arcane Laws' },
+            { id: 'soul_mastery', ar: 'مهارات الروح والتجمد', en: 'Soul Mastery' },
             { id: 'elemental_control', ar: 'التحكم بالعناصر الـ 12', en: '12 Elements' },
             { id: 'body_martial', ar: 'الجسد والعقد القتالية (28)', en: '28 Martial & Body' },
           ] as { id: TreeFilter; ar: string; en: string }[]

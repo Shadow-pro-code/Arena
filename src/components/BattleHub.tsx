@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -6,7 +6,9 @@ import {
   BookOpen,
   Brain,
   Calendar,
+  Clock,
   Compass,
+  Download,
   Flame,
   Gift,
   HelpCircle,
@@ -15,6 +17,7 @@ import {
   Sliders,
   Sparkles,
   Swords,
+  UserPlus,
   Users,
   Workflow,
 } from 'lucide-react';
@@ -24,7 +27,9 @@ import type {
   CompanionOrder,
   PlayerProfile,
   PowerId,
+  ServerAccountSummary,
 } from '../types/game';
+import { sanitizeDimensionCode } from '../lib/authClient';
 import {
   ACHIEVEMENT_DEFS,
   ACTIVE_GAME_EVENTS,
@@ -36,7 +41,18 @@ import {
 import { getCompanionArchetype } from '../data/worldLaws';
 import { getAchievementCurrentValue } from '../hooks/usePlayerProgress';
 import { MATRIX_ELEMENTS } from '../data/elementsMatrix';
+import {
+  SOUL_FREEZE_BASE_MS,
+  evaluateSoulFreezeStatus,
+  formatFreezeCountdown,
+  getSoulArchetype,
+} from '../data/soulCatalog';
 import { computeFourBarCapacity } from '../engine/energyCascadeEngine';
+import {
+  formatEtheriaHourHHMM,
+  getEtheriaClockSnapshot,
+  getMedievalWatchName,
+} from '../engine/worldClock';
 import { AvatarPreview3D } from './AvatarPreview3D';
 import {
   t,
@@ -49,6 +65,7 @@ interface BattleHubProps {
   profile: PlayerProfile;
   language: AppLanguage;
   onlinePlayers: number;
+  serverAccount?: ServerAccountSummary | null;
   hubNotice?: string | null;
   onDismissHubNotice?: () => void;
   onEnterOpenWorld: () => void;
@@ -62,6 +79,10 @@ interface BattleHubProps {
   onOpenGuide: () => void;
   onOpenStorage: () => void;
   onOpenWorldMap: () => void;
+  onOpenAccountsModal?: () => void;
+  onOpenSoulFreezeModal?: () => void;
+  onCustomizeGuestHero?: () => void;
+  onExportSaveJson?: () => void;
 }
 
 interface HubAlertItem {
@@ -91,6 +112,7 @@ export const BattleHub: React.FC<BattleHubProps> = ({
   profile,
   language,
   onlinePlayers,
+  serverAccount,
   hubNotice,
   onDismissHubNotice,
   onEnterOpenWorld,
@@ -104,8 +126,19 @@ export const BattleHub: React.FC<BattleHubProps> = ({
   onOpenGuide,
   onOpenStorage,
   onOpenWorldMap,
+  onOpenAccountsModal,
+  onOpenSoulFreezeModal,
+  onCustomizeGuestHero,
+  onExportSaveJson,
 }) => {
   const isEn = language === 'en';
+  const [clockSnap, setClockSnap] = useState(() => getEtheriaClockSnapshot());
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setClockSnap(getEtheriaClockSnapshot());
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, []);
   const heroPower = useMemo(() => computePowerRating(profile), [profile]);
   const fourBars = useMemo(
     () =>
@@ -114,10 +147,19 @@ export const BattleHub: React.FC<BattleHubProps> = ({
         bodyLevels: profile.martialBodyLevels,
         unlockedMentalSkills: profile.unlockedMentalSkills,
         mentalSkillLevels: profile.mentalSkillLevels,
+        soulArchetypeId: profile.soulArchetypeId,
         manaBreathingActive: profile.manaBreathingEnabled,
       }),
     [profile]
   );
+  const soulDef = getSoulArchetype(profile.soulArchetypeId);
+  const soulFreezeStatus = evaluateSoulFreezeStatus({
+    soulFreezeUntil: profile.soulFreezeUntil,
+    soulFrozenAt: profile.soulFrozenAt,
+    soulFreezeDurationMs: profile.soulFreezeDurationMs || SOUL_FREEZE_BASE_MS,
+    soulArchetypeId: profile.soulArchetypeId,
+    unlockedMentalSkills: profile.unlockedMentalSkills,
+  });
   const innateEl = MATRIX_ELEMENTS[profile.innateElement];
   const weapon = WEAPONS[profile.avatar.weaponId];
   const weaponLevel = profile.weaponLevels[profile.avatar.weaponId] || 1;
@@ -127,6 +169,22 @@ export const BattleHub: React.FC<BattleHubProps> = ({
 
   const alerts = useMemo<HubAlertItem[]>(() => {
     const list: HubAlertItem[] = [];
+
+    if (soulFreezeStatus.isFrozen) {
+      list.push({
+        id: 'alert_soul_freeze',
+        accent: '#38BDF8',
+        icon: <AlertTriangle className="w-4 h-4 text-[#38BDF8]" />,
+        title: isEn
+          ? `SOUL EXHAUSTION FREEZE (${formatFreezeCountdown(soulFreezeStatus.remainingMs)} left · ${soulFreezeStatus.recoveryPct}%)`
+          : `تجمد الروح للاستعادة (متبقي ${formatFreezeCountdown(soulFreezeStatus.remainingMs)} · ${soulFreezeStatus.recoveryPct}%)`,
+        detail: isEn
+          ? 'Your hero is locked until Soul recovers to 100%. Use Soul Elixirs, train Soul Recovery skills, or switch to another Character Slot!'
+          : 'الشخصية مجمدة عن القتال والاستكشاف حتى تعود الروح إلى 100%. استخدم إكسيرات الروح، مهارات التعافي، أو انتقل لشخصية أخرى!',
+        actionLabel: isEn ? 'Inspect Freeze & Recovery' : 'تفاصيل التجمد وفكه',
+        onAction: onOpenSoulFreezeModal,
+      });
+    }
 
     if (profile.lastSparkWarning) {
       list.push({
@@ -250,7 +308,7 @@ export const BattleHub: React.FC<BattleHubProps> = ({
     });
 
     return list;
-  }, [profile, isEn, companionArch, onNavigate, onOpenCompanionForge]);
+  }, [profile, isEn, companionArch, soulFreezeStatus.isFrozen, soulFreezeStatus.remainingMs, soulFreezeStatus.recoveryPct, onNavigate, onOpenCompanionForge, onOpenSoulFreezeModal]);
 
   return (
     <main className="ui-shell-container space-y-[var(--ui-section-gap)]">
@@ -269,6 +327,64 @@ export const BattleHub: React.FC<BattleHubProps> = ({
               ✕
             </button>
           )}
+        </div>
+      )}
+
+      {profile.isGuest && (
+        <div className="p-4 rounded-xl bg-[#0D1A2B] border border-[#38BDF8]/45 text-xs sm:text-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            <UserPlus className="w-4 h-4 shrink-0 text-[#38BDF8] mt-0.5 sm:mt-0" />
+            <div className="min-w-0 leading-relaxed">
+              <span className="font-black text-[#E0F2FE]">
+                {isEn ? 'Guest Mode Active' : 'أنت تلعب حالياً بوضع الضيف'}
+              </span>
+              <span className="text-[#94A3B8] ms-2 text-xs">
+                {isEn
+                  ? 'Everything works immediately! Customize your hero, link a Cloud Account (Username/Email), or set a Dimension Code anytime.'
+                  : 'كل الأنظمة جاهزة فوراً — خصّص بطلك، أو اربط حسابك السحابي وكود البُعد لحفظ التقدم عبر الأجهزة.'}
+              </span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onCustomizeGuestHero && (
+              <button
+                type="button"
+                onClick={onCustomizeGuestHero}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#050C18] text-xs font-black flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Customize Hero' : 'تخصيص شخصيتي'}</span>
+              </button>
+            )}
+            {onOpenAccountsModal && (
+              <button
+                type="button"
+                onClick={onOpenAccountsModal}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#10B981]/18 hover:bg-[#10B981]/28 border border-[#34D399]/40 text-[#A7F3D0] text-xs font-black flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Cloud Account & Dimension' : 'الحساب السحابي وكود البُعد'}</span>
+              </button>
+            )}
+            {onExportSaveJson && (
+              <button
+                type="button"
+                onClick={onExportSaveJson}
+                className="min-h-[40px] px-3 py-2 rounded-lg bg-white/6 hover:bg-white/12 border border-white/15 text-[#E2E8F0] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>{isEn ? 'Backup JSON' : 'نسخة JSON'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 border border-white/15 text-[#E2E8F0] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[#E6B85C]" />
+              <span>{t(language, 'guideBtn')}</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -299,6 +415,10 @@ export const BattleHub: React.FC<BattleHubProps> = ({
                 <span aria-hidden="true">·</span>
                 <span className="font-mono">Lv.{weaponLevel}</span>
                 <span aria-hidden="true">·</span>
+                <span style={{ color: soulDef.glowColor }} className="font-bold">
+                  {isEn ? soulDef.nameEn : soulDef.nameAr}
+                </span>
+                <span aria-hidden="true">·</span>
                 <span className={profile.companionUnlocked && profile.companion.enabled ? 'text-[#34D399] font-bold' : 'text-[#94A3B8]'}>
                   {!profile.companionUnlocked
                     ? isEn
@@ -311,51 +431,62 @@ export const BattleHub: React.FC<BattleHubProps> = ({
               </div>
             </div>
 
-            {/* Clean Utility Buttons */}
-            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full w-full sm:w-auto">
+            {/* Aligned Utility Buttons */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:flex xl:flex-wrap xl:justify-end items-center gap-2 min-w-0 max-w-full w-full xl:w-auto">
               <button
                 type="button"
                 onClick={onOpenStorage}
-                className="min-h-[38px] max-w-full min-w-0 px-2.5 sm:px-3 py-2 rounded-xl bg-[#E6B85C]/12 hover:bg-[#E6B85C]/22 border border-[#E6B85C]/35 text-[11px] sm:text-xs font-bold text-[#FDE68A] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-[#E6B85C]/12 hover:bg-[#E6B85C]/22 border border-[#E6B85C]/35 text-[11px] sm:text-xs font-bold text-[#FDE68A] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
               >
                 <Shield className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
-                <span>{isEn ? 'Bag & Spatial' : 'الحقيبة والمخزن'}</span>
+                <span className="truncate">{isEn ? 'Bag & Spatial' : 'الحقيبة والمخزن'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenWorldMap}
-                className="min-h-[38px] max-w-full min-w-0 px-2.5 sm:px-3 py-2 rounded-xl bg-[#38BDF8]/12 hover:bg-[#38BDF8]/22 border border-[#38BDF8]/35 text-[11px] sm:text-xs font-bold text-[#7DD3FC] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-[#38BDF8]/12 hover:bg-[#38BDF8]/22 border border-[#38BDF8]/35 text-[11px] sm:text-xs font-bold text-[#7DD3FC] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
               >
                 <Compass className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span>{isEn ? 'Continent Map' : 'خريطة القارة'}</span>
+                <span className="truncate">{isEn ? 'Continent Map' : 'خريطة القارة'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenStory}
-                className="min-h-[38px] max-w-full min-w-0 px-2.5 sm:px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] sm:text-xs font-bold text-[#CBD5E1] flex items-center justify-center gap-1.5 text-center leading-tight transition-colors cursor-pointer"
+                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] sm:text-xs font-bold text-[#CBD5E1] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
               >
                 <BookOpen className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
-                <span className="break-words">{t(language, 'storyPrologue')}</span>
+                <span className="truncate">{t(language, 'storyPrologue')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenGuide}
-                className="min-h-[38px] max-w-full min-w-0 px-2.5 sm:px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] sm:text-xs font-bold text-[#CBD5E1] flex items-center justify-center gap-1.5 text-center leading-tight transition-colors cursor-pointer"
+                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] sm:text-xs font-bold text-[#CBD5E1] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
               >
                 <HelpCircle className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span className="break-words">{t(language, 'guideBtn')}</span>
+                <span className="truncate">{t(language, 'guideBtn')}</span>
               </button>
+
+              {onOpenAccountsModal && (
+                <button
+                  type="button"
+                  onClick={onOpenAccountsModal}
+                  className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-[#34D399]/12 hover:bg-[#34D399]/22 border border-[#34D399]/35 text-[11px] sm:text-xs font-bold text-[#A7F3D0] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <Users className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                  <span className="truncate">{isEn ? 'Accounts & Dim' : 'الحسابات والبُعد'}</span>
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={onOpenCustomizer}
-                className="min-h-[38px] max-w-full min-w-0 px-2.5 sm:px-3 py-2 rounded-xl bg-[#38BDF8]/12 hover:bg-[#38BDF8]/20 border border-[#38BDF8]/35 text-[11px] sm:text-xs font-black text-[#E0F2FE] flex items-center justify-center gap-1.5 text-center leading-tight transition-colors cursor-pointer"
+                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-[#38BDF8]/12 hover:bg-[#38BDF8]/20 border border-[#38BDF8]/35 text-[11px] sm:text-xs font-black text-[#E0F2FE] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
               >
                 <Sliders className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span className="break-words">{t(language, 'settingsBtn')}</span>
+                <span className="truncate">{t(language, 'settingsBtn')}</span>
               </button>
             </div>
           </div>
@@ -540,10 +671,12 @@ export const BattleHub: React.FC<BattleHubProps> = ({
             <div
               key={al.id}
               className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.025] transition-colors"
-              style={{ borderInlineStart: `3px solid ${al.accent}` }}
             >
               <div className="flex items-start gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
+                <div
+                  className="w-9 h-9 rounded-lg bg-white/5 border flex items-center justify-center shrink-0 mt-0.5"
+                  style={{ borderColor: `${al.accent}55`, backgroundColor: `${al.accent}14` }}
+                >
                   {al.icon}
                 </div>
                 <div className="min-w-0 space-y-0.5">
@@ -559,7 +692,7 @@ export const BattleHub: React.FC<BattleHubProps> = ({
                 <button
                   type="button"
                   onClick={al.onAction}
-                  className="px-3.5 py-2 rounded-xl bg-white/6 hover:bg-white/12 border border-white/15 text-xs font-bold text-[#F8FAFC] whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-center"
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/6 hover:bg-white/12 border border-white/15 text-xs font-bold text-[#F8FAFC] whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-center"
                 >
                   {al.actionLabel}
                 </button>
@@ -613,23 +746,52 @@ export const BattleHub: React.FC<BattleHubProps> = ({
         </div>
       </section>
 
-      {/* World Progress Footer Strip */}
+      {/* World Progress, Dimension Realm & Real-Time Etheria Clock Footer Strip */}
       <div className="isekai-card p-4 rounded-xl border border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs text-[#94A3B8] tabular-nums">
-        <span>
-          {isEn ? 'Etheria Open World Progress:' : 'تقدم استكشاف إيثيريا:'}{' '}
-          <strong className="text-white font-mono">
-            {profile.discoveredRegions.length}/{OVERWORLD_MAP.regions?.length || 9}
-          </strong>{' '}
-          {isEn ? 'Regions' : 'أقاليم'} ·{' '}
-          <strong className="text-[#34D399] font-mono">
-            {profile.exploredChunks.length}
-          </strong>{' '}
-          {isEn ? 'Chunks' : 'قطاع'} ·{' '}
-          <strong className="text-[#38BDF8] font-mono">
-            {profile.defeatedSecretBossIds.length}/4
-          </strong>{' '}
-          {isEn ? 'Secret Bosses' : 'زعماء سريون'}
-        </span>
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0C1628] border border-[#E6B85C]/30 text-[#FDE68A] font-mono">
+            <Clock className="w-3.5 h-3.5 text-[#E6B85C]" />
+            <span>{formatEtheriaHourHHMM(clockSnap.worldTimeHour)}</span>
+            <span className="text-[#94A3B8]">·</span>
+            <span className="font-sans font-bold">
+              {getMedievalWatchName(clockSnap.worldTimeHour, isEn)}
+            </span>
+            <span className="text-[#64748B]">·</span>
+            <span>
+              {isEn ? `Cycle ${clockSnap.cycleOfDay}/4` : `دورة ${clockSnap.cycleOfDay}/4`}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={onOpenAccountsModal}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0C1A2E] hover:bg-[#132642] border border-[#38BDF8]/35 text-[#7DD3FC] font-mono cursor-pointer transition-colors"
+          >
+            <Compass className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span>{isEn ? 'Dim:' : 'البُعد:'}</span>
+            <strong dir="ltr">{sanitizeDimensionCode(profile.dimensionCode)}</strong>
+            {serverAccount && (
+              <>
+                <span className="text-[#64748B]">·</span>
+                <span className="text-emerald-300">@{serverAccount.username}</span>
+              </>
+            )}
+          </button>
+          <span>
+            {isEn ? 'Etheria Open World Progress:' : 'تقدم استكشاف إيثيريا:'}{' '}
+            <strong className="text-white font-mono">
+              {profile.discoveredRegions.length}/{OVERWORLD_MAP.regions?.length || 9}
+            </strong>{' '}
+            {isEn ? 'Regions' : 'أقاليم'} ·{' '}
+            <strong className="text-[#34D399] font-mono">
+              {profile.exploredChunks.length}
+            </strong>{' '}
+            {isEn ? 'Chunks' : 'قطاع'} ·{' '}
+            <strong className="text-[#38BDF8] font-mono">
+              {profile.defeatedSecretBossIds.length}/4
+            </strong>{' '}
+            {isEn ? 'Secret Bosses' : 'زعماء سريون'}
+          </span>
+        </div>
         <button
           type="button"
           onClick={() => onNavigate('rewards')}

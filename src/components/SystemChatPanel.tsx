@@ -11,10 +11,12 @@ interface SystemChatPanelProps {
   connected: boolean;
   connectionMode?: ConnectionMode;
   activeRoom?: OnlineRoomSummary | null;
+  activeDimension?: string | null;
   worldMessages: ChatMessage[];
   roomMessages: ChatMessage[];
+  dimensionMessages?: ChatMessage[];
   onSendChat: (
-    channel: 'world' | 'room',
+    channel: 'world' | 'room' | 'dimension',
     text: string,
     senderName: string,
     senderRank: string,
@@ -35,8 +37,10 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
   connected,
   connectionMode,
   activeRoom,
+  activeDimension,
   worldMessages,
   roomMessages,
+  dimensionMessages = [],
   onSendChat,
   manaCostPerSend = 0,
   currentMana,
@@ -46,7 +50,9 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
   onClose,
 }) => {
   const isEn = language === 'en';
-  const [channel, setChannel] = useState<'world' | 'room'>(activeRoom ? 'room' : 'world');
+  const [channel, setChannel] = useState<'world' | 'room' | 'dimension'>(
+    activeRoom ? 'room' : activeDimension ? 'dimension' : 'world'
+  );
   const [draft, setDraft] = useState('');
   const [manaWarning, setManaWarning] = useState('');
   const feedRef = useRef<HTMLDivElement | null>(null);
@@ -64,12 +70,17 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
     if (activeRoomId && prevRoomIdRef.current !== activeRoomId) {
       setChannel('room');
     } else if (!activeRoomId) {
-      setChannel((prev) => (prev === 'room' ? 'world' : prev));
+      setChannel((prev) => (prev === 'room' ? (activeDimension ? 'dimension' : 'world') : prev));
     }
     prevRoomIdRef.current = activeRoomId;
-  }, [activeRoomId]);
+  }, [activeRoomId, activeDimension]);
 
-  const activeList = channel === 'room' ? roomMessages : worldMessages;
+  const activeList =
+    channel === 'room'
+      ? roomMessages
+      : channel === 'dimension'
+      ? dimensionMessages
+      : worldMessages;
 
   useEffect(() => {
     if (feedRef.current) {
@@ -98,6 +109,7 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
     const clean = draft.trim();
     if (!clean || !chatReady) return;
     if (channel === 'room' && !activeRoom) return;
+    if (channel === 'dimension' && !activeDimension) return;
     if (tryCommitSend(clean, false)) {
       setDraft('');
     }
@@ -106,6 +118,7 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
   const handleQuick = (phrase: string) => {
     if (!chatReady) return;
     if (channel === 'room' && !activeRoom) return;
+    if (channel === 'dimension' && !activeDimension) return;
     tryCommitSend(trQuickChat(language, phrase), true);
   };
 
@@ -167,10 +180,18 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
                   ? `${effectiveManaCost} Mana / Whisper (Wilderness)`
                   : `${effectiveManaCost} مانا / همسة (برية أو معركة)`}
               </span>
+              {activeDimension && !activeRoom && (
+                <>
+                  <span className="text-[#475569]">·</span>
+                  <span dir="ltr" className="font-mono-num text-[#38BDF8] truncate">
+                    {activeDimension}
+                  </span>
+                </>
+              )}
               {activeRoom && (
                 <>
                   <span className="text-[#475569]">·</span>
-                  <span className="font-mono-num text-[#E6B85C] truncate">
+                  <span dir="ltr" className="font-mono-num text-[#E6B85C] truncate">
                     {isEn ? 'Room' : 'ميثاق'} {activeRoom.code}
                   </span>
                 </>
@@ -185,7 +206,7 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
             <button
               type="button"
               onClick={() => setChannel('world')}
-              className={`px-2.5 py-1 text-[11px] font-bold rounded transition-colors cursor-pointer whitespace-nowrap ${
+              className={`min-h-[30px] px-2.5 py-1 text-[11px] font-bold rounded transition-colors cursor-pointer whitespace-nowrap ${
                 channel === 'world'
                   ? 'system-btn-primary'
                   : 'text-[#94A3B8] hover:text-[#F1F5F9]'
@@ -193,6 +214,20 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
             >
               {isEn ? 'Continent' : 'القارة'}
             </button>
+            {activeDimension && (
+              <button
+                type="button"
+                onClick={() => setChannel('dimension')}
+                title={isEn ? 'Peaceful Dimension Realm Channel' : 'قناة عالم البُعد المشترك السلمي'}
+                className={`min-h-[30px] px-2.5 py-1 text-[11px] font-bold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                  channel === 'dimension'
+                    ? 'system-btn-primary'
+                    : 'text-[#7DD3FC] hover:text-[#F1F5F9]'
+                }`}
+              >
+                {isEn ? 'Dimension' : 'البُعد'}
+              </button>
+            )}
             <button
               type="button"
               disabled={!activeRoom}
@@ -206,7 +241,7 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
                   ? 'Join a party pact first to enable room whisper'
                   : 'انضم لميثاق فرقة أولاً لتفعيل همس الغرفة'
               }
-              className={`px-2.5 py-1 text-[11px] font-bold rounded transition-colors flex items-center gap-1 whitespace-nowrap ${
+              className={`min-h-[30px] px-2.5 py-1 text-[11px] font-bold rounded transition-colors flex items-center gap-1 whitespace-nowrap ${
                 !activeRoom
                   ? 'opacity-40 text-[#64748B] cursor-not-allowed'
                   : channel === 'room'
@@ -253,6 +288,10 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
                 ? isEn
                   ? 'Party whisper crystal attuned — transmit a sigil or greeting!'
                   : 'بلورة الفرقة مضبوطة — أرسل إشارة سريعة أو همسة للرفاق!'
+                : channel === 'dimension'
+                ? isEn
+                  ? `Dimension [${activeDimension}] crystal attuned — chat with fellow explorers!`
+                  : `بلورة البُعد [${activeDimension}] متّصلة — تواصل مع المستكشفين في نفس البُعد!`
                 : isEn
                 ? 'Continent crystal clear — project your voice across Etheria!'
                 : 'موجة القارة صافية — أرسل همستك الأثيرية عبر إيثيريا!'}
@@ -310,7 +349,7 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
             <button
               key={phrase}
               type="button"
-              disabled={!chatReady || insufficientMana || (channel === 'room' && !activeRoom)}
+              disabled={!chatReady || insufficientMana || (channel === 'room' && !activeRoom) || (channel === 'dimension' && !activeDimension)}
               onClick={() => handleQuick(phrase)}
               className="px-2 py-1 text-[10px] sm:text-[11px] font-semibold rounded-md bg-[#111A2E] hover:bg-[#192846] disabled:opacity-40 text-[#CBD5E1] hover:text-[#F8FAFC] border border-white/10 transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -329,13 +368,17 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
           type="text"
           value={draft}
           maxLength={180}
-          disabled={!chatReady || (channel === 'room' && !activeRoom)}
+          disabled={!chatReady || (channel === 'room' && !activeRoom) || (channel === 'dimension' && !activeDimension)}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={
             channel === 'room'
               ? isEn
                 ? 'Transmit whisper to party crystal...'
                 : 'همسة أثيرية لأعضاء الفرقة...'
+              : channel === 'dimension'
+              ? isEn
+                ? `Whisper inside Dimension ${activeDimension || ''}...`
+                : `همسة لمستكشفي البُعد ${activeDimension || ''}...`
               : isEn
               ? 'Send Etheric Whisper across Etheria...'
               : 'أرسل همسة عبر بلورة الأثير...'
@@ -344,7 +387,7 @@ export const SystemChatPanel: React.FC<SystemChatPanelProps> = ({
         />
         <button
           type="submit"
-          disabled={!chatReady || insufficientMana || !draft.trim() || (channel === 'room' && !activeRoom)}
+          disabled={!chatReady || insufficientMana || !draft.trim() || (channel === 'room' && !activeRoom) || (channel === 'dimension' && !activeDimension)}
           className="min-h-[42px] px-4 py-2 text-xs font-bold system-btn-primary disabled:opacity-40 rounded-lg flex items-center gap-1.5 shrink-0 cursor-pointer"
         >
           <Send className="w-3.5 h-3.5" />

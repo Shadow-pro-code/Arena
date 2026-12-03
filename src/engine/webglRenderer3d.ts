@@ -23,6 +23,7 @@ import type {
   RenderScenePayload,
 } from './renderer3d';
 import { detectWebGLCapability, type WebGLHardwareTier } from './webglCapability';
+import { FloatingLabelPlacer } from './floatingLabelPlacer';
 
 const _v3 = new THREE.Vector3();
 const _v3b = new THREE.Vector3();
@@ -119,6 +120,17 @@ const ARENA_LIGHTING: Record<string, LightingPreset> = {
     rimColor: '#FDA4AF',
     rimIntensity: 0.8,
     sunDir: [34, 46, 26],
+    exposure: 1.1,
+  },
+  soul_sanctum_abyss: {
+    keyColor: '#D8F3FF',
+    keyIntensity: 2.38,
+    hemiSky: '#2DD4BF',
+    hemiGround: '#13162D',
+    hemiIntensity: 1.14,
+    rimColor: '#C084FC',
+    rimIntensity: 1.2,
+    sunDir: [22, 36, -18],
     exposure: 1.1,
   },
 };
@@ -392,6 +404,7 @@ export class WebGLRenderer3D {
   private lastRenderTime = performance.now();
   private contextLost = false;
   private disposed = false;
+  private labelPlacer = new FloatingLabelPlacer();
 
   private onContextLostCb?: () => void;
 
@@ -442,6 +455,10 @@ export class WebGLRenderer3D {
         uTopColor: { value: new THREE.Color('#091022') },
         uHorizonColor: { value: new THREE.Color('#1B2D4B') },
         uBottomColor: { value: new THREE.Color('#0A0F1A') },
+        uSunDir: { value: new THREE.Vector3(0.4, 0.7, -0.5).normalize() },
+        uSunAlpha: { value: 0.9 },
+        uMoonAlpha: { value: 0.0 },
+        uStarAlpha: { value: 0.0 },
       },
       vertexShader: `
         varying vec3 vLocalPos;
@@ -454,12 +471,43 @@ export class WebGLRenderer3D {
         uniform vec3 uTopColor;
         uniform vec3 uHorizonColor;
         uniform vec3 uBottomColor;
+        uniform vec3 uSunDir;
+        uniform float uSunAlpha;
+        uniform float uMoonAlpha;
+        uniform float uStarAlpha;
         varying vec3 vLocalPos;
         void main() {
-          float h = clamp(vLocalPos.y, -1.0, 1.0);
+          vec3 dir = normalize(vLocalPos);
+          float h = clamp(dir.y, -1.0, 1.0);
           vec3 col = h >= 0.0
             ? mix(uHorizonColor, uTopColor, pow(h, 0.58))
             : mix(uHorizonColor, uBottomColor, pow(-h, 0.65));
+
+          // Procedural stars (strictly when uStarAlpha > 0.02 & above horizon)
+          if (uStarAlpha > 0.02 && h > 0.06) {
+            vec2 starCell = floor(vec2(atan(dir.z, dir.x) * 42.0, dir.y * 84.0));
+            float rnd = fract(sin(dot(starCell, vec2(127.1, 311.7))) * 43758.5453);
+            if (rnd > 0.985) {
+              float tw = smoothstep(0.985, 0.999, rnd);
+              col += vec3(0.75, 0.88, 1.0) * tw * uStarAlpha * smoothstep(0.06, 0.28, h);
+            }
+          }
+
+          // Solar Disc + Atmospheric Halo
+          if (uSunAlpha > 0.02) {
+            float sunDot = max(0.0, dot(dir, normalize(uSunDir)));
+            float halo = pow(sunDot, 20.0) * 0.42 + smoothstep(0.9965, 0.9992, sunDot) * 1.15;
+            col += vec3(1.0, 0.88, 0.62) * halo * uSunAlpha;
+          }
+
+          // Silver Moon opposite Sun when Night / Dusk / Dawn
+          if (uMoonAlpha > 0.02) {
+            vec3 moonDir = normalize(vec3(-uSunDir.x, max(0.24, abs(uSunDir.y) * 0.7 + 0.18), -uSunDir.z));
+            float moonDot = max(0.0, dot(dir, moonDir));
+            float moonHalo = pow(moonDot, 36.0) * 0.25 + smoothstep(0.9978, 0.9993, moonDot) * 0.95;
+            col += vec3(0.84, 0.94, 1.0) * moonHalo * uMoonAlpha;
+          }
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -2280,15 +2328,18 @@ export class WebGLRenderer3D {
     // Horizon Fog & Sky Color (responds smoothly to Overworld biome + Day/Night cycle)
     const hour = payload.worldTimeHour ?? 12;
     const isOverworldDiurnal = Boolean(payload.isOverworld);
+    const isNightHour = hour >= 20 || hour < 5;
+    const isDawnHour = hour >= 5 && hour < 8;
+    const isDuskHour = hour >= 17.5 && hour < 20;
     const diurnalHex = !isOverworldDiurnal
       ? null
-      : hour >= 5 && hour < 8
+      : isDawnHour
         ? '#FDBA74'
         : hour >= 8 && hour < 17.5
           ? '#7DD3FC'
-          : hour >= 17.5 && hour < 20
+          : isDuskHour
             ? '#FB7185'
-            : '#0F1B3D';
+            : '#09112A';
     const skyTargetHex =
       payload.isOverworld && payload.biomeSkyTint ? payload.biomeSkyTint : payload.arena.skyHorizon;
     const fogTargetHex =
@@ -2297,22 +2348,33 @@ export class WebGLRenderer3D {
     _c1.set(skyTargetHex);
     if (diurnalHex) {
       _c3.set(diurnalHex);
-      _c1.lerp(_c3, hour >= 20 || hour < 5 ? 0.68 : 0.42);
+      _c1.lerp(_c3, isNightHour ? 0.82 : 0.45);
     }
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.lerp(_c1, damp);
     }
     this.skyDomeMat.uniforms.uHorizonColor.value.lerp(_c1, damp);
-    _c3.copy(_c1).multiplyScalar(hour >= 20 || hour < 5 ? 0.22 : 0.38);
+    _c3.copy(_c1).multiplyScalar(isNightHour ? 0.14 : 0.36);
     this.skyDomeMat.uniforms.uTopColor.value.lerp(_c3, damp);
-    _c3.copy(_c1).multiplyScalar(0.22);
+    _c3.copy(_c1).multiplyScalar(isNightHour ? 0.12 : 0.22);
     this.skyDomeMat.uniforms.uBottomColor.value.lerp(_c3, damp);
+
+    // Update skyDome solar arc, moon & starfield uniforms
+    const sunTheta = ((hour - 6) / 24) * Math.PI * 2;
+    const sunY = Math.max(0.08, Math.sin(sunTheta));
+    this.skyDomeMat.uniforms.uSunDir.value.set(Math.cos(sunTheta) * 0.85, sunY, -0.45).normalize();
+    const targetSunA = !isOverworldDiurnal ? 0.85 : isNightHour ? 0.0 : isDawnHour || isDuskHour ? 0.72 : 1.0;
+    const targetMoonA = !isOverworldDiurnal ? 0.0 : isNightHour ? 0.95 : isDuskHour ? 0.55 : isDawnHour ? 0.32 : 0.0;
+    const targetStarA = !isOverworldDiurnal ? 0.15 : isNightHour ? 0.95 : isDuskHour || isDawnHour ? 0.42 : 0.0;
+    this.skyDomeMat.uniforms.uSunAlpha.value += (targetSunA - this.skyDomeMat.uniforms.uSunAlpha.value) * damp;
+    this.skyDomeMat.uniforms.uMoonAlpha.value += (targetMoonA - this.skyDomeMat.uniforms.uMoonAlpha.value) * damp;
+    this.skyDomeMat.uniforms.uStarAlpha.value += (targetStarA - this.skyDomeMat.uniforms.uStarAlpha.value) * damp;
 
     if (this.scene.fog instanceof THREE.FogExp2) {
       _c2.set(fogTargetHex);
       if (diurnalHex) {
         _c3.set(diurnalHex);
-        _c2.lerp(_c3, hour >= 20 || hour < 5 ? 0.65 : 0.35);
+        _c2.lerp(_c3, isNightHour ? 0.78 : 0.38);
       }
       this.scene.fog.color.lerp(_c2, damp);
       const targetDensity =
@@ -2328,13 +2390,15 @@ export class WebGLRenderer3D {
 
     // Key Sun Light + Tight Moving Shadow Frustum centered near focus target
     const sunArc = isOverworldDiurnal
-      ? Math.max(0.38, Math.min(1.12, 0.72 + Math.sin(((hour - 6) / 24) * Math.PI * 2) * 0.42))
+      ? isNightHour
+        ? 0.36
+        : Math.max(0.46, Math.min(1.15, 0.72 + Math.sin(sunTheta) * 0.42))
       : 1.0;
 
     _c1.set(preset.keyColor);
     if (diurnalHex) {
-      _c3.set(hour >= 20 || hour < 5 ? '#93C5FD' : hour >= 17.5 || hour < 8 ? '#FDBA74' : '#FFFBEB');
-      _c1.lerp(_c3, 0.45);
+      _c3.set(isNightHour ? '#7DD3FC' : isDawnHour || isDuskHour ? '#FDBA74' : '#FFFBEB');
+      _c1.lerp(_c3, isNightHour ? 0.62 : 0.45);
     }
     if (payload.isOverworld && payload.biomeSkyTint) {
       _c3.set(payload.biomeSkyTint);
@@ -2348,7 +2412,7 @@ export class WebGLRenderer3D {
     _c1.set(preset.hemiSky);
     if (diurnalHex) {
       _c3.set(diurnalHex);
-      _c1.lerp(_c3, 0.38);
+      _c1.lerp(_c3, isNightHour ? 0.6 : 0.38);
     }
     if (payload.isOverworld && payload.biomeSkyTint) {
       _c3.set(payload.biomeSkyTint);
@@ -2357,17 +2421,19 @@ export class WebGLRenderer3D {
     this.hemiLight.color.lerp(_c1, damp);
     _c2.set(preset.hemiGround);
     this.hemiLight.groundColor.lerp(_c2, damp);
+    const hemiNightScale = isOverworldDiurnal && isNightHour ? 0.56 : 0.72 + sunArc * 0.28;
     this.hemiLight.intensity +=
-      (preset.hemiIntensity * qualBoost * (0.72 + sunArc * 0.28) - this.hemiLight.intensity) * damp;
+      (preset.hemiIntensity * qualBoost * hemiNightScale - this.hemiLight.intensity) * damp;
 
     // Rim Light
-    _c1.set(diurnalHex && (hour >= 20 || hour < 5) ? '#38BDF8' : preset.rimColor);
+    _c1.set(diurnalHex && isNightHour ? '#38BDF8' : preset.rimColor);
     this.rimLight.color.lerp(_c1, damp);
     this.rimLight.intensity += (preset.rimIntensity - this.rimLight.intensity) * damp;
 
     const exposureBoost = payload.quality === 'impossible' ? 1.06 : payload.quality === 'mythic' ? 1.02 : 0.98;
+    const diurnalExpScale = isOverworldDiurnal && isNightHour ? 0.86 : 1.0;
     this.renderer.toneMappingExposure +=
-      (preset.exposure * exposureBoost - this.renderer.toneMappingExposure) * damp;
+      (preset.exposure * exposureBoost * diurnalExpScale - this.renderer.toneMappingExposure) * damp;
 
     const p1 = payload.fighters.find((f) => f.team === 'player1');
     const fx = p1 ? p1.x : 0;
@@ -3064,12 +3130,40 @@ export class WebGLRenderer3D {
       ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     }
 
-    // Fighter HP bars & names
+    // Reset de-overlap label placer for all floating tags
+    this.labelPlacer.reset();
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = 'rgba(5, 9, 18, 0.88)';
+    const drawClampedLabel = (
+      rawX: number,
+      rawY: number,
+      text: string,
+      color: string,
+      maxShifts = 3
+    ) => {
+      const placed = this.labelPlacer.tryPlace(ctx, rawX, rawY, text, w, h, {
+        maxVerticalShifts: maxShifts,
+      });
+      if (!placed) return false;
+      ctx.strokeText(text, placed.sx, placed.sy);
+      ctx.fillStyle = color;
+      ctx.fillText(text, placed.sx, placed.sy);
+      return true;
+    };
+
+    // Fighter & Dimension Explorer HP bars & names
     for (const f of payload.fighters) {
       if (f.hp <= 0) continue;
       const pt = this.projectToScreen(f.x, f.y + 2.3 * f.avatar.heightScale, f.z, w, h);
       if (!pt) continue;
       const [sx, sy] = pt;
+      if (f.isDimensionExplorer) {
+        ctx.font = 'bold 11.5px Tajawal, sans-serif';
+        drawClampedLabel(sx, sy - 6, `[بُعد] ${f.name}`, '#38BDF8', 3);
+        continue;
+      }
       const bw = 64;
       ctx.fillStyle = 'rgba(8, 12, 22, 0.82)';
       ctx.fillRect(sx - bw / 2, sy - 6, bw, 7);
@@ -3083,15 +3177,20 @@ export class WebGLRenderer3D {
             : '#EF4444';
       ctx.fillRect(sx - bw / 2 + 1, sy - 5, (bw - 2) * ratio, 5);
       ctx.font = 'bold 11px Tajawal, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = f.isCompanion ? '#6EE7B7' : '#F8FAFC';
-      ctx.fillText(f.isCompanion ? `★ ${f.name}` : f.name, sx, sy - 11);
+      drawClampedLabel(
+        sx,
+        sy - 11,
+        f.isCompanion ? `★ ${f.name}` : f.name,
+        f.isCompanion ? '#6EE7B7' : '#F8FAFC',
+        2
+      );
     }
 
-    // Monster & Boss HP bars
+    // Monster & Boss HP bars + [Lv.X] tags
     for (const m of payload.monsters) {
       if (m.hp <= 0) continue;
-      const scale = MONSTERS[m.archetype]?.scale || 1;
+      const def = MONSTERS[m.archetype];
+      const scale = def?.scale || 1;
       const pt = this.projectToScreen(m.x, m.y + 2.25 * scale, m.z, w, h);
       if (!pt) continue;
       const [sx, sy] = pt;
@@ -3101,73 +3200,88 @@ export class WebGLRenderer3D {
       const ratio = Math.max(0, Math.min(1, m.hp / Math.max(1, m.maxHp)));
       ctx.fillStyle = m.isBoss ? '#F59E0B' : '#F43F5E';
       ctx.fillRect(sx - bw / 2 + 1, sy - 4, (bw - 2) * ratio, 4);
-      if (m.isBoss || m.speciesRank) {
-        ctx.font = m.isBoss ? 'bold 12px Tajawal, sans-serif' : 'bold 10px Tajawal, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = m.isBoss ? '#FDE047' : '#F8FAFC';
-        ctx.fillText(m.isBoss ? `★ ${m.name}` : m.name, sx, sy - 10);
-      }
+      const lv = m.level || Math.max(1, def?.tier || 1);
+      const labelColor = m.isBoss ? '#FDE047' : lv <= 4 ? '#A7F3D0' : '#F8FAFC';
+      ctx.font = m.isBoss ? 'bold 12px Tajawal, sans-serif' : 'bold 10.5px Tajawal, sans-serif';
+      const labelText = m.isBoss ? `★ [Lv.${lv}] ${m.name}` : `[Lv.${lv}] ${m.name}`;
+      drawClampedLabel(sx, sy - 10, labelText, labelColor, 2);
     }
 
-    // World NPC, Portal & Dungeon Gate Labels (culled cleanly to nearby 48m radius)
     const p1Pos = payload.fighters.find((f) => f.team === 'player1');
     const labelNpcs = payload.dynamicNpcs || payload.arena.worldNpcs;
     if (payload.showFloorLabels && labelNpcs) {
+      ctx.font = 'bold 11px Tajawal, sans-serif';
+      const nearbyNpcs: { npc: (typeof labelNpcs)[number]; dist: number }[] = [];
       for (const npc of labelNpcs) {
-        if (p1Pos && Math.hypot(npc.x - p1Pos.x, npc.z - p1Pos.z) > 48) continue;
+        const dist = p1Pos ? Math.hypot(npc.x - p1Pos.x, npc.z - p1Pos.z) : 0;
+        const isAmbientCitizen =
+          npc.role === 'villager' ||
+          npc.role === 'woman' ||
+          npc.role === 'child' ||
+          npc.role === 'merchant' ||
+          npc.role === 'guard';
+        const hasJobs = Boolean(npc.jobIds && npc.jobIds.length > 0);
+        const limit = isAmbientCitizen && !hasJobs ? 22 : 28;
+        if (p1Pos && dist > limit) continue;
+        nearbyNpcs.push({ npc, dist });
+      }
+      nearbyNpcs.sort((a, b) => a.dist - b.dist);
+      let drawnNpcCount = 0;
+      for (const { npc } of nearbyNpcs) {
+        if (drawnNpcCount >= 7) break;
         const pt = this.projectToScreen(npc.x, 2.35, npc.z, w, h);
         if (!pt) continue;
-        ctx.font = 'bold 11px Tajawal, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = npc.accentColor || '#38BDF8';
         const rankTag = npc.rankGrade ? `[${npc.rankGrade}] ` : '';
-        ctx.fillText(`${rankTag}${npc.name}`, pt[0], pt[1]);
+        if (drawClampedLabel(pt[0], pt[1], `${rankTag}${npc.name}`, npc.accentColor || '#38BDF8', 3)) {
+          drawnNpcCount += 1;
+        }
       }
     }
 
     if (payload.showFloorLabels && payload.arena.worldPortals) {
+      ctx.font = 'bold 12px Tajawal, sans-serif';
       for (const wp of payload.arena.worldPortals) {
+        if (p1Pos && Math.hypot(wp.x - p1Pos.x, wp.z - p1Pos.z) > 36) continue;
         const pt = this.projectToScreen(wp.x, 3.6, wp.z, w, h);
         if (!pt) continue;
-        ctx.font = 'bold 12px Tajawal, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = wp.color;
-        ctx.fillText(wp.label, pt[0], pt[1]);
+        drawClampedLabel(pt[0], pt[1], wp.label, wp.color, 2);
       }
     }
 
     if (payload.showFloorLabels && payload.arena.sceneryProps) {
+      ctx.font = 'bold 12px Tajawal, sans-serif';
       for (const sp of payload.arena.sceneryProps) {
         if (sp.kind === 'dungeon_gate') {
+          if (p1Pos && Math.hypot(sp.x - p1Pos.x, sp.z - p1Pos.z) > 36) continue;
           const pt = this.projectToScreen(sp.x, 4.9 * (sp.scale || 1), sp.z, w, h);
           if (!pt) continue;
-          ctx.font = 'bold 12px Tajawal, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = sp.accentColor || '#A855F7';
-          ctx.fillText('بوابة مغارة [G]', pt[0], pt[1]);
+          drawClampedLabel(pt[0], pt[1], 'بوابة مغارة [G]', sp.accentColor || '#A855F7', 2);
         } else if (sp.buildingId) {
+          if (p1Pos && Math.hypot(sp.x - p1Pos.x, sp.z - p1Pos.z) > 30) continue;
           const bld = WORLD_BUILDINGS.find((b) => b.id === sp.buildingId);
           if (!bld) continue;
           const pt = this.projectToScreen(sp.x, 6.2 * (sp.scale || 1), sp.z, w, h);
           if (!pt) continue;
-          ctx.font = 'bold 12px Tajawal, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = bld.accentColor || '#FDE68A';
-          ctx.fillText(`🏛️ ${bld.nameAr} [G]`, pt[0], pt[1]);
+          drawClampedLabel(pt[0], pt[1], `🏛️ ${bld.nameAr} [G]`, bld.accentColor || '#FDE68A', 2);
         }
       }
     }
 
     if (payload.showFloorLabels && payload.arena.isOverworld) {
+      ctx.font = 'bold 12px Tajawal, sans-serif';
       const claimedSet = new Set(payload.claimedTemples || []);
       for (const temple of WORLD_TEMPLES) {
+        if (p1Pos && Math.hypot(temple.x - p1Pos.x, temple.z - p1Pos.z) > 42) continue;
         const pt = this.projectToScreen(temple.x, 4.6, temple.z, w, h);
         if (!pt) continue;
         const claimed = claimedSet.has(temple.id);
-        ctx.font = 'bold 12px Tajawal, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = claimed ? '#94A3B8' : temple.accentColor;
-        ctx.fillText(claimed ? `✓ ${temple.nameAr}` : `⛩️ ${temple.nameAr} [G]`, pt[0], pt[1]);
+        drawClampedLabel(
+          pt[0],
+          pt[1],
+          claimed ? `✓ ${temple.nameAr}` : `⛩️ ${temple.nameAr} [G]`,
+          claimed ? '#94A3B8' : temple.accentColor,
+          2
+        );
       }
     }
 
@@ -3301,22 +3415,23 @@ function buildWeaponGroupShared(
   });
 
   if (offhandOnly) {
-    if (weaponId === 'bastion_mace' || weaponId === 'aegis_greatshield') {
-      const shScale = weaponId === 'aegis_greatshield' ? 1.2 : 0.92;
+    if (weaponId === 'bastion_mace' || weaponId === 'aegis_greatshield' || weaponId === 'immortal_prism_shield') {
+      const shScale = weaponId === 'aegis_greatshield' ? 1.2 : weaponId === 'immortal_prism_shield' ? 1.28 : 0.92;
       const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.46 * shScale, 0.42 * shScale, 0.1, 8), metalMat);
       shield.rotation.x = Math.PI / 2;
       shield.scale.set(0.85, 1, 1.25);
       shield.position.set(-0.08, 0.06, 0.14);
       grp.add(shield);
-      const boss = new THREE.Mesh(new THREE.OctahedronGeometry(0.15 * shScale, 0), gemMat);
+      const boss = new THREE.Mesh(new THREE.OctahedronGeometry(0.16 * shScale, 0), gemMat);
       boss.position.set(-0.08, 0.06, 0.21);
       grp.add(boss);
-    } else if (weaponId === 'shadow_daggers') {
+    } else if (weaponId === 'shadow_daggers' || weaponId === 'chrono_twinblades') {
       const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.22, 8), hiltMat);
       grip.position.y = 0.04;
       grp.add(grip);
-      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.68, 4), metalMat);
-      blade.position.y = 0.46;
+      const bladeLen = weaponId === 'chrono_twinblades' ? 0.86 : 0.68;
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.065, bladeLen, 4), metalMat);
+      blade.position.y = 0.2 + bladeLen * 0.5;
       grp.add(blade);
     }
     grp.rotation.x = Math.PI * 0.32;
@@ -3329,7 +3444,28 @@ function buildWeaponGroupShared(
     grp.add(arc);
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.24, 8), hiltMat);
     grp.add(grip);
-  } else if (weaponId === 'storm_hammer' || weaponId === 'bastion_mace' || weaponId === 'aegis_greatshield') {
+  } else if (weaponId === 'soul_reaver_scythe') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.046, 1.65, 8), hiltMat);
+    shaft.position.y = 0.68;
+    grp.add(shaft);
+    const crescent = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.06, 6, 16, Math.PI * 0.85), metalMat);
+    crescent.position.set(0.28, 1.46, 0);
+    crescent.rotation.z = Math.PI * 0.65;
+    grp.add(crescent);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), gemMat);
+    core.position.y = 1.48;
+    grp.add(core);
+  } else if (weaponId === 'celestial_halberd') {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.046, 1.72, 8), hiltMat);
+    pole.position.y = 0.72;
+    grp.add(pole);
+    const spear = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.62, 4), metalMat);
+    spear.position.y = 1.76;
+    grp.add(spear);
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.05), gemMat);
+    wing.position.set(0.14, 1.42, 0);
+    grp.add(wing);
+  } else if (weaponId === 'storm_hammer' || weaponId === 'bastion_mace' || weaponId === 'aegis_greatshield' || weaponId === 'immortal_prism_shield') {
     const len = weaponId === 'storm_hammer' ? 1.18 : 0.88;
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, len, 8), hiltMat);
     shaft.position.y = len * 0.42;
@@ -3343,40 +3479,62 @@ function buildWeaponGroupShared(
       head.position.y = 0.96;
       grp.add(head);
     } else {
-      const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), gemMat);
+      const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.19, 0), gemMat);
       head.position.y = 0.86;
       grp.add(head);
     }
-  } else if (weaponId === 'void_staff' || weaponId === 'crimson_wand' || weaponId === 'radiant_scepter' || weaponId === 'astral_censer') {
-    const staffLen = weaponId === 'crimson_wand' ? 1.05 : 1.48;
+  } else if (
+    weaponId === 'void_staff' ||
+    weaponId === 'crimson_wand' ||
+    weaponId === 'radiant_scepter' ||
+    weaponId === 'astral_censer' ||
+    weaponId === 'eclipse_catalyst' ||
+    weaponId === 'phoenix_totem_staff'
+  ) {
+    const staffLen = weaponId === 'crimson_wand' ? 1.05 : 1.54;
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.045, staffLen, 8), hiltMat);
     shaft.position.y = staffLen * 0.42;
     grp.add(shaft);
-    const socket = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.03, 6, 12), hiltMat);
+    const socket = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.03, 6, 12), hiltMat);
     socket.position.y = staffLen * 0.86;
     grp.add(socket);
-    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), gemMat);
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), gemMat);
     orb.position.y = staffLen * 0.92;
     grp.add(orb);
-  } else if (weaponId === 'arcane_tome') {
-    const book = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.48, 0.12), metalMat);
+  } else if (weaponId === 'arcane_tome' || weaponId === 'astral_grimoire') {
+    const book = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.12), metalMat);
     book.position.set(0, 0.14, 0.14);
     grp.add(book);
-    const seal = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), gemMat);
-    seal.position.set(0, 0.14, 0.22);
+    const seal = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), gemMat);
+    seal.position.set(0, 0.14, 0.23);
     grp.add(seal);
   } else {
-    const len = weaponId === 'dragon_spear' ? 1.75 : weaponId === 'shadow_daggers' ? 0.68 : 1.22;
+    const len =
+      weaponId === 'dragon_spear'
+        ? 1.75
+        : weaponId === 'abyssal_greatsword'
+          ? 1.62
+          : weaponId === 'chrono_twinblades'
+            ? 0.86
+            : weaponId === 'shadow_daggers'
+              ? 0.68
+              : 1.22;
     const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), gemMat);
     pommel.position.y = -0.07;
     grp.add(pommel);
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.26, 8), hiltMat);
     grip.position.y = 0.06;
     grp.add(grip);
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.095), hiltMat);
+    const guard = new THREE.Mesh(
+      new THREE.BoxGeometry(weaponId === 'abyssal_greatsword' ? 0.42 : 0.3, 0.06, 0.095),
+      hiltMat
+    );
     guard.position.y = 0.21;
     grp.add(guard);
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.075, len, 4), metalMat);
+    const blade = new THREE.Mesh(
+      new THREE.ConeGeometry(weaponId === 'abyssal_greatsword' ? 0.11 : 0.075, len, 4),
+      metalMat
+    );
     blade.scale.set(1.15, 1, 0.36);
     blade.position.y = 0.22 + len * 0.5;
     grp.add(blade);
@@ -3649,7 +3807,13 @@ function buildUnifiedFighterRig(
   weaponGroup.position.set(0, -0.24 * h, 0.02);
   rightArmBuilt.elbowGrp.add(weaponGroup);
 
-  if (av.weaponId === 'bastion_mace' || av.weaponId === 'aegis_greatshield' || av.weaponId === 'shadow_daggers') {
+  if (
+    av.weaponId === 'bastion_mace' ||
+    av.weaponId === 'aegis_greatshield' ||
+    av.weaponId === 'immortal_prism_shield' ||
+    av.weaponId === 'shadow_daggers' ||
+    av.weaponId === 'chrono_twinblades'
+  ) {
     const offhandGroup = buildWeaponGroupShared(av.weaponId, av.accentColor, true, weaponLevel);
     offhandGroup.scale.setScalar(weapMul);
     offhandGroup.position.set(0, -0.24 * h, 0.02);

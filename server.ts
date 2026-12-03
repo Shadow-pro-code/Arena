@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -7,8 +8,13 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import type {
   ArenaId,
+  ArmorStyle,
+  AuraStyle,
   AvatarConfig,
+  BackGearStyle,
+  BodyBuild,
   ChatMessage,
+  HeadStyle,
   LeaderboardEntry,
   OnlineFighterSnapshot,
   OnlineRoomSummary,
@@ -24,6 +30,16 @@ const PORT =
 const IS_PRODUCTION =
   process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
 
+// Ephemeral in-memory fallback secret when env var is absent (never hardcoded static string)
+const RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+function getSessionSecret(): string {
+  const fromEnv = process.env.SESSION_SECRET;
+  return fromEnv && fromEnv.length >= 16 ? fromEnv : RUNTIME_SESSION_SECRET;
+}
+
+const DATA_DIR = path.resolve(__dirname, 'data');
+const ACCOUNTS_FILE = path.resolve(DATA_DIR, 'accounts.json');
+
 const VALID_ARENAS = new Set<ArenaId>([
   'obsidian_citadel',
   'magma_caldera',
@@ -31,6 +47,7 @@ const VALID_ARENAS = new Set<ArenaId>([
   'sunstone_dunes',
   'celestial_sanctuary',
   'abyssal_colosseum',
+  'soul_sanctum_abyss',
 ]);
 
 const VALID_WEAPONS = new Set<WeaponId>([
@@ -46,6 +63,54 @@ const VALID_WEAPONS = new Set<WeaponId>([
   'astral_censer',
   'bastion_mace',
   'aegis_greatshield',
+  'soul_reaver_scythe',
+  'celestial_halberd',
+  'chrono_twinblades',
+  'abyssal_greatsword',
+  'astral_grimoire',
+  'eclipse_catalyst',
+  'phoenix_totem_staff',
+  'immortal_prism_shield',
+]);
+
+const VALID_BUILDS = new Set<BodyBuild>(['agile', 'balanced', 'heavy']);
+const VALID_HEAD_STYLES = new Set<HeadStyle>([
+  'spiky_hair',
+  'knight_helm',
+  'shadow_hood',
+  'war_crown',
+  'tech_visor',
+  'horned_helm',
+  'phoenix_crest',
+  'void_mask',
+  'royal_crown_helm',
+]);
+const VALID_ARMOR_STYLES = new Set<ArmorStyle>([
+  'tunic',
+  'plate',
+  'mystic',
+  'titan_mail',
+  'nomad_cloak',
+  'dragon_scale',
+  'arcane_robe',
+  'paladin_aegis',
+]);
+const VALID_BACK_GEARS = new Set<BackGearStyle>([
+  'none',
+  'battle_cape',
+  'energy_wings',
+  'back_scabbard',
+  'flame_halo',
+  'frost_wings',
+  'war_banner',
+  'arcane_orbit',
+]);
+const VALID_AURA_STYLES = new Set<AuraStyle>([
+  'none',
+  'ember_sparks',
+  'frost_mist',
+  'royal_gold',
+  'void_pulse',
 ]);
 
 const VALID_ANIM_STATES = new Set<OnlineFighterSnapshot['animState']>([
@@ -106,6 +171,15 @@ function sanitizeWeaponId(raw: unknown): WeaponId {
     : 'vanguard_sword';
 }
 
+export function sanitizeDimensionCode(raw: unknown): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 20);
+  return cleaned.length >= 2 ? cleaned : 'ETHERIA-PRIME';
+}
+
 function sanitizeAvatar(raw: unknown, fallback: AvatarConfig): AvatarConfig {
   if (!raw || typeof raw !== 'object') return fallback;
   const src = raw as Partial<AvatarConfig>;
@@ -114,14 +188,19 @@ function sanitizeAvatar(raw: unknown, fallback: AvatarConfig): AvatarConfig {
   const weaponId = sanitizeWeaponId(src.weaponId);
 
   const safeStats = {
-    str: clamp(Math.round(finiteOr(src.stats?.str, fallback.stats.str)), 1, 99),
-    agi: clamp(Math.round(finiteOr(src.stats?.agi, fallback.stats.agi)), 1, 99),
-    vit: clamp(Math.round(finiteOr(src.stats?.vit, fallback.stats.vit)), 1, 99),
-    int: clamp(Math.round(finiteOr(src.stats?.int, fallback.stats.int)), 1, 99),
-    def: clamp(Math.round(finiteOr(src.stats?.def, fallback.stats.def)), 1, 99),
-    dex: clamp(Math.round(finiteOr(src.stats?.dex, fallback.stats.dex)), 1, 99),
-    spr: clamp(Math.round(finiteOr(src.stats?.spr, fallback.stats.spr)), 1, 99),
-    lck: clamp(Math.round(finiteOr(src.stats?.lck, fallback.stats.lck)), 1, 99),
+    str: clamp(Math.round(finiteOr(src.stats?.str, fallback.stats.str)), 1, 250),
+    agi: clamp(Math.round(finiteOr(src.stats?.agi, fallback.stats.agi)), 1, 250),
+    vit: clamp(Math.round(finiteOr(src.stats?.vit, fallback.stats.vit)), 1, 250),
+    int: clamp(Math.round(finiteOr(src.stats?.int, fallback.stats.int)), 1, 250),
+    def: clamp(Math.round(finiteOr(src.stats?.def, fallback.stats.def)), 1, 250),
+    dex: clamp(Math.round(finiteOr(src.stats?.dex, fallback.stats.dex)), 1, 250),
+    spr: clamp(Math.round(finiteOr(src.stats?.spr, fallback.stats.spr)), 1, 250),
+    lck: clamp(Math.round(finiteOr(src.stats?.lck, fallback.stats.lck)), 1, 250),
+  };
+
+  const sanitizePowerId = (p: unknown, fb: AvatarConfig['powerId']): AvatarConfig['powerId'] => {
+    const cleaned = sanitizeText(p, String(fb), 44).replace(/[^a-zA-Z0-9_-]/g, '');
+    return (cleaned || fb) as AvatarConfig['powerId'];
   };
 
   return {
@@ -129,43 +208,263 @@ function sanitizeAvatar(raw: unknown, fallback: AvatarConfig): AvatarConfig {
     name,
     title,
     build:
-      src.build === 'agile' || src.build === 'balanced' || src.build === 'heavy'
-        ? src.build
+      typeof src.build === 'string' && VALID_BUILDS.has(src.build as BodyBuild)
+        ? (src.build as BodyBuild)
         : fallback.build,
     heightScale: clamp(finiteOr(src.heightScale, fallback.heightScale), 0.85, 1.2),
     shoulderScale: clamp(finiteOr(src.shoulderScale, fallback.shoulderScale), 0.85, 1.25),
     skinTone: sanitizeColor(src.skinTone, fallback.skinTone),
-    headStyle: typeof src.headStyle === 'string' ? (src.headStyle as AvatarConfig['headStyle']) : fallback.headStyle,
+    headStyle:
+      typeof src.headStyle === 'string' && VALID_HEAD_STYLES.has(src.headStyle as HeadStyle)
+        ? (src.headStyle as HeadStyle)
+        : fallback.headStyle,
     helmetColor: sanitizeColor(src.helmetColor, fallback.helmetColor),
     eyeGlow: sanitizeColor(src.eyeGlow, fallback.eyeGlow),
-    armorStyle: typeof src.armorStyle === 'string' ? (src.armorStyle as AvatarConfig['armorStyle']) : fallback.armorStyle,
+    armorStyle:
+      typeof src.armorStyle === 'string' && VALID_ARMOR_STYLES.has(src.armorStyle as ArmorStyle)
+        ? (src.armorStyle as ArmorStyle)
+        : fallback.armorStyle,
     primaryColor: sanitizeColor(src.primaryColor, fallback.primaryColor),
     secondaryColor: sanitizeColor(src.secondaryColor, fallback.secondaryColor),
     accentColor: sanitizeColor(src.accentColor, fallback.accentColor),
-    backGear: typeof src.backGear === 'string' ? (src.backGear as AvatarConfig['backGear']) : fallback.backGear,
-    auraStyle: typeof src.auraStyle === 'string' ? (src.auraStyle as AvatarConfig['auraStyle']) : fallback.auraStyle,
+    backGear:
+      typeof src.backGear === 'string' && VALID_BACK_GEARS.has(src.backGear as BackGearStyle)
+        ? (src.backGear as BackGearStyle)
+        : fallback.backGear,
+    auraStyle:
+      typeof src.auraStyle === 'string' && VALID_AURA_STYLES.has(src.auraStyle as AuraStyle)
+        ? (src.auraStyle as AuraStyle)
+        : fallback.auraStyle,
     weaponId,
-    powerId: typeof src.powerId === 'string' ? (src.powerId as AvatarConfig['powerId']) : fallback.powerId,
-    secondaryPowerId:
-      typeof src.secondaryPowerId === 'string'
-        ? (src.secondaryPowerId as AvatarConfig['secondaryPowerId'])
-        : fallback.secondaryPowerId,
+    powerId: sanitizePowerId(src.powerId, fallback.powerId),
+    secondaryPowerId: sanitizePowerId(src.secondaryPowerId, fallback.secondaryPowerId),
     powerSlots:
       Array.isArray(src.powerSlots) && src.powerSlots.length === 4
         ? (src.powerSlots.map((p, idx) =>
-            typeof p === 'string' ? p : fallback.powerSlots[idx]
+            sanitizePowerId(p, fallback.powerSlots[idx])
           ) as AvatarConfig['powerSlots'])
         : fallback.powerSlots,
     stats: safeStats,
   };
 }
 
+// =========================================================================
+// Server Accounts DB (Username or Email + Password + Dimension Code)
+// =========================================================================
+
+interface StoredAccount {
+  id: string;
+  username: string;
+  usernameLower: string;
+  email: string | null;
+  emailLower: string | null;
+  passwordSalt: string;
+  passwordHash: string;
+  dimensionCode: string;
+  rating: number;
+  wins: number;
+  profile: Record<string, unknown> | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface PublicAccountSummary {
+  id: string;
+  username: string;
+  email: string | null;
+  dimensionCode: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const accountsById = new Map<string, StoredAccount>();
+const revokedTokens = new Map<string, number>();
+
+function assertDataPathSafe(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  if (!resolved.startsWith(DATA_DIR + path.sep)) {
+    throw new Error('Unsafe data path rejected');
+  }
+  return resolved;
+}
+
+function loadAccountsFromDisk() {
+  try {
+    const safePath = assertDataPathSafe(ACCOUNTS_FILE);
+    if (!fs.existsSync(safePath)) return;
+    const raw = fs.readFileSync(safePath, 'utf-8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const acc = item as Partial<StoredAccount>;
+      if (
+        typeof acc.id === 'string' &&
+        typeof acc.username === 'string' &&
+        typeof acc.usernameLower === 'string' &&
+        typeof acc.passwordHash === 'string' &&
+        typeof acc.passwordSalt === 'string'
+      ) {
+        accountsById.set(acc.id, {
+          id: acc.id,
+          username: acc.username,
+          usernameLower: acc.usernameLower,
+          email: typeof acc.email === 'string' ? acc.email : null,
+          emailLower: typeof acc.emailLower === 'string' ? acc.emailLower : null,
+          passwordSalt: acc.passwordSalt,
+          passwordHash: acc.passwordHash,
+          dimensionCode: sanitizeDimensionCode(acc.dimensionCode),
+          rating: clamp(Math.round(finiteOr(acc.rating, 1000)), 800, 3200),
+          wins: clamp(Math.round(finiteOr(acc.wins, 0)), 0, 100000),
+          profile: acc.profile && typeof acc.profile === 'object' ? acc.profile : null,
+          createdAt: typeof acc.createdAt === 'number' ? acc.createdAt : Date.now(),
+          updatedAt: typeof acc.updatedAt === 'number' ? acc.updatedAt : Date.now(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal on cold start
+  }
+}
+
+function persistAccountsToDisk() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const safePath = assertDataPathSafe(ACCOUNTS_FILE);
+    const tmpPath = assertDataPathSafe(`${ACCOUNTS_FILE}.tmp`);
+    const list = Array.from(accountsById.values());
+    fs.writeFileSync(tmpPath, JSON.stringify(list), 'utf-8');
+    fs.renameSync(tmpPath, safePath);
+  } catch {
+    // Keep server operational even if disk is read-only
+  }
+}
+
+function toPublicAccount(acc: StoredAccount): PublicAccountSummary {
+  return {
+    id: acc.id,
+    username: acc.username,
+    email: acc.email,
+    dimensionCode: acc.dimensionCode,
+    createdAt: acc.createdAt,
+    updatedAt: acc.updatedAt,
+  };
+}
+
+function hashPassword(password: string, saltHex: string): string {
+  return crypto.scryptSync(password, saltHex, 64).toString('hex');
+}
+
+function verifyPassword(password: string, saltHex: string, expectedHex: string): boolean {
+  const actualBuf = Buffer.from(hashPassword(password, saltHex), 'hex');
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function signSessionToken(accountId: string): string {
+  const payloadObj = {
+    sub: accountId,
+    jti: crypto.randomBytes(12).toString('hex'),
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf-8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payloadB64)
+    .digest('base64url');
+  return `${payloadB64}.${sig}`;
+}
+
+function verifySessionToken(token: string): { account: StoredAccount; jti: string; exp: number } | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, providedSig] = parts;
+  if (!payloadB64 || !providedSig) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payloadB64)
+    .digest('base64url');
+  const bufA = Buffer.from(providedSig, 'utf-8');
+  const bufB = Buffer.from(expectedSig, 'utf-8');
+  if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8')) as {
+      sub?: string;
+      jti?: string;
+      exp?: number;
+    };
+    if (!parsed.sub || !parsed.jti || typeof parsed.exp !== 'number') return null;
+    if (Date.now() > parsed.exp) return null;
+    if (revokedTokens.has(parsed.jti)) return null;
+    const account = accountsById.get(parsed.sub);
+    if (!account) return null;
+    return { account, jti: parsed.jti, exp: parsed.exp };
+  } catch {
+    return null;
+  }
+}
+
+function extractBearerToken(req: express.Request): string {
+  const header = req.headers.authorization;
+  if (!header || typeof header !== 'string') return '';
+  if (!header.startsWith('Bearer ')) return '';
+  return header.slice(7).trim();
+}
+
+function isValidUsername(raw: string): boolean {
+  return /^[a-zA-Z0-9_\u0600-\u06FF.-]{2,24}$/.test(raw);
+}
+
+function isValidEmail(raw: string): boolean {
+  return /^[^\s@]{1,64}@[^\s@]{1,120}\.[^\s@]{2,24}$/.test(raw) && raw.length <= 160;
+}
+
+function sanitizeStoredProfile(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  return {
+    ...src,
+    gold: clamp(Math.round(finiteOr(src.gold, 300)), 0, 250000),
+    gems: clamp(Math.round(finiteOr(src.gems, 20)), 0, 25000),
+    guildMarks: clamp(Math.round(finiteOr(src.guildMarks, 0)), 0, 50000),
+    level: clamp(Math.round(finiteOr(src.level, 1)), 1, 120),
+    xp: clamp(Math.round(finiteOr(src.xp, 0)), 0, 500000),
+    rating: clamp(Math.round(finiteOr(src.rating, 1000)), 800, 3200),
+    wins: clamp(Math.round(finiteOr(src.wins, 0)), 0, 100000),
+    losses: clamp(Math.round(finiteOr(src.losses, 0)), 0, 100000),
+    warriorChests: clamp(Math.round(finiteOr(src.warriorChests, 0)), 0, 99),
+    mythicChests: clamp(Math.round(finiteOr(src.mythicChests, 0)), 0, 99),
+    dungeonKeys: clamp(Math.round(finiteOr(src.dungeonKeys, 1)), 0, 99),
+    sharpeningStones: clamp(Math.round(finiteOr(src.sharpeningStones, 0)), 0, 250),
+    unspentStatPoints: clamp(Math.round(finiteOr(src.unspentStatPoints, 0)), 0, 400),
+  };
+}
+
+function findAccountByIdentifier(identifier: string): StoredAccount | null {
+  const key = identifier.trim().toLowerCase();
+  if (!key) return null;
+  for (const acc of accountsById.values()) {
+    if (acc.usernameLower === key || (acc.emailLower && acc.emailLower === key)) {
+      return acc;
+    }
+  }
+  return null;
+}
+
+// =========================================================================
+// Live Multiplayer Rooms & Isolated Open-World Dimension Realms
+// =========================================================================
+
 interface ServerPlayer {
   id: string;
   ws: WebSocket;
   isAlive: boolean;
   roomId: string | null;
+  dimensionCode: string | null;
   snapshot: OnlineFighterSnapshot;
+  dimensionRegion: string;
   lastHitSentAt: number;
   lastChatSentAt: number;
   respawnTimer: ReturnType<typeof setTimeout> | null;
@@ -183,7 +482,30 @@ interface ServerRoom {
   createdAt: number;
 }
 
+export interface DimensionExplorerSnapshot {
+  id: string;
+  name: string;
+  avatar: AvatarConfig;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  animState: OnlineFighterSnapshot['animState'];
+  animTimer: number;
+  weaponLevel: number;
+  regionName: string;
+  dimensionCode: string;
+}
+
+interface ServerDimension {
+  code: string;
+  explorers: Map<string, ServerPlayer>;
+  messages: ChatMessage[];
+  createdAt: number;
+}
+
 const rooms = new Map<string, ServerRoom>();
+const dimensions = new Map<string, ServerDimension>();
 const players = new Map<string, ServerPlayer>();
 const worldChatHistory: ChatMessage[] = [];
 
@@ -333,6 +655,43 @@ function leaveCurrentRoom(player: ServerPlayer) {
   }
 }
 
+function toDimensionExplorer(p: ServerPlayer, code: string): DimensionExplorerSnapshot {
+  return {
+    id: p.id,
+    name: p.snapshot.name,
+    avatar: p.snapshot.avatar,
+    x: p.snapshot.x,
+    y: p.snapshot.y,
+    z: p.snapshot.z,
+    yaw: p.snapshot.yaw,
+    animState: p.snapshot.animState,
+    animTimer: p.snapshot.animTimer,
+    weaponLevel: p.snapshot.weaponLevel,
+    regionName: p.dimensionRegion,
+    dimensionCode: code,
+  };
+}
+
+function broadcastDimension(dim: ServerDimension, payload: unknown, excludeId?: string) {
+  for (const [pid, p] of dim.explorers.entries()) {
+    if (excludeId && pid === excludeId) continue;
+    sendJson(p.ws, payload);
+  }
+}
+
+function leaveCurrentDimension(player: ServerPlayer) {
+  if (!player.dimensionCode) return;
+  const dim = dimensions.get(player.dimensionCode);
+  player.dimensionCode = null;
+  if (!dim) return;
+  dim.explorers.delete(player.id);
+  if (dim.explorers.size === 0) {
+    dimensions.delete(dim.code);
+  } else {
+    broadcastDimension(dim, { type: 'dimension:left', playerId: player.id, code: dim.code });
+  }
+}
+
 function spawnPositionForIndex(idx: number): { x: number; z: number; yaw: number } {
   const angle = (idx * Math.PI * 2) / 4 + Math.PI / 4;
   return {
@@ -351,7 +710,7 @@ function upsertLeaderboard(entry: {
   rankTitle?: string;
 }) {
   const cleanName = sanitizeText(entry.name, 'مقاتل', 24);
-  const safeRating = clamp(Math.round(entry.rating), 800, 4000);
+  const safeRating = clamp(Math.round(entry.rating), 800, 3200);
   const safeWins = clamp(Math.round(entry.wins), 0, 100000);
   const safeWeapon = sanitizeWeaponId(entry.weaponId);
   const computedTitle = sanitizeText(entry.rankTitle, getRankTitle(safeRating), 22);
@@ -380,16 +739,44 @@ function upsertLeaderboard(entry: {
   }
 }
 
-async function startServer() {
-  const app = express();
-  app.use(express.json({ limit: '32kb' }));
+function isAllowedOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin) return true; // Same-origin or non-browser client
+  try {
+    const parsed = new URL(origin);
+    if (host && parsed.host === host) return true;
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
+    if (
+      hostname.endsWith('.usercontent.goog') ||
+      hostname.endsWith('.ai.studio') ||
+      hostname === 'aistudio.google.com' ||
+      hostname.endsWith('.github.io')
+    ) {
+      return parsed.protocol === 'https:';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
-  // Allow cross-origin static builds (e.g. GitHub Pages) to connect to this public arena API
-  app.use('/api', (_req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    if (_req.method === 'OPTIONS') {
+async function startServer() {
+  loadAccountsFromDisk();
+
+  const app = express();
+  app.use(express.json({ limit: '256kb' }));
+
+  // Scoped Origin-aware CORS for static & preview builds (never wildcard '*' with auth headers)
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    const host = req.headers.host;
+    res.setHeader('Vary', 'Origin');
+    if (origin && isAllowedOrigin(origin, host)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
     }
@@ -401,6 +788,7 @@ async function startServer() {
       ok: true,
       onlinePlayers: players.size,
       activeRooms: getRoomSummaries().length,
+      activeDimensions: dimensions.size,
       uptimeSec: Math.round(process.uptime()),
       mode: IS_PRODUCTION ? 'production' : 'development',
     });
@@ -414,29 +802,234 @@ async function startServer() {
     res.json({ leaderboard });
   });
 
+  // =========================================================================
+  // Auth Endpoints (Username OR Email + Password + Dimension Code)
+  // =========================================================================
+
+  app.post('/api/auth/register', (req, res) => {
+    const body = (req.body || {}) as {
+      username?: unknown;
+      email?: unknown;
+      password?: unknown;
+      dimensionCode?: unknown;
+      profile?: unknown;
+    };
+    const rawUsername = sanitizeText(body.username, '', 24);
+    const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const dimensionCode = sanitizeDimensionCode(body.dimensionCode);
+
+    if (!isValidUsername(rawUsername)) {
+      res.status(400).json({
+        error: 'اسم الحساب يجب أن يكون بين 2 و 24 حرفاً بدون رموز خاصة محظورة.',
+      });
+      return;
+    }
+    if (rawEmail && !isValidEmail(rawEmail)) {
+      res.status(400).json({ error: 'صيغة البريد الإلكتروني غير صالحة.' });
+      return;
+    }
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({ error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.' });
+      return;
+    }
+
+    const usernameLower = rawUsername.toLowerCase();
+    const emailLower = rawEmail ? rawEmail.toLowerCase() : null;
+    for (const existing of accountsById.values()) {
+      if (existing.usernameLower === usernameLower) {
+        res.status(409).json({ error: 'اسم الحساب مستخدم بالفعل، اختر اسماً آخر أو سجّل الدخول.' });
+        return;
+      }
+      if (emailLower && existing.emailLower === emailLower) {
+        res.status(409).json({ error: 'البريد الإلكتروني مسجل مسبقاً.' });
+        return;
+      }
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = hashPassword(password, salt);
+    const now = Date.now();
+    const accountId = `acc_${crypto.randomBytes(8).toString('hex')}`;
+    const safeProfile = sanitizeStoredProfile(body.profile);
+
+    const newAcc: StoredAccount = {
+      id: accountId,
+      username: rawUsername,
+      usernameLower,
+      email: rawEmail || null,
+      emailLower,
+      passwordSalt: salt,
+      passwordHash,
+      dimensionCode,
+      rating: clamp(Math.round(finiteOr(safeProfile?.rating, 1000)), 800, 3200),
+      wins: clamp(Math.round(finiteOr(safeProfile?.wins, 0)), 0, 100000),
+      profile: safeProfile,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    accountsById.set(accountId, newAcc);
+    persistAccountsToDisk();
+
+    const token = signSessionToken(accountId);
+    res.status(201).json({
+      token,
+      account: toPublicAccount(newAcc),
+      profile: newAcc.profile,
+    });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const body = (req.body || {}) as {
+      identifier?: unknown;
+      password?: unknown;
+      dimensionCode?: unknown;
+    };
+    const identifier = sanitizeText(body.identifier, '', 160);
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!identifier || !password) {
+      res.status(400).json({ error: 'أدخل اسم الحساب أو البريد الإلكتروني وكلمة المرور.' });
+      return;
+    }
+
+    const acc = findAccountByIdentifier(identifier);
+    if (!acc || !verifyPassword(password, acc.passwordSalt, acc.passwordHash)) {
+      res.status(401).json({ error: 'بيانات الدخول غير صحيحة.' });
+      return;
+    }
+
+    if (typeof body.dimensionCode === 'string' && body.dimensionCode.trim().length >= 2) {
+      acc.dimensionCode = sanitizeDimensionCode(body.dimensionCode);
+      acc.updatedAt = Date.now();
+      persistAccountsToDisk();
+    }
+
+    const token = signSessionToken(acc.id);
+    res.json({
+      token,
+      account: toPublicAccount(acc),
+      profile: acc.profile,
+    });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const token = extractBearerToken(req);
+    const verified = verifySessionToken(token);
+    if (!verified) {
+      res.status(401).json({ error: 'جلسة غير مصرح بها أو منتهية.' });
+      return;
+    }
+    res.json({
+      account: toPublicAccount(verified.account),
+      profile: verified.account.profile,
+    });
+  });
+
+  app.put('/api/auth/dimension', (req, res) => {
+    const token = extractBearerToken(req);
+    const verified = verifySessionToken(token);
+    if (!verified) {
+      res.status(401).json({ error: 'سجّل الدخول أولاً لتحديث كود البُعد.' });
+      return;
+    }
+    const body = (req.body || {}) as { dimensionCode?: unknown };
+    verified.account.dimensionCode = sanitizeDimensionCode(body.dimensionCode);
+    verified.account.updatedAt = Date.now();
+    persistAccountsToDisk();
+    res.json({ account: toPublicAccount(verified.account) });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    const verified = verifySessionToken(token);
+    if (verified) {
+      revokedTokens.set(verified.jti, verified.exp);
+      // Prune expired revocations periodically
+      const now = Date.now();
+      for (const [jti, exp] of revokedTokens.entries()) {
+        if (exp < now) revokedTokens.delete(jti);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/cloud-save', (req, res) => {
+    const token = extractBearerToken(req);
+    const verified = verifySessionToken(token);
+    if (!verified) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول لاسترداد الحفظ السحابي.' });
+      return;
+    }
+    res.json({
+      account: toPublicAccount(verified.account),
+      profile: verified.account.profile,
+    });
+  });
+
+  app.put('/api/cloud-save', (req, res) => {
+    const token = extractBearerToken(req);
+    const verified = verifySessionToken(token);
+    if (!verified) {
+      res.status(401).json({ error: 'يرجى تسجيل الدخول قبل مزامنة الحفظ السحابي.' });
+      return;
+    }
+    const body = (req.body || {}) as { profile?: unknown; dimensionCode?: unknown };
+    const safeProfile = sanitizeStoredProfile(body.profile);
+    if (!safeProfile) {
+      res.status(400).json({ error: 'ملف الحفظ غير صالح.' });
+      return;
+    }
+    verified.account.profile = safeProfile;
+    if (typeof body.dimensionCode === 'string' && body.dimensionCode.trim().length >= 2) {
+      verified.account.dimensionCode = sanitizeDimensionCode(body.dimensionCode);
+    }
+    verified.account.updatedAt = Date.now();
+    persistAccountsToDisk();
+    res.json({
+      ok: true,
+      account: toPublicAccount(verified.account),
+      updatedAt: verified.account.updatedAt,
+    });
+  });
+
+  // Protected Leaderboard Report (requires authenticated session; prevents rating spoofing)
   app.post('/api/leaderboard/report', (req, res) => {
-    const body = req.body as {
-      id?: unknown;
+    const token = extractBearerToken(req);
+    const verified = verifySessionToken(token);
+    if (!verified) {
+      res.status(401).json({ error: 'يتطلب تحديث الصدارة تسجيل الدخول بحساب فعلي.' });
+      return;
+    }
+    const body = (req.body || {}) as {
       name?: unknown;
       rating?: unknown;
       wins?: unknown;
       weaponId?: unknown;
       rankTitle?: unknown;
     };
-    const cleanId = sanitizeText(body?.id, '', 40);
-    const cleanName = sanitizeText(body?.name, '', 24);
-    const ratingNum = typeof body?.rating === 'number' ? body.rating : Number.NaN;
-    if (!body || !cleanId || !cleanName || !Number.isFinite(ratingNum)) {
-      res.status(400).json({ error: 'بيانات غير مكتملة أو غير صالحة' });
-      return;
-    }
-    const winsNum =
-      typeof body.wins === 'number' && Number.isFinite(body.wins) ? body.wins : 0;
+    const acc = verified.account;
+    const requestedRating = typeof body.rating === 'number' && Number.isFinite(body.rating) ? body.rating : acc.rating;
+    const requestedWins = typeof body.wins === 'number' && Number.isFinite(body.wins) ? body.wins : acc.wins;
+
+    // Bound rating progression per sync to prevent instantaneous arbitrary manipulation
+    const boundedRating = clamp(
+      Math.round(Math.min(requestedRating, acc.rating + 75)),
+      800,
+      3200
+    );
+    const boundedWins = clamp(Math.round(Math.min(requestedWins, acc.wins + 5)), 0, 100000);
+    acc.rating = boundedRating;
+    acc.wins = boundedWins;
+    acc.updatedAt = Date.now();
+    persistAccountsToDisk();
+
+    const cleanName = sanitizeText(body.name, acc.username, 24);
     upsertLeaderboard({
-      id: cleanId,
+      id: `user_${acc.id}`,
       name: cleanName,
-      rating: ratingNum,
-      wins: winsNum,
+      rating: boundedRating,
+      wins: boundedWins,
       weaponId: sanitizeWeaponId(body.weaponId),
       rankTitle: typeof body.rankTitle === 'string' ? body.rankTitle : undefined,
     });
@@ -513,7 +1106,9 @@ async function startServer() {
       ws,
       isAlive: true,
       roomId: null,
+      dimensionCode: null,
       snapshot: defaultSnap,
+      dimensionRegion: 'مدينة الملاذ الآمنة',
       lastHitSentAt: 0,
       lastChatSentAt: 0,
       respawnTimer: null,
@@ -550,7 +1145,149 @@ async function startServer() {
         return;
       }
 
+      // ===================================================================
+      // Open-World Dimension Realms (isolated from PvP Combat Rooms)
+      // ===================================================================
+      if (type === 'dimension:join') {
+        leaveCurrentRoom(serverPlayer);
+        leaveCurrentDimension(serverPlayer);
+
+        const code = sanitizeDimensionCode(msg.code);
+        const avatar = sanitizeAvatar(msg.avatar, serverPlayer.snapshot.avatar);
+        const weaponLevel = clamp(Math.round(finiteOr(msg.weaponLevel, 1)), 1, 5);
+        const regionName = sanitizeText(msg.regionName, 'مدينة الملاذ الآمنة', 40);
+
+        serverPlayer.snapshot = {
+          ...serverPlayer.snapshot,
+          name: avatar.name,
+          avatar,
+          weaponLevel,
+          x: clamp(finiteOr(msg.x, 0), -10500, 10500),
+          y: clamp(finiteOr(msg.y, 0), -20, 120),
+          z: clamp(finiteOr(msg.z, 18), -10500, 10500),
+          yaw: clamp(finiteOr(msg.yaw, 0), -Math.PI * 4, Math.PI * 4),
+          animState: 'idle',
+          animTimer: 0,
+        };
+        serverPlayer.dimensionRegion = regionName;
+
+        let dim = dimensions.get(code);
+        if (!dim) {
+          dim = {
+            code,
+            explorers: new Map(),
+            messages: [
+              {
+                id: `dim_sys_${Date.now().toString(36)}`,
+                channel: 'dimension',
+                roomCode: code,
+                senderId: 'system',
+                senderName: 'النظام',
+                senderRank: 'البُعد',
+                text: `دخلت إلى بُعد الاستكشاف المشترك (${code}) — منطقة حرة معزولة عن غرف القتال.`,
+                isSystem: true,
+                timestamp: Date.now(),
+              },
+            ],
+            createdAt: Date.now(),
+          };
+          dimensions.set(code, dim);
+        }
+
+        if (dim.explorers.size >= 24) {
+          sendJson(ws, { type: 'dimension:error', message: 'هذا البُعد ممتلئ حالياً بالرحّالة (الحد 24).' });
+          return;
+        }
+
+        dim.explorers.set(playerId, serverPlayer);
+        serverPlayer.dimensionCode = code;
+
+        const explorerList = Array.from(dim.explorers.values()).map((p) => toDimensionExplorer(p, code));
+        sendJson(ws, {
+          type: 'dimension:joined',
+          playerId,
+          code,
+          explorers: explorerList,
+          messages: dim.messages,
+        });
+        broadcastDimension(
+          dim,
+          {
+            type: 'dimension:delta',
+            code,
+            explorer: toDimensionExplorer(serverPlayer, code),
+          },
+          playerId
+        );
+        return;
+      }
+
+      if (type === 'dimension:leave') {
+        leaveCurrentDimension(serverPlayer);
+        sendJson(ws, { type: 'dimension:left_self' });
+        return;
+      }
+
+      if (type === 'dimension:state') {
+        if (!serverPlayer.dimensionCode) return;
+        const dim = dimensions.get(serverPlayer.dimensionCode);
+        if (!dim) return;
+
+        serverPlayer.snapshot.x = clamp(finiteOr(msg.x, serverPlayer.snapshot.x), -10500, 10500);
+        serverPlayer.snapshot.y = clamp(finiteOr(msg.y, serverPlayer.snapshot.y), -20, 120);
+        serverPlayer.snapshot.z = clamp(finiteOr(msg.z, serverPlayer.snapshot.z), -10500, 10500);
+        serverPlayer.snapshot.yaw = clamp(finiteOr(msg.yaw, serverPlayer.snapshot.yaw), -Math.PI * 4, Math.PI * 4);
+        const nextAnim = String(msg.animState || 'idle') as OnlineFighterSnapshot['animState'];
+        serverPlayer.snapshot.animState = VALID_ANIM_STATES.has(nextAnim) ? nextAnim : 'idle';
+        serverPlayer.snapshot.animTimer = clamp(finiteOr(msg.animTimer, 0), 0, 5);
+        if (typeof msg.regionName === 'string') {
+          serverPlayer.dimensionRegion = sanitizeText(msg.regionName, serverPlayer.dimensionRegion, 40);
+        }
+
+        broadcastDimension(
+          dim,
+          {
+            type: 'dimension:delta',
+            code: dim.code,
+            explorer: toDimensionExplorer(serverPlayer, dim.code),
+          },
+          playerId
+        );
+        return;
+      }
+
+      if (type === 'dimension:chat') {
+        if (!serverPlayer.dimensionCode) return;
+        const dim = dimensions.get(serverPlayer.dimensionCode);
+        if (!dim) return;
+        const now = Date.now();
+        if (now - serverPlayer.lastChatSentAt < 450) return;
+        const text = sanitizeText(msg.text, '', 160);
+        if (!text) return;
+        serverPlayer.lastChatSentAt = now;
+
+        const chatMsg: ChatMessage = {
+          id: `dmsg_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          channel: 'dimension',
+          roomCode: dim.code,
+          senderId: playerId,
+          senderName: sanitizeText(msg.senderName, serverPlayer.snapshot.name, 24),
+          senderRank: sanitizeText(msg.senderRank, 'رحّال', 18),
+          text,
+          isQuick: Boolean(msg.isQuick),
+          timestamp: now,
+        };
+        dim.messages.push(chatMsg);
+        if (dim.messages.length > 50) dim.messages.shift();
+        broadcastDimension(dim, { type: 'chat:message', message: chatMsg });
+        return;
+      }
+
+      // ===================================================================
+      // PvP Combat Rooms (strictly isolated from Open-World Dimensions)
+      // ===================================================================
       if (type === 'room:create') {
+        leaveCurrentDimension(serverPlayer);
         leaveCurrentRoom(serverPlayer);
         const arenaId = sanitizeArenaId(msg.arenaId);
         const avatar = sanitizeAvatar(msg.avatar, serverPlayer.snapshot.avatar);
@@ -642,6 +1379,7 @@ async function startServer() {
           return;
         }
 
+        leaveCurrentDimension(serverPlayer);
         leaveCurrentRoom(serverPlayer);
         const avatar = sanitizeAvatar(msg.avatar, serverPlayer.snapshot.avatar);
         const maxHp = clamp(Math.round(finiteOr(msg.maxHp, 220)), 120, 600);
@@ -740,7 +1478,7 @@ async function startServer() {
       }
 
       if (type === 'player:hit') {
-        if (!serverPlayer.roomId) return;
+        if (!serverPlayer.roomId || serverPlayer.dimensionCode) return;
         const room = rooms.get(serverPlayer.roomId);
         if (!room) return;
         const now = Date.now();
@@ -750,6 +1488,15 @@ async function startServer() {
         const targetId = String(msg.targetId || '');
         const target = room.players.get(targetId);
         if (!target || target.id === playerId || target.snapshot.hp <= 0 || serverPlayer.snapshot.hp <= 0) {
+          return;
+        }
+
+        // Enforce server-authoritative combat proximity check (prevents across-map hit spoofing)
+        const dist = Math.hypot(
+          serverPlayer.snapshot.x - target.snapshot.x,
+          serverPlayer.snapshot.z - target.snapshot.z
+        );
+        if (!Number.isFinite(dist) || dist > 16.5) {
           return;
         }
 
@@ -785,7 +1532,6 @@ async function startServer() {
           if (target.respawnTimer) {
             clearTimeout(target.respawnTimer);
           }
-          // Respawn defeated fighter after 2.6 seconds so online arena stays lively
           target.respawnTimer = setTimeout(() => {
             target.respawnTimer = null;
             const liveRoom = rooms.get(room.id);
@@ -831,12 +1577,30 @@ async function startServer() {
         if (!text) return;
         serverPlayer.lastChatSentAt = now;
 
-        const requestedChannel = msg.channel === 'room' ? 'room' : 'world';
+        const requestedChannel =
+          msg.channel === 'room' ? 'room' : msg.channel === 'dimension' ? 'dimension' : 'world';
         const senderName = sanitizeText(msg.senderName, serverPlayer.snapshot.name, 24);
         const senderRank = sanitizeText(msg.senderRank, 'مغامر', 18);
         const isQuick = Boolean(msg.isQuick);
 
-        if (requestedChannel === 'room' && serverPlayer.roomId) {
+        if (requestedChannel === 'dimension' && serverPlayer.dimensionCode) {
+          const dim = dimensions.get(serverPlayer.dimensionCode);
+          if (!dim) return;
+          const chatMsg: ChatMessage = {
+            id: `msg_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            channel: 'dimension',
+            roomCode: dim.code,
+            senderId: playerId,
+            senderName,
+            senderRank,
+            text,
+            isQuick,
+            timestamp: now,
+          };
+          dim.messages.push(chatMsg);
+          if (dim.messages.length > 50) dim.messages.shift();
+          broadcastDimension(dim, { type: 'chat:message', message: chatMsg });
+        } else if (requestedChannel === 'room' && serverPlayer.roomId) {
           const room = rooms.get(serverPlayer.roomId);
           if (!room) return;
           const chatMsg: ChatMessage = {
@@ -871,6 +1635,7 @@ async function startServer() {
     });
 
     ws.on('close', () => {
+      leaveCurrentDimension(serverPlayer);
       leaveCurrentRoom(serverPlayer);
       players.delete(playerId);
     });

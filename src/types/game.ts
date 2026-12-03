@@ -8,7 +8,8 @@ export type ArenaId =
   | 'glacier_spire'
   | 'sunstone_dunes'
   | 'celestial_sanctuary'
-  | 'abyssal_colosseum';
+  | 'abyssal_colosseum'
+  | 'soul_sanctum_abyss';
 
 export type DungeonId = 'bone_crypt' | 'crystal_cavern' | 'abyss_vault';
 export type DungeonDifficulty = 'normal' | 'heroic' | 'mythic';
@@ -172,7 +173,15 @@ export type WeaponId =
   | 'radiant_scepter'
   | 'astral_censer'
   | 'bastion_mace'
-  | 'aegis_greatshield';
+  | 'aegis_greatshield'
+  | 'soul_reaver_scythe'
+  | 'celestial_halberd'
+  | 'chrono_twinblades'
+  | 'abyssal_greatsword'
+  | 'astral_grimoire'
+  | 'eclipse_catalyst'
+  | 'phoenix_totem_staff'
+  | 'immortal_prism_shield';
 
 export type SystemTheme = 'royal_cyan' | 'crimson_abyss';
 
@@ -202,6 +211,16 @@ export type BasePowerId =
   | 'iron_fortress'
   | 'arcane_beam'
   | 'mind_overclock'
+  | 'soul_tempest'
+  | 'dark_eclipse_slash'
+  | 'chrono_stasis_field'
+  | 'void_singularity'
+  | 'golden_seraph_judgment'
+  | 'living_thorn_dominion'
+  | 'heavenly_blade_barrage'
+  | 'crimson_blood_ritual'
+  | 'phoenix_rebirth_flare'
+  | 'astral_soul_resonance'
   | 'fusion_plasma_tempest'
   | 'fusion_eternal_glacier'
   | 'fusion_void_eclipse'
@@ -231,7 +250,9 @@ export type ConsumableId =
   | 'loot_elixir'
   | 'treasure_compass'
   | 'scroll_tp_random'
-  | 'scroll_tp_targeted';
+  | 'scroll_tp_targeted'
+  | 'soul_elixir'
+  | 'phoenix_soul_crystal';
 
 export type MonsterArchetype =
   | 'ash_stalker'
@@ -530,7 +551,7 @@ export interface SkillNetworkNodeDef {
 
 export interface ChatMessage {
   id: string;
-  channel: 'world' | 'room';
+  channel: 'world' | 'room' | 'dimension';
   roomCode?: string;
   senderId: string;
   senderName: string;
@@ -1142,6 +1163,37 @@ export type BaseElementId = 'fire' | 'ice' | 'water' | 'lightning' | 'earth' | '
 export type ForbiddenElementId = 'light' | 'darkness' | 'space' | 'time' | 'wood' | 'metal';
 export type MatrixElementId = BaseElementId | ForbiddenElementId;
 
+export type SoulArchetypeId =
+  | 'soul_fragile'
+  | 'soul_split'
+  | 'soul_mortal'
+  | 'soul_spiritual_sea'
+  | 'soul_martial_beast'
+  | 'soul_guardian'
+  | 'soul_golden_nascent'
+  | 'soul_pure_celestial'
+  | 'soul_dark_abyss'
+  | 'soul_devourer'
+  | 'soul_astral_void'
+  | 'soul_eternal_frost'
+  | 'soul_phoenix_rebirth'
+  | 'soul_endless_regen'
+  | 'soul_dao_sovereign';
+
+export type SoulTierRarity = 'flawed' | 'mortal' | 'refined' | 'cursed' | 'mythic';
+
+export interface CharacterAccountSlotMeta {
+  id: string;
+  heroName: string;
+  level: number;
+  soulArchetypeId: SoulArchetypeId;
+  innateElement: MatrixElementId;
+  hasCreatedHero: boolean;
+  soulFreezeUntil: number | null;
+  soulFreezeDurationMs?: number;
+  lastPlayedAt: number;
+}
+
 export type MentalSkillId =
   | 'vitality_root'
   | 'mana_sensing'
@@ -1155,6 +1207,12 @@ export type MentalSkillId =
   | 'blood_control'
   | 'gravity_bend'
   | 'psychic_assault'
+  | 'soul_breathing_suturing'
+  | 'soul_vessel_tempering'
+  | 'soul_siphon_harvest'
+  | 'soul_phoenix_revival'
+  | 'soul_immortal_anchor'
+  | 'soul_active_recovery'
   | 'elem_fire'
   | 'elem_ice'
   | 'elem_water'
@@ -1242,6 +1300,7 @@ export interface FourBarSnapshot {
 export interface PlayerProfile {
   avatar: AvatarConfig;
   hasCreatedHero: boolean;
+  isGuest?: boolean;
   companionUnlocked: boolean;
   companionUnlockKind?: CompanionUnlockKind;
   claimedTemples: string[];
@@ -1324,10 +1383,14 @@ export interface PlayerProfile {
   keyBindings: KeyBindingsConfig;
   hudConfig: HudCustomizationConfig;
   // V0.008 Core Architecture Fields
-  innateElement: BaseElementId;
+  accountId?: string;
+  dimensionCode?: string;
+  innateElement: MatrixElementId;
   innateElements?: MatrixElementId[];
-  weakElement: BaseElementId;
+  weakElement: MatrixElementId;
   hasRolledAffinity: boolean;
+  hasRolledSoul?: boolean;
+  soulArchetypeId: SoulArchetypeId;
   affinityRollCount: number;
   ritualAttempts?: number;
   unlockedForbiddenElements: ForbiddenElementId[];
@@ -1340,6 +1403,9 @@ export interface PlayerProfile {
   customMartialCombos: MartialComboSlot[];
   equippedMartialSlotIds: [string, string, string];
   soulEnergy: number;
+  soulFrozenAt?: number | null;
+  soulFreezeUntil?: number | null;
+  soulFreezeDurationMs?: number;
   lastSparkWarning: boolean;
   deathCount: number;
   trueResetCount: number;
@@ -1410,6 +1476,30 @@ export interface OnlineFighterSnapshot {
   overdriveActive: boolean;
   kills: number;
   weaponLevel: number;
+}
+
+export interface DimensionExplorerSnapshot {
+  id: string;
+  name: string;
+  avatar: AvatarConfig;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  animState: OnlineFighterSnapshot['animState'];
+  animTimer: number;
+  weaponLevel: number;
+  regionName: string;
+  dimensionCode: string;
+}
+
+export interface ServerAccountSummary {
+  id: string;
+  username: string;
+  email: string | null;
+  dimensionCode: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface LeaderboardEntry {

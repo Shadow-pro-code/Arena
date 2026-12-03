@@ -1004,7 +1004,7 @@ export const SkillBlueprintEditorModal: React.FC<SkillBlueprintEditorModalProps>
                               title={isEn ? 'Input Pin (click to complete wire)' : 'قطب إدخال'}
                               className={`w-4 h-4 -ms-4 rounded-full border-2 border-[#050914] flex items-center justify-center shrink-0 cursor-pointer transition-transform ${
                                 wiringFromId && wiringFromId !== node.id
-                                  ? 'scale-125 ring-2 ring-white animate-pulse'
+                                  ? 'scale-125 ring-2 ring-white'
                                   : ''
                               }`}
                               style={{ backgroundColor: st.pinColor }}

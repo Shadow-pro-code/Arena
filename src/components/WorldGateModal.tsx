@@ -99,7 +99,7 @@ export const WorldGateModal: React.FC<WorldGateModalProps> = ({
       >
         <div className="m-auto w-full max-w-2xl max-h-full landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#38BDF8]/45 overflow-hidden shadow-2xl">
           {/* Header Banner */}
-          <div className="relative h-32 sm:h-40 bg-[#0B1222] shrink-0">
+          <div className="relative h-32 sm:h-40 landscape-phone-story-banner bg-[#0B1222] shrink-0">
             <img
               src={arena.imagePath}
               alt={trEntity(language, arena.id, arena.name)}
@@ -313,7 +313,7 @@ export const WorldGateModal: React.FC<WorldGateModalProps> = ({
       aria-modal="true"
     >
       <div className="m-auto w-full max-w-2xl max-h-full landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#C084FC]/45 overflow-hidden shadow-2xl">
-        <div className="relative h-32 sm:h-40 bg-[#0B1222] shrink-0">
+        <div className="relative h-32 sm:h-40 landscape-phone-story-banner bg-[#0B1222] shrink-0">
           <img
             src={dg.imagePath}
             alt={trEntity(language, dg.id, dg.name)}
