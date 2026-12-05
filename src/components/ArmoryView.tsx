@@ -36,9 +36,13 @@ import {
   COMPANION_CONTRACTS,
   DUNGEON_SEAL_COST_GOLD,
   DUNGEON_SEAL_COST_MARKS,
+  MAX_INFUSION_PER_MATERIAL,
+  MAX_WEAPON_FUSION_TIER,
   PHYSICAL_BAG_LIST,
+  REPLICATABLE_MATERIALS,
   SPATIAL_STORAGE_TIERS,
   SPIRIT_FORMS,
+  WEAPON_INFUSION_GOLD_COST,
   computeContainerUsedM3,
   getCompanionBondUpgradeCost,
   getSpatialCapacityM3,
@@ -53,10 +57,12 @@ import {
   RANK_META,
   SKILL_RUNE_LIST,
   SKILL_SLOT_UNLOCK_COSTS,
+  WEAPONS,
   WEAPON_LIST,
   getGearRank,
   getPowerRank,
   getWeaponRank,
+  getWeaponUpgradeCostGold,
 } from '../data/gameCatalog';
 import { getAllBlueprintCatalogEntries } from '../engine/skillBlueprintEngine';
 import {
@@ -72,8 +78,11 @@ import {
 interface ArmoryViewProps {
   profile: PlayerProfile;
   language: AppLanguage;
-  onUnlockOrEquipWeapon: (id: WeaponId) => { ok: boolean; message: string };
+  onUnlockOrEquipWeapon: (id: WeaponId, autoEquip?: boolean) => { ok: boolean; message: string };
   onUpgradeWeapon: (id: WeaponId, useStone?: boolean) => { ok: boolean; message: string };
+  onInfuseWeaponMaterial?: (weaponId: WeaponId, material: 'ore' | 'crystal' | 'herb') => { ok: boolean; message: string };
+  onFuseWeapons?: (targetWeaponId: WeaponId, sacrificeWeaponId: WeaponId) => { ok: boolean; message: string };
+  onReplicateRawMaterial?: (materialId: 'herb' | 'ore' | 'crystal' | 'awakening_crystal' | 'void_essence', count?: number) => { ok: boolean; message: string };
   onUnlockOrEquipGear: (id: GearId) => { ok: boolean; message: string };
   onUpgradeGear: (id: GearId, useStone?: boolean) => { ok: boolean; message: string };
   onUnequipGearSlot: (slot: GearSlot) => void;
@@ -114,6 +123,9 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
   language,
   onUnlockOrEquipWeapon,
   onUpgradeWeapon,
+  onInfuseWeaponMaterial,
+  onFuseWeapons,
+  onReplicateRawMaterial,
   onUnlockOrEquipGear,
   onUpgradeGear,
   onUnequipGearSlot,
@@ -267,7 +279,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
 
       {/* Store Tabs & Role Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        <div className="flex flex-wrap items-center gap-1.5 pb-1">
           {tabs.map((item) => {
             const active = tab === item.id;
             return (
@@ -275,7 +287,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`min-h-[38px] flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs font-black whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#38BDF8] text-[#06101E]'
                     : 'bg-[#0C1426] text-[#CBD5E1] border border-white/10 hover:bg-white/10'
@@ -289,7 +301,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
         </div>
 
         {(tab === 'weapons' || tab === 'skills') && (
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="flex flex-wrap items-center gap-1.5">
             {roleFilters.map((f) => (
               <button
                 key={f.id}
@@ -315,9 +327,10 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
             const unlocked = profile.unlockedWeapons.includes(w.id);
             const equipped = profile.avatar.weaponId === w.id;
             const level = profile.weaponLevels[w.id] ?? 1;
+            const fusionTier = profile.weaponFusions?.[w.id] ?? 0;
             const rank = getWeaponRank(w.id, level);
             const rankMeta = RANK_META[rank];
-            const upgradeCostGold = 180 + level * 150;
+            const upgradeCostGold = getWeaponUpgradeCostGold(level);
 
             return (
               <div
@@ -332,7 +345,8 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="text-[11px] text-[#94A3B8]">
-                        {trCategory(language, w.id, w.category)} · Lv.{level} ·{' '}
+                        {trCategory(language, w.id, w.category)} · Lv.{level}
+                        {fusionTier > 0 ? ` · +${fusionTier}F` : ''} ·{' '}
                         <span style={{ color: rankMeta.color }} className="font-bold">
                           {trRankLabel(language, rank, rankMeta.label)}
                         </span>
@@ -355,7 +369,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                     <div className="p-2 rounded-lg bg-black/25">
                       <div className="text-[#94A3B8]">{isEn ? 'Base DMG' : 'الضرر'}</div>
                       <div className="font-mono font-bold text-white">
-                        {Math.round(w.damage * (1 + (level - 1) * 0.14))}
+                        {Math.round(w.damage * (1 + (level - 1) * 0.16) * (1 + fusionTier * 0.15))}
                       </div>
                     </div>
                     <div className="p-2 rounded-lg bg-black/25">
@@ -364,7 +378,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                     </div>
                     <div className="p-2 rounded-lg bg-black/25">
                       <div className="text-[#94A3B8]">{isEn ? 'Crit' : 'حاسمة'}</div>
-                      <div className="font-mono font-bold text-[#FBBF24]">+{w.critBonus}%</div>
+                      <div className="font-mono font-bold text-[#FBBF24]">+{w.critBonus + fusionTier * 3}%</div>
                     </div>
                   </div>
                 </div>
@@ -372,7 +386,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                 <div className="flex items-center gap-2 pt-2 border-t border-white/10">
                   <button
                     type="button"
-                    onClick={() => showToast(onUnlockOrEquipWeapon(w.id).message)}
+                    onClick={() => showToast(onUnlockOrEquipWeapon(w.id, false).message)}
                     className={`flex-1 py-2 px-3 rounded-lg text-xs font-black whitespace-nowrap transition-colors ${
                       equipped
                         ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
@@ -393,6 +407,17 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
                           w.costGems > 0 ? ` + ${w.costGems} 💎` : ''
                         }`}
                   </button>
+
+                  {!unlocked && (
+                    <button
+                      type="button"
+                      onClick={() => showToast(onUnlockOrEquipWeapon(w.id, true).message)}
+                      title={isEn ? 'Buy and immediately equip' : 'شراء وتجهيز فوراً'}
+                      className="px-2.5 py-2 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-[11px] font-bold text-[#E2E8F0] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {isEn ? '& Equip' : '+ تجهيز'}
+                    </button>
+                  )}
 
                   {unlocked && level < 5 && (
                     <button
@@ -941,7 +966,7 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
             <span className="font-black text-white">
               {isEn ? 'Overworld Gathered Materials:' : 'الموارد المجموعة من إيثيريا:'}
             </span>
-            <div className="flex items-center gap-4 tabular-nums">
+            <div className="flex flex-wrap items-center gap-4 tabular-nums">
               {(['herb', 'ore', 'crystal'] as OverworldNodeKind[]).map((k) => (
                 <span key={k} className="text-[#CBD5E1]">
                   {resourceLabel(k)}:{' '}
@@ -952,6 +977,126 @@ export const ArmoryView: React.FC<ArmoryViewProps> = ({
               ))}
             </div>
           </div>
+
+          {/* Expanded Blacksmith: Raw Material Infusion, Weapon Fusion & Material Replication */}
+          {(onInfuseWeaponMaterial || onFuseWeapons || onReplicateRawMaterial) && (() => {
+            const activeW = WEAPONS[profile.avatar.weaponId];
+            const activeInf = profile.weaponInfusions?.[profile.avatar.weaponId] || {};
+            const activeFusion = profile.weaponFusions?.[profile.avatar.weaponId] || 0;
+            const sacrificeCandidates = profile.unlockedWeapons.filter((w) => w !== profile.avatar.weaponId);
+            const fusionCost = 350 * (activeFusion + 1);
+            return (
+              <div className="isekai-card p-4 rounded-xl border border-[#F97316]/35 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-black text-[#FB923C] flex items-center gap-1.5">
+                      <Hammer className="w-4 h-4" />
+                      <span>
+                        {isEn
+                          ? `Master Blacksmith Forge — ${trEntity(language, activeW.id, activeW.name)}`
+                          : `ورشة الحدادة الموسعة — ${trEntity(language, activeW.id, activeW.name)}`}
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-[#94A3B8] mt-0.5">
+                      {isEn
+                        ? 'Infuse raw materials directly into blades, fuse extra weapons for permanent Tier scaling, or replicate scarce samples.'
+                        : 'اصهر الخامات في نصلك لرفع الضرر والحاسمة والسرعة، أو ادمج سلاحاً إضافياً للترقية العظمى، أو انسخ خاماتك النادرة.'}
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded bg-[#F97316]/15 border border-[#F97316]/35 text-xs font-mono font-bold text-[#FDBA74]">
+                    {isEn ? `Fusion +${activeFusion}/${MAX_WEAPON_FUSION_TIER}` : `الدمج +${activeFusion}/${MAX_WEAPON_FUSION_TIER}`}
+                  </span>
+                </div>
+
+                {onInfuseWeaponMaterial && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {([
+                      { mat: 'ore' as const, labelAr: 'صهر معدن (+5 هجوم)', labelEn: 'Ore (+5 ATK)', col: '#F59E0B' },
+                      { mat: 'crystal' as const, labelAr: 'شحن بلورة (+1% حاسمة +2.5% سحر)', labelEn: 'Crystal (+1% Crit +2.5% Elem)', col: '#38BDF8' },
+                      { mat: 'herb' as const, labelAr: 'تقطير عشب (+1.5% سرعة +0.4% حياة)', labelEn: 'Herb (+1.5% SPD +0.4% LS)', col: '#22C55E' },
+                    ]).map((row) => {
+                      const cnt = activeInf[row.mat] || 0;
+                      const owned = (profile.physicalBagItems[row.mat] || 0) + (profile.spatialStorageItems[row.mat] || 0);
+                      return (
+                        <button
+                          key={row.mat}
+                          type="button"
+                          disabled={cnt >= MAX_INFUSION_PER_MATERIAL || owned < 1 || profile.gold < WEAPON_INFUSION_GOLD_COST}
+                          onClick={() => showToast(onInfuseWeaponMaterial(profile.avatar.weaponId, row.mat).message)}
+                          className="p-2.5 rounded-lg bg-[#0A101D] border border-white/10 hover:border-[#F97316]/50 disabled:opacity-45 text-start space-y-1 cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between text-xs font-black" style={{ color: row.col }}>
+                            <span>{isEn ? row.labelEn : row.labelAr}</span>
+                            <span className="font-mono text-white">{cnt}/{MAX_INFUSION_PER_MATERIAL}</span>
+                          </div>
+                          <div className="text-[10px] text-[#94A3B8] tabular-nums">
+                            {isEn ? `Owned: ${owned} · Cost: 1 + ${WEAPON_INFUSION_GOLD_COST}G` : `المتوفر: ${owned} · التكلفة: 1 + ${WEAPON_INFUSION_GOLD_COST}G`}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {onFuseWeapons && (
+                  <div className="p-3 rounded-lg bg-[#090E1A] border border-white/10 space-y-2">
+                    <div className="text-xs font-black text-[#E6B85C]">
+                      {isEn
+                        ? `Weapon Fusion (+15% DMG, +3% Crit, +12% Aura per Tier · ${fusionCost}G)`
+                        : `دمج الأسلحة (+15% ضرر، +3% حاسمة، +12% مهارة لكل رتبة · ${fusionCost} ذهب)`}
+                    </div>
+                    {activeFusion >= MAX_WEAPON_FUSION_TIER ? (
+                      <div className="text-xs text-emerald-300 font-bold">
+                        {isEn ? 'Equipped weapon is at Max Fusion Tier!' : 'سلاحك المجهز في أقصى رتبة دمج!'}
+                      </div>
+                    ) : sacrificeCandidates.length === 0 ? (
+                      <div className="text-[11px] text-[#94A3B8]">
+                        {isEn ? 'Buy another weapon in the Weapons tab to fuse it into your main blade.' : 'اشترِ سلاحاً ثانياً من تبويب الأسلحة لدمجه في سلاحك المجهز.'}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {sacrificeCandidates.slice(0, 6).map((sacId) => (
+                          <button
+                            key={sacId}
+                            type="button"
+                            onClick={() => showToast(onFuseWeapons(profile.avatar.weaponId, sacId).message)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#E6B85C]/15 hover:bg-[#E6B85C]/25 border border-[#E6B85C]/40 text-[11px] font-bold text-[#FDE68A] cursor-pointer"
+                          >
+                            {isEn ? `Fuse ${trEntity(language, sacId, WEAPONS[sacId].name)}` : `دمج ${trEntity(language, sacId, WEAPONS[sacId].name)}`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {onReplicateRawMaterial && (
+                  <div className="p-3 rounded-lg bg-[#090E1A] border border-white/10 space-y-2">
+                    <div className="text-xs font-black text-[#38BDF8]">
+                      {isEn ? 'Material Replication Altar (requires ≥1 sample owned)' : 'نسخ الخامات بالحدادة (يتطلب امتلاك 1 عينة على الأقل)'}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {REPLICATABLE_MATERIALS.map((m) => {
+                        const owned = (profile.physicalBagItems[m.id] || 0) + (profile.spatialStorageItems[m.id] || 0);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            disabled={owned < 1 || profile.gold < m.costGold || profile.gems < m.costGems}
+                            onClick={() => showToast(onReplicateRawMaterial(m.id, 1).message)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#141E32] hover:bg-[#1E2C47] disabled:opacity-40 border border-white/10 text-[11px] font-bold text-white cursor-pointer"
+                          >
+                            <span style={{ color: m.color }}>+1 {isEn ? m.nameEn : m.nameAr}</span>{' '}
+                            <span className="font-mono text-[#94A3B8]">({m.costGold}G{m.costGems > 0 ? `+${m.costGems}💎` : ''})</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Chests */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

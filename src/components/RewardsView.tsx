@@ -97,6 +97,7 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
   const [speciesRankFilter, setSpeciesRankFilter] = useState<'ALL' | SpeciesRankGrade>('ALL');
   const [speciesSearch, setSpeciesSearch] = useState('');
   const [speciesPage, setSpeciesPage] = useState(0);
+  const [claimingRegionIds, setClaimingRegionIds] = useState<Record<string, boolean>>({});
   const noticeTimerRef = useRef<number | null>(null);
 
   const filteredSpecies = useMemo(() => {
@@ -1133,8 +1134,17 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-display text-sm font-bold text-[#F8FAFC] flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: reg.color }} />
-                      <span>{trEntity(language, reg.id, reg.name)}</span>
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: discovered ? reg.color : '#475569' }}
+                      />
+                      <span>
+                        {discovered
+                          ? trEntity(language, reg.id, reg.name)
+                          : isEn
+                          ? '??? — Uncharted Region'
+                          : '??? — إقليم مجهول'}
+                      </span>
                     </span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#0A0F1A] text-[#CBD5E1]">
                       {claimed
@@ -1151,7 +1161,11 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
                     </span>
                   </div>
                   <p className="text-[11px] text-[#94A3B8] leading-snug">
-                    {trSubtitle(language, reg.id, reg.subtitle)}
+                    {discovered
+                      ? trSubtitle(language, reg.id, reg.subtitle)
+                      : isEn
+                      ? 'Explore the open world to uncover this region and learn its name.'
+                      : 'استكشف العالم المفتوح لاكتشاف هذا الإقليم ومعرفة اسمه.'}
                   </p>
                 </div>
 
@@ -1163,12 +1177,14 @@ export const RewardsView: React.FC<RewardsViewProps> = ({
                 ) : (
                   <button
                     type="button"
-                    disabled={!discovered || !onClaimCodexRegion}
+                    disabled={!discovered || claimed || !onClaimCodexRegion || Boolean(claimingRegionIds[reg.id])}
                     onClick={() => {
-                      if (onClaimCodexRegion) showNotice(onClaimCodexRegion(reg.id).message);
+                      if (!onClaimCodexRegion || claimingRegionIds[reg.id] || claimed) return;
+                      setClaimingRegionIds((prev) => ({ ...prev, [reg.id]: true }));
+                      showNotice(onClaimCodexRegion(reg.id).message);
                     }}
                     className={`w-full py-1.5 px-3 rounded-lg text-xs font-bold transition-colors ${
-                      discovered
+                      discovered && !claimingRegionIds[reg.id]
                         ? 'bg-[#E6B85C] hover:bg-[#F5D076] text-[#0A0F1A] cursor-pointer'
                         : 'bg-[#172033] text-[#64748B] cursor-not-allowed'
                     }`}

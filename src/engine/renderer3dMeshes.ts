@@ -902,20 +902,27 @@ export function renderUnifiedFighterMesh(
     }
   }
 
-  // 6. Sculpted 3D Weapon Mesh Gripped Directly at Kinematic Wrists
-  renderUnifiedWeaponMesh(
-    host,
-    av.weaponId,
-    origin,
-    bodyYaw,
-    rightWristLocal,
-    leftWristLocal,
-    rightForePitch,
-    leftForePitch,
-    hScale * weaponScale,
-    time,
-    fighter.weaponLevel ?? 1
-  );
+  // 6. Sculpted 3D Weapon Mesh Gripped Directly at Kinematic Wrists (hidden when sheathed outside active attacks)
+  const hideSheathed =
+    Boolean(fighter.weaponSheathed) &&
+    fighter.animState !== 'attack' &&
+    fighter.animState !== 'heavy' &&
+    fighter.animState !== 'power';
+  if (!hideSheathed) {
+    renderUnifiedWeaponMesh(
+      host,
+      av.weaponId,
+      origin,
+      bodyYaw,
+      rightWristLocal,
+      leftWristLocal,
+      rightForePitch,
+      leftForePitch,
+      hScale * weaponScale,
+      time,
+      fighter.weaponLevel ?? 1
+    );
+  }
 
   if (fighter.shieldActive) {
     host.addTorusRing(

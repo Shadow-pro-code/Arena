@@ -50,6 +50,7 @@ import type {
   MatrixElementId,
   MentalSkillId,
   SoulArchetypeId,
+  WeaponInfusionSpec,
   ZoneDeathRule,
 } from '../types/game';
 import {
@@ -98,6 +99,7 @@ import {
   WORLD_BUILDINGS,
   WORLD_CITIES,
   WORLD_MANA_STAMINA_LAWS,
+  WORLD_REPLICATORS,
   WORLD_TEMPLES,
   computeElementalMultiplier,
   forgeWeaponElementSkill,
@@ -294,7 +296,8 @@ export interface RadarPoint {
     | 'node'
     | 'waystone'
     | 'secret_boss'
-    | 'event_zone';
+    | 'event_zone'
+    | 'replicator';
 }
 
 export interface LiveMissionStatus {
@@ -369,7 +372,7 @@ export interface HudSnapshot {
   currentRegionName?: string;
   nearbyInteractable?: {
     label: string;
-    kind: 'chest' | 'npc' | 'portal' | 'node' | 'secret_boss' | 'event_zone' | 'dungeon_gate' | 'building' | 'temple';
+    kind: 'chest' | 'npc' | 'portal' | 'node' | 'secret_boss' | 'event_zone' | 'dungeon_gate' | 'building' | 'temple' | 'replicator';
     sublabel?: string;
   } | null;
   inSafeCity?: boolean;
@@ -446,6 +449,12 @@ export interface HudSnapshot {
     soul: number;
     maxSoul: number;
   } | null;
+  weaponSheathed?: boolean;
+  bannedCities?: string[];
+  cityCrimeAlert?: {
+    cityName: string;
+    recognized: boolean;
+  } | null;
 }
 
 export interface CombatInitOptions {
@@ -476,7 +485,9 @@ export interface CombatInitOptions {
   initialOpenedChests?: string[];
   initialDefeatedSecretBossIds?: string[];
   initialCompletedWorldEventIds?: string[];
+  initialKnownNpcIds?: string[];
   onDiscoverRegion?: (regionId: string, name: string, gold: number, xp: number) => void;
+  onMeetNpc?: (npcId: string) => void;
   onOpenWorldChest?: (chest: WorldChestDef) => void;
   onWarpPortal?: (arenaId: ArenaId) => void;
   onGatherNode?: (kind: OverworldNodeKind, label: string) => void;
@@ -495,6 +506,7 @@ export interface CombatInitOptions {
   cameraView: CameraViewMode;
   keyBindings?: KeyBindingsConfig;
   showFloatingDamage?: boolean;
+  showWorldLabels?: boolean;
   companion?: CompanionConfig;
   companionUnlocked?: boolean;
   companionUnlockKind?: CompanionUnlockKind;
@@ -529,6 +541,13 @@ export interface CombatInitOptions {
   onDeathPenalty?: (rule: ZoneDeathRule) => DeathPenaltyResult;
   onToggleManaBreathing?: (active: boolean) => void;
   onToggleEyeOfTruth?: (active: boolean) => void;
+  weaponInfusions?: Record<string, WeaponInfusionSpec>;
+  weaponFusions?: Record<string, number>;
+  initialWeaponSheathed?: boolean;
+  bannedCities?: string[];
+  onToggleWeaponSheathe?: (sheathed: boolean) => void;
+  onBanCity?: (cityId: string, cityNameAr: string, bountyGold: number) => void;
+  onOpenReplicator?: (replicatorId: string) => void;
   onOnlineStateSend?: (state: {
     x: number;
     y: number;
@@ -582,6 +601,7 @@ export class CombatSimulation {
   private hitstopTimer = 0;
   private keyBindings: KeyBindingsConfig;
   private showFloatingDamage = true;
+  private showWorldLabels = true;
 
   private time = 0;
   private wave = 1;
@@ -622,6 +642,7 @@ export class CombatSimulation {
 
   private discoveredRegions = new Set<string>(['haven_village']);
   private discoveredWaystones = new Set<string>(['ws_haven']);
+  private knownNpcIds = new Set<string>();
   private openedChests = new Set<string>();
   private nodeRespawns: Record<string, number> = {};
   private sprintActive = false;
@@ -700,6 +721,12 @@ export class CombatSimulation {
     pauseTimer: number;
     waypointIdx: number;
     attackCd: number;
+    hp: number;
+    maxHp: number;
+    dead: boolean;
+    hitFlash: number;
+    isHostile: boolean;
+    recognizedCrime: boolean;
   })[] = [];
   private lastWeaponStrikeRecord: { time: number; weaponId: WeaponId; isHeavy: boolean } | null = null;
   private lastElementSkillRecord: { time: number; element: SkillElement; powerId: PowerId } | null = null;
@@ -708,7 +735,7 @@ export class CombatSimulation {
   private nearbyInteractable: {
     label: string;
     sublabel?: string;
-    kind: 'chest' | 'npc' | 'portal' | 'node' | 'secret_boss' | 'event_zone' | 'dungeon_gate' | 'building' | 'temple';
+    kind: 'chest' | 'npc' | 'portal' | 'node' | 'secret_boss' | 'event_zone' | 'dungeon_gate' | 'building' | 'temple' | 'replicator';
     targetId: string;
     arenaId?: ArenaId;
     dungeonId?: DungeonId;
@@ -743,6 +770,17 @@ export class CombatSimulation {
   private lastSparkWarning = false;
   private lastDeathPenaltyResult: DeathPenaltyResult | null = null;
   private dimensionExplorers: DimensionExplorerSnapshot[] = [];
+  private weaponSheathed = false;
+  private bannedCities = new Set<string>();
+  private activeCityCrime: {
+    cityId: string;
+    cityNameAr: string;
+    cityNameEn: string;
+    recognized: boolean;
+    warnCooldown: number;
+    lastCrimeTime: number;
+  } | null = null;
+  private sheatheWarnCooldown = 0;
 
   constructor(opts: CombatInitOptions) {
     this.opts = opts;
@@ -768,6 +806,7 @@ export class CombatSimulation {
     this.cameraView = opts.cameraView;
     this.keyBindings = { ...DEFAULT_KEY_BINDINGS, ...(opts.keyBindings || {}) };
     this.showFloatingDamage = opts.showFloatingDamage ?? true;
+    this.showWorldLabels = false;
     this.rivalChampion = opts.rivalChampion || RIVAL_CHAMPIONS[0];
     this.unlockedSkillSlots = opts.unlockedSkillSlots ?? 1;
     this.powerLevels = opts.powerLevels || {};
@@ -815,8 +854,15 @@ export class CombatSimulation {
     }
     this.soulArchetypeId = opts.soulArchetypeId;
     this.lastSparkWarning = Boolean(opts.lastSparkWarning);
+    this.weaponSheathed = Boolean(opts.initialWeaponSheathed);
+    if (opts.bannedCities) {
+      opts.bannedCities.forEach((cid) => this.bannedCities.add(cid));
+    }
     if (opts.initialDiscoveredRegions) {
       opts.initialDiscoveredRegions.forEach((id) => this.discoveredRegions.add(id));
+    }
+    if (opts.initialKnownNpcIds) {
+      opts.initialKnownNpcIds.forEach((id) => this.knownNpcIds.add(id));
     }
     if (opts.initialOpenedChests) {
       opts.initialOpenedChests.forEach((id) => this.openedChests.add(id));
@@ -906,6 +952,8 @@ export class CombatSimulation {
             mentalSkillLevels: this.mentalSkillLevels,
             manaBreathingActive: this.manaBreathingActive,
             soulArchetypeId: this.soulArchetypeId,
+            weaponInfusion: this.opts.weaponInfusions?.[avatar.weaponId],
+            weaponFusionTier: this.opts.weaponFusions?.[avatar.weaponId] || 0,
           }
         : undefined
     );
@@ -988,6 +1036,7 @@ export class CombatSimulation {
       martialImpactApplied: false,
       paralysisTimer: 0,
       luckySurvivesLeft: team === 'player1' && !isAi ? 2 : 0,
+      weaponSheathed: team === 'player1' && !isAi ? this.weaponSheathed : false,
     };
   }
 
@@ -1142,6 +1191,14 @@ export class CombatSimulation {
     this.npcStates = res.activeNpcs.map((npc, idx) => {
       const prev = existingNpcMap.get(npc.id);
       if (prev) return prev;
+      const maxHp =
+        npc.role === 'gatekeeper'
+          ? 420
+          : npc.role === 'guard'
+            ? 280
+            : npc.role === 'dungeoneer'
+              ? 240
+              : 90;
       return {
         ...npc,
         homeX: npc.x,
@@ -1152,6 +1209,12 @@ export class CombatSimulation {
         pauseTimer: 1.5 + (idx % 4) * 1.2,
         waypointIdx: idx % 4,
         attackCd: 0,
+        hp: maxHp,
+        maxHp,
+        dead: false,
+        hitFlash: 0,
+        isHostile: false,
+        recognizedCrime: false,
         isMoving: false,
         walkPhase: idx * 0.7,
         aiState: npc.role === 'guard' ? 'patrol' : npc.role === 'caravan' ? 'caravan' : 'work',
@@ -1430,13 +1493,30 @@ export class CombatSimulation {
     this.showFloatingDamage = show;
   }
 
+  public setShowWorldLabels(show: boolean) {
+    this.showWorldLabels = show;
+  }
+
+  public setKnownNpcIds(ids: string[]) {
+    this.knownNpcIds.clear();
+    ids.forEach((id) => this.knownNpcIds.add(id));
+  }
+
   public setDisplaySettings(ds: DisplaySettings) {
     this.displaySettings = { ...ds };
   }
 
   public setLanguage(lang: AppLanguage) {
     this.language = lang;
-    this.currentRegionName = trEntity(lang, this.currentRegionId, this.currentRegionName);
+    const regionKnown =
+      this.discoveredRegions.has(this.currentRegionId) ||
+      this.currentRegionId === 'haven_village' ||
+      this.eyeOfTruthActive;
+    this.currentRegionName = regionKnown
+      ? trEntity(lang, this.currentRegionId, this.currentRegionName)
+      : lang === 'en'
+        ? 'Uncharted Wilds'
+        : 'أرض مجهولة';
     for (const m of this.monsters) {
       if (m.secretBossId) {
         const sb = SECRET_WORLD_BOSSES.find((b) => b.id === m.secretBossId);
@@ -1468,6 +1548,19 @@ export class CombatSimulation {
 
   public syncDimensionExplorers(explorers: DimensionExplorerSnapshot[], selfId?: string) {
     this.dimensionExplorers = explorers.filter((ex) => ex && ex.id !== selfId);
+  }
+
+  public syncBannedCities(banned: string[]) {
+    this.bannedCities = new Set(banned);
+    if (this.activeCityCrime && !this.bannedCities.has(this.activeCityCrime.cityId)) {
+      this.activeCityCrime = null;
+    }
+    for (const npc of this.npcStates) {
+      if (npc.cityId && !this.bannedCities.has(npc.cityId)) {
+        npc.isHostile = false;
+        npc.recognizedCrime = false;
+      }
+    }
   }
 
   public syncOnlineFighters(remoteSnapshots: OnlineFighterSnapshot[]) {
@@ -2047,6 +2140,9 @@ export class CombatSimulation {
       else if (code === kb.martialNode2) this.switchMovementStance(2);
       else if (code === kb.quickSwap) this.opts.onOpenQuickSwap?.();
       else if (code === kb.swapDeck && this.mode !== 'pvp_local') this.toggleCombatDeck();
+      else if (code === kb.sheatheWeapon && !(this.mode === 'pvp_local' && code === 'KeyL')) {
+        this.toggleWeaponSheathe();
+      }
       else if (code === kb.potion1) this.triggerConsumable('elixir_heal');
       else if (code === kb.potion2) this.triggerConsumable('scroll_energy');
       else if (code === kb.potion3) this.triggerConsumable('tonic_fury');
@@ -2096,6 +2192,7 @@ export class CombatSimulation {
       | 'martial0'
       | 'martial1'
       | 'martial2'
+      | 'sheathe_weapon'
   ) {
     if (this.paused || this.finished) return;
     const p1 = this.getPlayer1();
@@ -2112,6 +2209,7 @@ export class CombatSimulation {
     else if (action === 'sprint') this.toggleSprint();
     else if (action === 'lock_on') this.toggleLockOn();
     else if (action === 'swap_deck') this.toggleCombatDeck();
+    else if (action === 'sheathe_weapon') this.toggleWeaponSheathe();
     else if (action === 'mana_infusion') this.toggleManaInfusion();
     else if (action === 'transmute') this.triggerEnergyTransmute();
     else if (action === 'mana_breathing') this.toggleManaBreathing();
@@ -2196,6 +2294,10 @@ export class CombatSimulation {
         this.npcStates.find((n) => n.id === target.targetId) ||
         this.arena.worldNpcs?.find((n) => n.id === target.targetId);
       if (!npc) return;
+      if (!this.knownNpcIds.has(npc.id)) {
+        this.knownNpcIds.add(npc.id);
+        this.opts.onMeetNpc?.(npc.id);
+      }
       const en = this.language === 'en';
       const npcName = trEntity(this.language, npc.id, npc.name);
       const line = en ? trNpcLine(this.language, npc.id, npc.lines[0]) : npc.lines[this.npcLineIdx % npc.lines.length];
@@ -2314,11 +2416,25 @@ export class CombatSimulation {
       audioSynth.playWorldEventHorn();
       this.opts.onEnterDungeonGate?.(target.dungeonId);
     } else if (target.kind === 'building') {
+      const safeCity = isInSafeCity(p1.x, p1.z);
+      if (safeCity && this.bannedCities.has(safeCity.id)) {
+        const en = this.language === 'en';
+        this.showBanner(
+          en
+            ? `Banned from ${safeCity.nameEn}! Pay pardon at another city's Inn or Battle Hub.`
+            : `أنت محظور من دخول مباني ${safeCity.nameAr}! ادفع الكفالة من نُزل مدينة أخرى أو الشاشة الرئيسية.`,
+          3.2
+        );
+        return;
+      }
       audioSynth.playReward();
       this.opts.onInteractBuilding?.(target.targetId);
     } else if (target.kind === 'temple') {
       audioSynth.playPower();
       this.opts.onInteractTemple?.(target.targetId as WorldTempleId);
+    } else if (target.kind === 'replicator') {
+      audioSynth.playPower();
+      this.opts.onOpenReplicator?.(target.targetId);
     }
   }
 
@@ -2506,6 +2622,42 @@ export class CombatSimulation {
       1.8
     );
     return this.eyeOfTruthActive;
+  }
+
+  public toggleWeaponSheathe(): boolean {
+    const p1 = this.getPlayer1();
+    const en = this.language === 'en';
+    this.weaponSheathed = !this.weaponSheathed;
+    if (p1) p1.weaponSheathed = this.weaponSheathed;
+    audioSynth.playParry();
+    this.opts.onToggleWeaponSheathe?.(this.weaponSheathed);
+    if (p1) {
+      this.spawnFloatingText(
+        p1.x,
+        p1.y + 2.35,
+        p1.z,
+        this.weaponSheathed
+          ? en
+            ? 'Weapon Sheathed'
+            : 'تم إخفاء السلاح'
+          : en
+            ? 'Weapon Drawn'
+            : 'تم إشهار السلاح',
+        this.weaponSheathed ? '#34D399' : '#F59E0B',
+        1.05
+      );
+    }
+    this.showBanner(
+      this.weaponSheathed
+        ? en
+          ? 'Weapon Sheathed — Safe & stealthy inside cities.'
+          : 'أخفيت سلاحك — تجوال آمن داخل المدن.'
+        : en
+          ? 'Weapon Drawn — Guards watch unsheathed blades in safe cities!'
+          : 'أشهرت سلاحك — انتبه لحراس المدينة داخل المناطق الآمنة!',
+      2.2
+    );
+    return this.weaponSheathed;
   }
 
   public triggerForbiddenConversion(mode: ForbiddenConversionMode = 'blood_to_mana'): boolean {
@@ -4550,6 +4702,21 @@ export class CombatSimulation {
         }
       }
     }
+
+    if (this.mode === 'world_explore' && attacker.team === 'player1' && !attacker.isCompanion) {
+      for (const npc of this.npcStates) {
+        if (npc.dead) continue;
+        const dx = npc.x - attacker.x;
+        const dz = npc.z - attacker.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= range + 0.85) {
+          const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
+          if (dot >= Math.cos(halfAngleRad) || dist < 1.25) {
+            this.damageOverworldNpc(attacker, npc, damage, knockback, critical);
+          }
+        }
+      }
+    }
   }
 
   private getActiveTerrainZones(): TerrainZoneDef[] {
@@ -4593,6 +4760,122 @@ export class CombatSimulation {
         this.damageFighter(attacker, f, damage, knockback, critical);
       }
     }
+    if (this.mode === 'world_explore' && attacker.team === 'player1' && !attacker.isCompanion) {
+      for (const npc of this.npcStates) {
+        if (npc.dead) continue;
+        if (Math.hypot(npc.x - cx, npc.z - cz) <= radius + 0.7) {
+          this.damageOverworldNpc(attacker, npc, damage, knockback, critical);
+        }
+      }
+    }
+  }
+
+  private damageOverworldNpc(
+    attacker: SimFighter,
+    npc: (typeof this.npcStates)[number],
+    rawDamage: number,
+    knockback: number,
+    critical: boolean
+  ) {
+    if (npc.dead) return;
+    const en = this.language === 'en';
+    if (this.weaponSheathed) {
+      this.weaponSheathed = false;
+      attacker.weaponSheathed = false;
+      this.opts.onToggleWeaponSheathe?.(false);
+    }
+    const dmg = Math.max(1, Math.round(rawDamage));
+    npc.hp = Math.max(0, npc.hp - dmg);
+    npc.hitFlash = 1.0;
+    const dx = npc.x - attacker.x;
+    const dz = npc.z - attacker.z;
+    const d = Math.hypot(dx, dz) || 1;
+    npc.x += (dx / d) * Math.min(1.4, knockback * 0.14);
+    npc.z += (dz / d) * Math.min(1.4, knockback * 0.14);
+    audioSynth.playHit(critical);
+    this.spawnBurst(npc.x, 1.2, npc.z, '#EF4444', 10);
+    this.spawnFloatingText(npc.x, 2.35, npc.z, `-${dmg}`, critical ? '#FDE047' : '#F87171', critical ? 1.2 : 1.0);
+
+    if (npc.hp <= 0) {
+      npc.dead = true;
+      npc.isHostile = false;
+      npc.isMoving = false;
+      npc.recognizedCrime = false;
+      audioSynth.playKo();
+      this.spawnBurst(npc.x, 1.1, npc.z, '#991B1B', 16);
+      this.spawnFloatingText(
+        npc.x,
+        2.5,
+        npc.z,
+        en ? `${npc.name} Fallen` : `سقط ${npc.name}`,
+        '#EF4444',
+        1.15
+      );
+    }
+
+    const city =
+      isInSafeCity(npc.x, npc.z) ||
+      isInSafeCity(attacker.x, attacker.z) ||
+      (npc.cityId ? ATLAS_CITIES.find((c) => c.id === npc.cityId) : null);
+
+    if (city) {
+      if (npc.hp > 0) {
+        npc.recognizedCrime = true;
+        if (npc.role === 'guard' || npc.role === 'gatekeeper' || npc.role === 'dungeoneer') {
+          npc.isHostile = true;
+        }
+      }
+      let witnessCount = npc.hp > 0 ? 1 : 0;
+      for (const other of this.npcStates) {
+        if (other.dead || other.id === npc.id) continue;
+        const dw = Math.hypot(other.x - npc.x, other.z - npc.z);
+        const da = Math.hypot(other.x - attacker.x, other.z - attacker.z);
+        if (Math.min(dw, da) <= 26) {
+          other.recognizedCrime = true;
+          witnessCount += 1;
+          if (other.role === 'guard' || other.role === 'gatekeeper' || other.role === 'dungeoneer') {
+            other.isHostile = true;
+          } else {
+            other.aiState = 'flee';
+          }
+        } else if ((other.role === 'guard' || other.role === 'gatekeeper') && other.cityId === city.id && Math.min(dw, da) <= 55) {
+          other.isHostile = true;
+        }
+      }
+      const anyLivingWitness = this.npcStates.some(
+        (w) => !w.dead && w.recognizedCrime && (!w.cityId || w.cityId === city.id)
+      );
+      this.activeCityCrime = {
+        cityId: city.id,
+        cityNameAr: city.nameAr,
+        cityNameEn: city.nameEn,
+        recognized: anyLivingWitness,
+        warnCooldown: 0,
+        lastCrimeTime: this.time,
+      };
+      this.showBanner(
+        anyLivingWitness
+          ? en
+            ? `CRIME WITNESSED in ${city.nameEn}! Guards attack — escape or silence witnesses!`
+            : `جريمة في ${city.nameAr} (${witnessCount} شاهد)! الحراس يطاردونك!`
+          : en
+            ? `Attacked citizen in ${city.nameEn} with no living witnesses — Guards alerted!`
+            : `اعتداء في ${city.nameAr} دون شهود أحياء — الحراس في حالة تأهب!`,
+        3.2
+      );
+    }
+  }
+
+  private triggerCityBan(cityId: string, cityNameAr: string, cityNameEn: string, bountyGold = 280) {
+    this.bannedCities.add(cityId);
+    this.opts.onBanCity?.(cityId, cityNameAr, bountyGold);
+    const en = this.language === 'en';
+    this.showBanner(
+      en
+        ? `BANNED from ${cityNameEn}! Clear your bounty at another city's Inn.`
+        : `تم حظرك نهائياً من ${cityNameAr}! يمكنك رفع الحظر من النُزل أو الشاشة الرئيسية.`,
+      4.0
+    );
   }
 
   private applyWeaponOnHitEffects(attacker: SimFighter, damage: number) {
@@ -5083,6 +5366,36 @@ export class CombatSimulation {
     }
 
     if (this.mode === 'world_explore' && defeated.team === 'player1') {
+      const safeCityNow = isInSafeCity(defeated.x, defeated.z);
+      const crimeCity = this.activeCityCrime
+        ? ATLAS_CITIES.find((c) => c.id === this.activeCityCrime!.cityId)
+        : safeCityNow && this.bannedCities.has(safeCityNow.id)
+          ? safeCityNow
+          : null;
+      if (crimeCity) {
+        this.triggerCityBan(crimeCity.id, crimeCity.nameAr, crimeCity.nameEn, 280);
+        this.activeCityCrime = null;
+        const dx = defeated.x - crimeCity.x;
+        const dz = defeated.z - crimeCity.z;
+        const d = Math.hypot(dx, dz);
+        const ejectDist = crimeCity.safeRadius + 18;
+        const nx = d > 0.1 ? dx / d : 0;
+        const nz = d > 0.1 ? dz / d : 1;
+        defeated.x = crimeCity.x + nx * ejectDist;
+        defeated.z = crimeCity.z + nz * ejectDist;
+        defeated.y = this.getTerrainHeight(defeated.x, defeated.z);
+        defeated.vx = 0;
+        defeated.vz = 0;
+        defeated.hp = Math.max(20, Math.round(defeated.maxHp * 0.45));
+        defeated.energy = Math.round(defeated.maxEnergy * 0.5);
+        defeated.stamina = defeated.maxStamina;
+        defeated.paralysisTimer = 0;
+        defeated.stunTimer = 0;
+        defeated.invulnTimer = 3.0;
+        defeated.animState = 'idle';
+        this.spawnBurst(defeated.x, defeated.y + 1.2, defeated.z, '#EF4444', 20);
+        return;
+      }
       const rule = this.getActiveZoneDeathRule(defeated);
       const penalty = this.opts.onDeathPenalty?.(rule) ?? null;
       this.lastDeathPenaltyResult = penalty;
@@ -6725,6 +7038,14 @@ export class CombatSimulation {
     return next;
   }
 
+  public setCompanionOrder(next: CompanionOrder): void {
+    this.companionOrder = next;
+    const comp = this.fighters.find((f) => f.isCompanion);
+    if (comp) {
+      comp.companionOrder = next;
+    }
+  }
+
   private computeCompanionControl(comp: SimFighter, dt: number): { mx: number; mz: number; blocking: boolean } {
     const owner = this.fighters.find((f) => f.team === 'player1' && !f.isCompanion && f.hp > 0);
     if (!owner) return { mx: 0, mz: 0, blocking: false };
@@ -7132,7 +7453,55 @@ export class CombatSimulation {
   private updateOverworldNpcAi(dt: number) {
     if (this.npcStates.length === 0) return;
     const p1 = this.getPlayer1();
+    const en = this.language === 'en';
     const isNight = this.worldTimeHour >= 19 || this.worldTimeHour < 5.5;
+    if (this.sheatheWarnCooldown > 0) this.sheatheWarnCooldown = Math.max(0, this.sheatheWarnCooldown - dt);
+
+    // Track escape / witness recognition for active city crime
+    if (p1 && this.activeCityCrime) {
+      const crimeCity = ATLAS_CITIES.find((c) => c.id === this.activeCityCrime!.cityId);
+      const anyLivingWitness = this.npcStates.some(
+        (w) => !w.dead && w.recognizedCrime && (!w.cityId || w.cityId === this.activeCityCrime!.cityId)
+      );
+      this.activeCityCrime.recognized = anyLivingWitness;
+      if (crimeCity) {
+        const distFromCity = Math.hypot(p1.x - crimeCity.x, p1.z - crimeCity.z);
+        if (distFromCity > crimeCity.safeRadius + 10) {
+          if (anyLivingWitness) {
+            this.triggerCityBan(crimeCity.id, crimeCity.nameAr, crimeCity.nameEn, 280);
+          } else {
+            this.showBanner(
+              en
+                ? `Escaped ${crimeCity.nameEn} unseen — no ban recorded!`
+                : `خرجت من ${crimeCity.nameAr} دون شهود أحياء — أفلتّ من الحظر!`,
+              3.0
+            );
+          }
+          for (const n of this.npcStates) {
+            if (!n.cityId || n.cityId === crimeCity.id) {
+              n.isHostile = false;
+              n.recognizedCrime = false;
+            }
+          }
+          this.activeCityCrime = null;
+        }
+      }
+    }
+
+    const safeCityP1 = p1 ? isInSafeCity(p1.x, p1.z) : null;
+    if (p1 && safeCityP1 && !this.bannedCities.has(safeCityP1.id) && !this.activeCityCrime && !this.weaponSheathed && this.sheatheWarnCooldown <= 0) {
+      const nearbyGuard = this.npcStates.find(
+        (n) => !n.dead && (n.role === 'guard' || n.role === 'gatekeeper') && Math.hypot(n.x - p1.x, n.z - p1.z) <= 13
+      );
+      if (nearbyGuard) {
+        this.sheatheWarnCooldown = 9.0;
+        this.npcDialogue = en
+          ? `${nearbyGuard.name}: "Sheathe your weapon [L] inside the sanctuary walls!"`
+          : `${nearbyGuard.name}: «أخفِ سلاحك [L] داخل أسوار المدينة الآمنة!»`;
+        this.npcDialogueTimer = 4.2;
+      }
+    }
+
     const havenCaravanRoutes = [
       { x: 16, z: 10 },
       { x: 12, z: 62 },
@@ -7143,12 +7512,25 @@ export class CombatSimulation {
 
     for (let i = 0; i < this.npcStates.length; i++) {
       const npc = this.npcStates[i];
+      if (npc.hitFlash > 0) npc.hitFlash = Math.max(0, npc.hitFlash - dt * 3.5);
+      if (npc.dead) continue;
       if (p1 && Math.hypot(npc.x - p1.x, npc.z - p1.z) > 135) continue;
       if (npc.attackCd > 0) npc.attackCd = Math.max(0, npc.attackCd - dt);
 
       const homeCity = npc.cityId ? ATLAS_CITIES.find((c) => c.id === npc.cityId) : null;
       const cityCenterX = homeCity ? homeCity.x : 0;
       const cityCenterZ = homeCity ? homeCity.z : 0;
+
+      // Banned city immediate guard hostility on sight
+      if (
+        p1 &&
+        (npc.role === 'guard' || npc.role === 'gatekeeper') &&
+        npc.cityId &&
+        this.bannedCities.has(npc.cityId) &&
+        Math.hypot(npc.x - p1.x, npc.z - p1.z) <= 36
+      ) {
+        npc.isHostile = true;
+      }
 
       // 1. Utility threat assessment: nearest alive monster
       let nearestMonster: SimMonster | null = null;
@@ -7168,7 +7550,26 @@ export class CombatSimulation {
       const isCombatResponder = npc.role === 'guard' || npc.role === 'dungeoneer' || npc.role === 'gatekeeper';
       const isDuskOrNight = this.worldTimeHour >= 17.5 || this.worldTimeHour < 6.0;
 
-      if (isCombatResponder) {
+      if (isCombatResponder && npc.isHostile && p1 && p1.hp > 0) {
+        const distP1 = Math.hypot(p1.x - npc.x, p1.z - npc.z);
+        if (distP1 > 65) {
+          npc.isHostile = false;
+        } else {
+          npc.aiState = 'guard_engage';
+          npc.targetX = p1.x;
+          npc.targetZ = p1.z;
+          faceX = p1.x;
+          faceZ = p1.z;
+          if (distP1 > 2.4) {
+            desiredSpeed = npc.role === 'gatekeeper' ? 6.0 : 5.5;
+          } else if (npc.attackCd <= 0) {
+            const strikeDmg = npc.role === 'gatekeeper' ? 34 : npc.rankGrade === 'A' ? 28 : 22;
+            npc.attackCd = 1.05;
+            this.spawnBurst(p1.x, p1.y + 1.1, p1.z, '#EF4444', 8);
+            this.damageFighter(null, p1, strikeDmg, 4.2, false);
+          }
+        }
+      } else if (isCombatResponder) {
         const engageRadius = npc.role === 'guard' ? 25 : npc.role === 'gatekeeper' ? 24 : 21;
         const monsterNearGate =
           nearestMonster && Math.hypot(nearestMonster.x - npc.homeX, nearestMonster.z - npc.homeZ) <= engageRadius;
@@ -7213,7 +7614,7 @@ export class CombatSimulation {
             faceZ = npc.targetZ;
           }
         }
-      } else if (nearestMonster && nearestMonsterDist < 14) {
+      } else if ((nearestMonster && nearestMonsterDist < 14) || npc.aiState === 'flee' || (npc.recognizedCrime && this.activeCityCrime)) {
         // Non-combat civilian/woman/child/merchant flees toward their City Sanctuary Plaza
         npc.aiState = 'flee';
         npc.targetX = cityCenterX;
@@ -7374,8 +7775,16 @@ export class CombatSimulation {
         break;
       }
     }
+    const regionKnown =
+      this.discoveredRegions.has(matchedRegionId) ||
+      matchedRegionId === 'haven_village' ||
+      this.eyeOfTruthActive;
     this.currentRegionId = matchedRegionId;
-    this.currentRegionName = matchedRegionName;
+    this.currentRegionName = regionKnown
+      ? matchedRegionName
+      : en
+        ? 'Uncharted Wilds'
+        : 'أرض مجهولة';
 
     // Auto-discover Waystones when passing nearby
     for (const ws of this.arena.worldWaystones || []) {
@@ -7443,17 +7852,24 @@ export class CombatSimulation {
 
     const activeNpcList = this.npcStates.length > 0 ? this.npcStates : this.arena.worldNpcs || [];
     for (const npc of activeNpcList) {
+      if ('dead' in npc && npc.dead) continue;
+      if ('isHostile' in npc && npc.isHostile) continue;
       const d = Math.hypot(p1.x - npc.x, p1.z - npc.z);
       if (d <= 4.2 && d < bestDist) {
         bestDist = d;
+        const knowsNpc = this.knownNpcIds.has(npc.id) || this.eyeOfTruthActive;
         const npcName = trEntity(this.language, npc.id, npc.name);
         const npcService = trNpcService(this.language, npc.id, npc.serviceLabel);
         const npcTitle = trTitleLabel(this.language, npc.title);
         best = {
           kind: 'npc',
           targetId: npc.id,
-          label: en ? `Talk to ${npcName} (${npcService})` : `تحدّث مع ${npcName} (${npcService})`,
-          sublabel: npcTitle,
+          label: knowsNpc
+            ? en ? `Talk to ${npcName} (${npcService})` : `تحدّث مع ${npcName} (${npcService})`
+            : en ? 'Talk to Unknown Person' : 'تحدّث مع شخص غير معروف',
+          sublabel: knowsNpc
+            ? npcTitle
+            : en ? 'Speak to learn their name and role' : 'تحدّث معه لتعرف اسمه ودوره',
         };
       }
     }
@@ -7484,10 +7900,16 @@ export class CombatSimulation {
         best = {
           kind: 'secret_boss',
           targetId: sb.id,
-          label: en ? `Summon Secret Boss: ${sbName}` : `استدعِ الزعيم السري: ${sbName}`,
-          sublabel: en
-            ? `${sbTitle} · Reward +${sb.rewardGold} Gold & Exclusive Title`
-            : `${sbTitle} · جائزة +${sb.rewardGold} ذهب ولقب حصري`,
+          label: this.eyeOfTruthActive
+            ? en ? `Summon Secret Boss: ${sbName}` : `استدعِ الزعيم السري: ${sbName}`
+            : en ? 'Inspect Mysterious Shrine' : 'افحص المزار الغامض',
+          sublabel: this.eyeOfTruthActive
+            ? en
+              ? `${sbTitle} · Reward +${sb.rewardGold} Gold & Exclusive Title`
+              : `${sbTitle} · جائزة +${sb.rewardGold} ذهب ولقب حصري`
+            : en
+              ? 'A faint ancient presence resonates inside'
+              : 'تنبعث من داخله هالة قديمة غامضة',
         };
       }
     }
@@ -7501,10 +7923,16 @@ export class CombatSimulation {
         best = {
           kind: 'event_zone',
           targetId: evt.id,
-          label: en ? `Start Dynamic Event: ${evtName}` : `ابدأ الحدث الديناميكي: ${evtName}`,
-          sublabel: en
-            ? `${evt.waveCount} Waves · +${evt.rewardGold} Gold & +${evt.rewardGems} Gems`
-            : `${evt.waveCount} موجات · +${evt.rewardGold} ذهب و +${evt.rewardGems} جوهرة`,
+          label: this.eyeOfTruthActive
+            ? en ? `Start Dynamic Event: ${evtName}` : `ابدأ الحدث الديناميكي: ${evtName}`
+            : en ? 'Investigate Arcane Anomaly' : 'استكشف الشذوذ الأثيري',
+          sublabel: this.eyeOfTruthActive
+            ? en
+              ? `${evt.waveCount} Waves · +${evt.rewardGold} Gold & +${evt.rewardGems} Gems`
+              : `${evt.waveCount} موجات · +${evt.rewardGold} ذهب و +${evt.rewardGems} جوهرة`
+            : en
+              ? 'Unstable mana surges nearby'
+              : 'اضطراب مانا قريب يتصاعد هنا',
         };
       }
     }
@@ -7531,12 +7959,26 @@ export class CombatSimulation {
         if (!b) continue;
         const d = Math.hypot(p1.x - sp.x, p1.z - sp.z);
         if (d <= 5.5 && d < bestDist) {
+          const safeCity = isInSafeCity(p1.x, p1.z);
+          const isCityBanned = Boolean(safeCity && this.bannedCities.has(safeCity.id));
           bestDist = d;
           best = {
             kind: 'building',
             targetId: b.id,
-            label: en ? `Enter ${b.nameEn}` : `دخول ${b.nameAr}`,
-            sublabel: en ? b.subtitleEn : b.subtitleAr,
+            label: isCityBanned
+              ? en
+                ? `🚫 ${b.nameEn} (BANNED)`
+                : `🚫 ${b.nameAr} (محظور من المدينة)`
+              : en
+                ? `Enter ${b.nameEn}`
+                : `دخول ${b.nameAr}`,
+            sublabel: isCityBanned
+              ? en
+                ? 'Clear your ban at another Inn or Battle Hub'
+                : 'ارفع الحظر من نُزل آخر أو القائمة الرئيسية'
+              : en
+                ? b.subtitleEn
+                : b.subtitleAr,
           };
         }
       }
@@ -7560,6 +8002,21 @@ export class CombatSimulation {
           sublabel: en
             ? `Lv.${temple.requiredLevel}+ Trial · Reward: ${temple.rewardTitleEn}`
             : `اختبار مستوى ${temple.requiredLevel}+ · المكافأة: ${temple.rewardTitleAr}`,
+        };
+      }
+    }
+
+    for (const rep of WORLD_REPLICATORS) {
+      const d = Math.hypot(p1.x - rep.x, p1.z - rep.z);
+      if (d <= 4.5 && d < bestDist) {
+        bestDist = d;
+        best = {
+          kind: 'replicator',
+          targetId: rep.id,
+          label: en ? `Use ${rep.nameEn}` : `استخدم ${rep.nameAr}`,
+          sublabel: en
+            ? 'Replicate Ore, Crystals & Herbs (requires 1 owned sample)'
+            : 'نسخ الخامات والأعشاب والبلورات (يتطلب امتلاك عينة واحدة)',
         };
       }
     }
@@ -8029,6 +8486,16 @@ export class CombatSimulation {
           break;
         }
       }
+      if (!hitSolid && this.mode === 'world_explore' && ownerFighter && ownerFighter.team === 'player1' && !ownerFighter.isCompanion) {
+        for (const npc of this.npcStates) {
+          if (npc.dead) continue;
+          if (Math.hypot(p.x - npc.x, p.z - npc.z) < 0.78 + p.radius) {
+            this.damageOverworldNpc(ownerFighter, npc, p.damage, p.knockback, p.critical);
+            hitSolid = true;
+            break;
+          }
+        }
+      }
       if (!hitSolid) alive.push(p);
     }
     this.projectiles = alive;
@@ -8308,11 +8775,13 @@ export class CombatSimulation {
       particles: this.particles,
       floatingTexts: this.floatingTexts,
       shrineCooldowns: { ...this.shrineCooldowns },
-      showFloorLabels: true,
+      showFloorLabels: this.showWorldLabels,
       showFloatingDamage: this.showFloatingDamage,
       openedChests: Array.from(this.openedChests),
       gatheredNodeIds,
       discoveredWaystoneIds: Array.from(this.discoveredWaystones),
+      knownNpcIds: Array.from(this.knownNpcIds),
+      discoveredRegionIds: Array.from(this.discoveredRegions),
       nearbyInteractable: this.nearbyInteractable
         ? { label: this.nearbyInteractable.label, kind: this.nearbyInteractable.kind }
         : null,
@@ -8426,6 +8895,9 @@ export class CombatSimulation {
         if (!this.completedWorldEventIds.has(evt.id)) {
           radarPoints.push({ x: evt.x, z: evt.z, kind: 'event_zone' });
         }
+      }
+      for (const rep of WORLD_REPLICATORS) {
+        radarPoints.push({ x: rep.x, z: rep.z, kind: 'replicator' });
       }
     }
     for (const m of this.monsters) {
@@ -8645,6 +9117,14 @@ export class CombatSimulation {
           maxSoul: targetMon.maxSoul ?? 3,
         };
       })(),
+      weaponSheathed: this.weaponSheathed,
+      bannedCities: Array.from(this.bannedCities),
+      cityCrimeAlert: this.activeCityCrime
+        ? {
+            cityName: this.language === 'en' ? this.activeCityCrime.cityNameEn : this.activeCityCrime.cityNameAr,
+            recognized: this.activeCityCrime.recognized,
+          }
+        : null,
     };
   }
 }

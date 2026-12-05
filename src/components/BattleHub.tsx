@@ -9,14 +9,15 @@ import {
   Clock,
   Compass,
   Download,
+  Eye,
   Flame,
   Gift,
   HelpCircle,
   KeyRound,
+  MoreHorizontal,
   Shield,
   Sliders,
   Sparkles,
-  Swords,
   UserPlus,
   Users,
   Workflow,
@@ -35,10 +36,11 @@ import {
   ACTIVE_GAME_EVENTS,
   OVERWORLD_MAP,
   WEAPONS,
+  computeFighterDerivedStats,
   computePowerRating,
   getRankLabel,
 } from '../data/gameCatalog';
-import { getCompanionArchetype } from '../data/worldLaws';
+import { CITY_PARDON_BASE_GOLD, WORLD_CITIES, getCompanionArchetype } from '../data/worldLaws';
 import { getAchievementCurrentValue } from '../hooks/usePlayerProgress';
 import { MATRIX_ELEMENTS } from '../data/elementsMatrix';
 import {
@@ -47,8 +49,11 @@ import {
   formatFreezeCountdown,
   getSoulArchetype,
 } from '../data/soulCatalog';
-import { computeFourBarCapacity } from '../engine/energyCascadeEngine';
 import {
+  ETHERIA_CALENDAR_MONTHS,
+  ETHERIA_DAYS_PER_YEAR,
+  ETHERIA_ERA_NAME_AR,
+  ETHERIA_ERA_NAME_EN,
   formatEtheriaHourHHMM,
   getEtheriaClockSnapshot,
   getMedievalWatchName,
@@ -83,6 +88,8 @@ interface BattleHubProps {
   onOpenSoulFreezeModal?: () => void;
   onCustomizeGuestHero?: () => void;
   onExportSaveJson?: () => void;
+  onToggleCleanHubMode?: () => void;
+  onPardonCityBan?: (cityId: string) => { ok: boolean; message: string };
 }
 
 interface HubAlertItem {
@@ -130,8 +137,13 @@ export const BattleHub: React.FC<BattleHubProps> = ({
   onOpenSoulFreezeModal,
   onCustomizeGuestHero,
   onExportSaveJson,
+  onToggleCleanHubMode,
+  onPardonCityBan,
 }) => {
   const isEn = language === 'en';
+  const isCleanMode = profile.hudConfig?.cleanHubMode !== false;
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [calendarGuideOpen, setCalendarGuideOpen] = useState(false);
   const [clockSnap, setClockSnap] = useState(() => getEtheriaClockSnapshot());
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -140,18 +152,34 @@ export const BattleHub: React.FC<BattleHubProps> = ({
     return () => window.clearInterval(id);
   }, []);
   const heroPower = useMemo(() => computePowerRating(profile), [profile]);
-  const fourBars = useMemo(
+  const weapon = WEAPONS[profile.avatar.weaponId];
+  const weaponLevel = profile.weaponLevels[profile.avatar.weaponId] || 1;
+  const derivedStats = useMemo(
     () =>
-      computeFourBarCapacity({
-        stats: profile.avatar.stats,
-        bodyLevels: profile.martialBodyLevels,
-        unlockedMentalSkills: profile.unlockedMentalSkills,
-        mentalSkillLevels: profile.mentalSkillLevels,
-        soulArchetypeId: profile.soulArchetypeId,
-        manaBreathingActive: profile.manaBreathingEnabled,
-      }),
-    [profile]
+      computeFighterDerivedStats(
+        profile.avatar,
+        weaponLevel,
+        profile.equippedGear,
+        profile.gearLevels,
+        profile.unlockedNetworkNodes,
+        {
+          bodyLevels: profile.martialBodyLevels,
+          unlockedMentalSkills: profile.unlockedMentalSkills,
+          mentalSkillLevels: profile.mentalSkillLevels,
+          manaBreathingActive: profile.manaBreathingEnabled,
+          soulArchetypeId: profile.soulArchetypeId,
+          weaponInfusion: profile.weaponInfusions?.[profile.avatar.weaponId],
+          weaponFusionTier: profile.weaponFusions?.[profile.avatar.weaponId] || 0,
+        }
+      ),
+    [profile, weaponLevel]
   );
+  const fourBars = {
+    maxBlood: derivedStats.maxBlood,
+    maxStamina: derivedStats.maxStamina,
+    maxMana: derivedStats.maxMana,
+    maxSoul: derivedStats.maxSoul,
+  };
   const soulDef = getSoulArchetype(profile.soulArchetypeId);
   const soulFreezeStatus = evaluateSoulFreezeStatus({
     soulFreezeUntil: profile.soulFreezeUntil,
@@ -161,14 +189,32 @@ export const BattleHub: React.FC<BattleHubProps> = ({
     unlockedMentalSkills: profile.unlockedMentalSkills,
   });
   const innateEl = MATRIX_ELEMENTS[profile.innateElement];
-  const weapon = WEAPONS[profile.avatar.weaponId];
-  const weaponLevel = profile.weaponLevels[profile.avatar.weaponId] || 1;
   const companionArch = profile.companionUnlocked
     ? getCompanionArchetype(profile.companion.archetypeId, profile.companionUnlockKind)
     : null;
 
   const alerts = useMemo<HubAlertItem[]>(() => {
     const list: HubAlertItem[] = [];
+
+    if ((profile.bannedCities?.length || 0) > 0) {
+      const bannedId = profile.bannedCities![0];
+      const cityDef = WORLD_CITIES.find((c) => c.id === bannedId);
+      const cityName = cityDef ? (isEn ? cityDef.nameEn : cityDef.nameAr) : bannedId;
+      const bountyFee = profile.cityCrimeBounties?.[bannedId] || CITY_PARDON_BASE_GOLD;
+      list.push({
+        id: 'alert_city_ban',
+        accent: '#F97316',
+        icon: <AlertTriangle className="w-4 h-4 text-[#FB923C]" />,
+        title: isEn
+          ? `CITY GUARD BAN: ${cityName}${profile.bannedCities!.length > 1 ? ` (+${profile.bannedCities!.length - 1} more)` : ''}`
+          : `حظر دخول المدينة: ${cityName}${profile.bannedCities!.length > 1 ? ` (+${profile.bannedCities!.length - 1} مدن)` : ''}`,
+        detail: isEn
+          ? `Guards recognize your crime bounty (${bountyFee}G) and will attack on sight. Pay an Imperial Pardon to clear your name.`
+          : `الحراس يتذكرون هجومك في المدينة (كفالة ${bountyFee} ذهب) وسيهاجمونك فوراً عند الاقتراب. يمكنك شراء عفو إمبراطوري لرفع الحظر.`,
+        actionLabel: onPardonCityBan ? (isEn ? `Pardon (${bountyFee}G)` : `دفع الكفالة (${bountyFee}G)`) : undefined,
+        onAction: onPardonCityBan ? () => { onPardonCityBan(bannedId); } : undefined,
+      });
+    }
 
     if (soulFreezeStatus.isFrozen) {
       list.push({
@@ -331,26 +377,28 @@ export const BattleHub: React.FC<BattleHubProps> = ({
       )}
 
       {profile.isGuest && (
-        <div className="p-4 rounded-xl bg-[#0D1A2B] border border-[#38BDF8]/45 text-xs sm:text-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-            <UserPlus className="w-4 h-4 shrink-0 text-[#38BDF8] mt-0.5 sm:mt-0" />
-            <div className="min-w-0 leading-relaxed">
+        <div className="px-4 py-3 rounded-xl bg-[#0D1A2B] border border-[#38BDF8]/40 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <UserPlus className="w-4 h-4 shrink-0 text-[#38BDF8]" />
+            <div className="min-w-0">
               <span className="font-black text-[#E0F2FE]">
-                {isEn ? 'Guest Mode Active' : 'أنت تلعب حالياً بوضع الضيف'}
+                {isEn ? 'Guest Mode Active' : 'وضع الضيف نشط'}
               </span>
-              <span className="text-[#94A3B8] ms-2 text-xs">
-                {isEn
-                  ? 'Everything works immediately! Customize your hero, link a Cloud Account (Username/Email), or set a Dimension Code anytime.'
-                  : 'كل الأنظمة جاهزة فوراً — خصّص بطلك، أو اربط حسابك السحابي وكود البُعد لحفظ التقدم عبر الأجهزة.'}
-              </span>
+              {!isCleanMode && (
+                <span className="text-[#94A3B8] ms-2 text-xs">
+                  {isEn
+                    ? 'Customize your hero or bind a Cloud Account anytime.'
+                    : 'خصص بطلك أو اربط حساباً سحابياً لحفظ تقدمك.'}
+                </span>
+              )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {onCustomizeGuestHero && (
               <button
                 type="button"
                 onClick={onCustomizeGuestHero}
-                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#050C18] text-xs font-black flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#38BDF8] hover:bg-[#7DD3FC] text-[#050C18] text-xs font-black flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{isEn ? 'Customize Hero' : 'تخصيص شخصيتي'}</span>
@@ -360,30 +408,12 @@ export const BattleHub: React.FC<BattleHubProps> = ({
               <button
                 type="button"
                 onClick={onOpenAccountsModal}
-                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#10B981]/18 hover:bg-[#10B981]/28 border border-[#34D399]/40 text-[#A7F3D0] text-xs font-black flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#10B981]/18 hover:bg-[#10B981]/28 border border-[#34D399]/40 text-[#A7F3D0] text-xs font-black flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Users className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Cloud Account & Dimension' : 'الحساب السحابي وكود البُعد'}</span>
+                <span>{isEn ? 'Account & Cloud' : 'الحساب السحابي'}</span>
               </button>
             )}
-            {onExportSaveJson && (
-              <button
-                type="button"
-                onClick={onExportSaveJson}
-                className="min-h-[40px] px-3 py-2 rounded-lg bg-white/6 hover:bg-white/12 border border-white/15 text-[#E2E8F0] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5 text-[#38BDF8]" />
-                <span>{isEn ? 'Backup JSON' : 'نسخة JSON'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenGuide}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-white/8 hover:bg-white/14 border border-white/15 text-[#E2E8F0] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-            >
-              <HelpCircle className="w-3.5 h-3.5 text-[#E6B85C]" />
-              <span>{t(language, 'guideBtn')}</span>
-            </button>
           </div>
         </div>
       )}
@@ -402,15 +432,15 @@ export const BattleHub: React.FC<BattleHubProps> = ({
         </div>
 
         <div className="lg:col-span-8 landscape-span-8 min-w-0 flex flex-col justify-between gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1 min-w-0 flex-1 basis-[210px]">
+          <div className="space-y-3 min-w-0">
+            <div className="space-y-1 min-w-0">
               <div className="text-xs font-bold text-[#38BDF8]">
                 {getRankLabel(profile.rating, language)} · {t(language, 'level')} {profile.level}
               </div>
-              <h1 className="text-2xl sm:text-3xl font-black text-white break-words">
+              <h1 className="text-2xl sm:text-3xl font-black text-white break-words leading-tight">
                 {profile.avatar.name}
               </h1>
-              <div className="text-xs text-[#94A3B8] flex flex-wrap items-center gap-2">
+              <div className="text-xs text-[#94A3B8] flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span>{trEntity(language, weapon.id, weapon.name)}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono">Lv.{weaponLevel}</span>
@@ -431,63 +461,128 @@ export const BattleHub: React.FC<BattleHubProps> = ({
               </div>
             </div>
 
-            {/* Aligned Utility Buttons */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 xl:flex xl:flex-wrap xl:justify-end items-center gap-2 min-w-0 max-w-full w-full xl:w-auto">
+            {/* Dedicated Full-Width Wrapped Utility Strip (Zero clipping on any viewport width) */}
+            <div className="relative flex flex-wrap items-center gap-2 w-full min-w-0">
               <button
                 type="button"
                 onClick={onOpenStorage}
-                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-[#E6B85C]/12 hover:bg-[#E6B85C]/22 border border-[#E6B85C]/35 text-[11px] sm:text-xs font-bold text-[#FDE68A] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#E6B85C]/12 hover:bg-[#E6B85C]/22 border border-[#E6B85C]/35 text-xs font-bold text-[#FDE68A] flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
               >
                 <Shield className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
-                <span className="truncate">{isEn ? 'Bag & Spatial' : 'الحقيبة والمخزن'}</span>
+                <span>{isEn ? 'Bag' : 'الحقيبة'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenWorldMap}
-                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-[#38BDF8]/12 hover:bg-[#38BDF8]/22 border border-[#38BDF8]/35 text-[11px] sm:text-xs font-bold text-[#7DD3FC] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#38BDF8]/12 hover:bg-[#38BDF8]/22 border border-[#38BDF8]/35 text-xs font-bold text-[#7DD3FC] flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
               >
                 <Compass className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span className="truncate">{isEn ? 'Continent Map' : 'خريطة القارة'}</span>
+                <span>{isEn ? 'Map' : 'الخريطة'}</span>
               </button>
-
-              <button
-                type="button"
-                onClick={onOpenStory}
-                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] sm:text-xs font-bold text-[#CBD5E1] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
-                <span className="truncate">{t(language, 'storyPrologue')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenGuide}
-                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] sm:text-xs font-bold text-[#CBD5E1] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
-              >
-                <HelpCircle className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span className="truncate">{t(language, 'guideBtn')}</span>
-              </button>
-
-              {onOpenAccountsModal && (
-                <button
-                  type="button"
-                  onClick={onOpenAccountsModal}
-                  className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-[#34D399]/12 hover:bg-[#34D399]/22 border border-[#34D399]/35 text-[11px] sm:text-xs font-bold text-[#A7F3D0] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
-                >
-                  <Users className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                  <span className="truncate">{isEn ? 'Accounts & Dim' : 'الحسابات والبُعد'}</span>
-                </button>
-              )}
 
               <button
                 type="button"
                 onClick={onOpenCustomizer}
-                className="min-h-[40px] max-w-full min-w-0 px-3 py-2 rounded-xl bg-[#38BDF8]/12 hover:bg-[#38BDF8]/20 border border-[#38BDF8]/35 text-[11px] sm:text-xs font-black text-[#E0F2FE] flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#38BDF8]/14 hover:bg-[#38BDF8]/24 border border-[#38BDF8]/40 text-xs font-black text-[#E0F2FE] flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
               >
                 <Sliders className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span className="truncate">{t(language, 'settingsBtn')}</span>
+                <span>{isEn ? 'Customize UI' : 'تخصيص الواجهة'}</span>
               </button>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  aria-expanded={moreMenuOpen}
+                  title={isEn ? 'More Actions' : 'خيارات إضافية'}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                    moreMenuOpen
+                      ? 'bg-[#38BDF8]/20 border-[#38BDF8]/60 text-white'
+                      : 'bg-white/5 hover:bg-white/10 border-white/15 text-[#CBD5E1]'
+                  }`}
+                >
+                  <MoreHorizontal className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'More' : 'المزيد'}</span>
+                </button>
+
+                {moreMenuOpen && (
+                  <>
+                    <div
+                      onClick={() => setMoreMenuOpen(false)}
+                      className="fixed inset-0 z-[44]"
+                    />
+                    <div className="absolute top-full mt-1.5 end-0 sm:start-0 sm:end-auto z-[46] w-56 p-2 rounded-xl bg-[#0A1222]/98 border border-[#38BDF8]/40 shadow-2xl space-y-1">
+                      {onToggleCleanHubMode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onToggleCleanHubMode();
+                            setMoreMenuOpen(false);
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-bold text-[#E0F2FE] flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <Eye className="w-3.5 h-3.5 text-[#38BDF8]" />
+                            <span>{isEn ? 'Clean UI Mode' : 'الواجهة المبسطة'}</span>
+                          </span>
+                          <span className="text-[10px] font-black text-[#34D399]">
+                            {isCleanMode ? (isEn ? 'ON' : 'نشط') : isEn ? 'OFF' : 'كامل'}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onOpenStory();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg hover:bg-white/8 text-xs font-bold text-[#CBD5E1] flex items-center gap-2 cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5 text-[#E6B85C]" />
+                        <span>{t(language, 'storyPrologue')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onOpenGuide();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-lg hover:bg-white/8 text-xs font-bold text-[#CBD5E1] flex items-center gap-2 cursor-pointer"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5 text-[#38BDF8]" />
+                        <span>{t(language, 'guideBtn')}</span>
+                      </button>
+                      {onOpenAccountsModal && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onOpenAccountsModal();
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg hover:bg-white/8 text-xs font-bold text-[#A7F3D0] flex items-center gap-2 cursor-pointer"
+                        >
+                          <Users className="w-3.5 h-3.5 text-[#34D399]" />
+                          <span>{isEn ? 'Accounts & Dim' : 'الحسابات والبُعد'}</span>
+                        </button>
+                      )}
+                      {onExportSaveJson && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onExportSaveJson();
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg hover:bg-white/8 text-xs font-bold text-[#CBD5E1] flex items-center gap-2 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#38BDF8]" />
+                          <span>{isEn ? 'Export Save JSON' : 'نسخ احتياطي JSON'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
@@ -585,17 +680,9 @@ export const BattleHub: React.FC<BattleHubProps> = ({
             </div>
           </div>
 
-          {/* Primary Open World Entry + Forge/Store Shortcuts */}
+          {/* Primary Open World Entry + Specialized Mental/Node Tools (Avoids TopNav duplication) */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
-              <button
-                type="button"
-                onClick={() => onNavigate('forge')}
-                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
-              >
-                <Users className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                <span>{t(language, 'navForge')}</span>
-              </button>
               {onOpenMentalForge && (
                 <button
                   type="button"
@@ -613,42 +700,42 @@ export const BattleHub: React.FC<BattleHubProps> = ({
                   className="min-h-[38px] px-3.5 py-2 rounded-xl bg-purple-500/14 hover:bg-purple-500/24 border border-purple-400/40 text-xs font-black text-purple-200 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                 >
                   <Workflow className="w-3.5 h-3.5 text-purple-300 shrink-0" />
-                  <span>{isEn ? 'Node Workbench' : 'محرر العقد الموحد'}</span>
+                  <span>{isEn ? 'Node Workbench' : 'محرر العقد'}</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => onNavigate('armory')}
-                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
-              >
-                <Shield className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
-                <span>{t(language, 'navStore')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('pvp')}
-                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
-              >
-                <Swords className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span>{t(language, 'navPvpShort')}</span>
-              </button>
+              {onToggleCleanHubMode && (
+                <button
+                  type="button"
+                  onClick={onToggleCleanHubMode}
+                  className={`min-h-[38px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                    isCleanMode
+                      ? 'bg-emerald-500/12 border-emerald-400/40 text-emerald-200'
+                      : 'bg-white/5 border-white/10 text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isCleanMode ? (isEn ? 'Clean UI: ON' : 'واجهة محسّنة') : isEn ? 'Full UI' : 'واجهة كاملة'}</span>
+                </button>
+              )}
             </div>
 
             <button
               type="button"
               onClick={onEnterOpenWorld}
-              className="system-btn-primary min-h-[44px] px-5 sm:px-6 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 text-center leading-tight whitespace-nowrap cursor-pointer shadow-lg"
+              className="system-btn-primary w-full sm:w-auto min-h-[44px] px-5 sm:px-6 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 text-center leading-tight whitespace-nowrap cursor-pointer shadow-lg"
             >
               <Compass className="w-4 h-4 shrink-0" />
               <span>{t(language, 'enterOverworld')}</span>
             </button>
           </div>
 
-          <p className="text-[11px] text-[#94A3B8] leading-relaxed border-t border-white/10 pt-2.5">
-            {isEn
-              ? 'All combat arenas, sealed dungeons, Guild Halls, Inns, and secret bosses are entered physically from inside Etheria Continent.'
-              : 'الدخول إلى الحلبات والمغارات المختومة والمباني الآمنة يتم حصرياً من خلال استكشاف البوابات الفعلية داخل قارة إيثيريا المفتوحة.'}
-          </p>
+          {!isCleanMode && (
+            <p className="text-[11px] text-[#94A3B8] leading-relaxed border-t border-white/10 pt-2.5">
+              {isEn
+                ? 'All combat arenas, sealed dungeons, Guild Halls, Inns, and secret bosses are entered physically from inside Etheria Continent.'
+                : 'الدخول إلى الحلبات والمغارات المختومة والمباني الآمنة يتم حصرياً من خلال استكشاف البوابات الفعلية داخل قارة إيثيريا المفتوحة.'}
+            </p>
+          )}
         </div>
       </div>
 
@@ -683,16 +770,18 @@ export const BattleHub: React.FC<BattleHubProps> = ({
                   <div className="text-xs sm:text-sm font-black text-white break-words">
                     {al.title}
                   </div>
-                  <p className="text-[11px] sm:text-xs text-[#94A3B8] leading-relaxed">
-                    {al.detail}
-                  </p>
+                  {!isCleanMode && (
+                    <p className="text-[11px] sm:text-xs text-[#94A3B8] leading-relaxed">
+                      {al.detail}
+                    </p>
+                  )}
                 </div>
               </div>
               {al.actionLabel && al.onAction && (
                 <button
                   type="button"
                   onClick={al.onAction}
-                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/6 hover:bg-white/12 border border-white/15 text-xs font-bold text-[#F8FAFC] whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-center"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white/6 hover:bg-white/12 border border-white/15 text-xs font-bold text-[#F8FAFC] whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-center"
                 >
                   {al.actionLabel}
                 </button>
@@ -702,7 +791,7 @@ export const BattleHub: React.FC<BattleHubProps> = ({
         </div>
       </section>
 
-      {/* Continental Field Bulletins (Pure World Advisories — No Arena Lists or Direct Jumps) */}
+      {/* Continental Field Bulletins (Pure World Advisories) */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm sm:text-base font-black text-white">
@@ -736,69 +825,124 @@ export const BattleHub: React.FC<BattleHubProps> = ({
               <div className="text-sm font-black text-white">
                 {trEntity(language, ev.id, ev.title)}
               </div>
-              <p className="text-[11px] text-[#94A3B8] leading-relaxed">
-                {isEn
-                  ? 'Active anomaly reported across the continent. Venture into Etheria Open World to seek out combat gates and rifts.'
-                  : 'ظاهرة طاقة نشطة عبر قارة إيثيريا — انطلق في العالم المفتوح للبحث عن الشقوق والبوابات المتأثرة.'}
-              </p>
+              {!isCleanMode && (
+                <p className="text-[11px] text-[#94A3B8] leading-relaxed">
+                  {isEn
+                    ? 'Active anomaly reported across the continent. Venture into Etheria Open World to seek out combat gates and rifts.'
+                    : 'ظاهرة طاقة نشطة عبر قارة إيثيريا — انطلق في العالم المفتوح للبحث عن الشقوق والبوابات المتأثرة.'}
+                </p>
+              )}
             </div>
           ))}
         </div>
       </section>
 
       {/* World Progress, Dimension Realm & Real-Time Etheria Clock Footer Strip */}
-      <div className="isekai-card p-4 rounded-xl border border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs text-[#94A3B8] tabular-nums">
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0C1628] border border-[#E6B85C]/30 text-[#FDE68A] font-mono">
-            <Clock className="w-3.5 h-3.5 text-[#E6B85C]" />
-            <span>{formatEtheriaHourHHMM(clockSnap.worldTimeHour)}</span>
-            <span className="text-[#94A3B8]">·</span>
-            <span className="font-sans font-bold">
-              {getMedievalWatchName(clockSnap.worldTimeHour, isEn)}
-            </span>
-            <span className="text-[#64748B]">·</span>
+      <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-3 text-xs text-[#94A3B8] tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setCalendarGuideOpen((v) => !v)}
+              aria-expanded={calendarGuideOpen}
+              title={isEn ? `${ETHERIA_ERA_NAME_EN} — Click to view 1,461-day calendar` : `${ETHERIA_ERA_NAME_AR} — انقر لتوضيح التقويم ذي الـ 1461 يوماً`}
+              className={`inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border font-mono cursor-pointer transition-colors ${
+                calendarGuideOpen
+                  ? 'bg-[#211A0C] border-[#E6B85C] text-[#FEF3C7]'
+                  : 'bg-[#0C1628] hover:bg-[#13223D] border-[#E6B85C]/30 text-[#FDE68A]'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
+              <span>{formatEtheriaHourHHMM(clockSnap.worldTimeHour)}</span>
+              <span className="text-[#94A3B8]">·</span>
+              <span className="font-sans font-bold">
+                {getMedievalWatchName(clockSnap.worldTimeHour, isEn)}
+              </span>
+              <span className="text-[#64748B]">·</span>
+              <span className="font-sans text-[#E2E8F0]">
+                {isEn ? clockSnap.calendar.formattedDateEn : clockSnap.calendar.formattedDateAr}
+              </span>
+              <span className="font-sans text-[10px] text-[#38BDF8] font-bold">
+                ({isEn ? `Day ${clockSnap.calendar.dayOfMonth}/${clockSnap.calendar.monthDaysTotal}` : `يوم ${clockSnap.calendar.dayOfMonth}/${clockSnap.calendar.monthDaysTotal}`} · {isEn ? 'Details' : 'توضيح'})
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenAccountsModal}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0C1A2E] hover:bg-[#132642] border border-[#38BDF8]/35 text-[#7DD3FC] font-mono cursor-pointer transition-colors"
+            >
+              <Compass className="w-3.5 h-3.5 text-[#38BDF8]" />
+              <span>{isEn ? 'Dim:' : 'البُعد:'}</span>
+              <strong dir="ltr">{sanitizeDimensionCode(profile.dimensionCode)}</strong>
+              {serverAccount && (
+                <>
+                  <span className="text-[#64748B]">·</span>
+                  <span className="text-emerald-300">@{serverAccount.username}</span>
+                </>
+              )}
+            </button>
             <span>
-              {isEn ? `Cycle ${clockSnap.cycleOfDay}/4` : `دورة ${clockSnap.cycleOfDay}/4`}
+              {isEn ? 'Etheria Open World Progress:' : 'تقدم استكشاف إيثيريا:'}{' '}
+              <strong className="text-white font-mono">
+                {profile.discoveredRegions.length}/{OVERWORLD_MAP.regions?.length || 9}
+              </strong>{' '}
+              {isEn ? 'Regions' : 'أقاليم'} ·{' '}
+              <strong className="text-[#34D399] font-mono">
+                {profile.exploredChunks.length}
+              </strong>{' '}
+              {isEn ? 'Chunks' : 'قطاع'} ·{' '}
+              <strong className="text-[#38BDF8] font-mono">
+                {profile.defeatedSecretBossIds.length}/4
+              </strong>{' '}
+              {isEn ? 'Secret Bosses' : 'زعماء سريون'}
             </span>
-          </span>
+          </div>
           <button
             type="button"
-            onClick={onOpenAccountsModal}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0C1A2E] hover:bg-[#132642] border border-[#38BDF8]/35 text-[#7DD3FC] font-mono cursor-pointer transition-colors"
+            onClick={() => onNavigate('rewards')}
+            className="text-[#38BDF8] hover:underline font-bold cursor-pointer"
           >
-            <Compass className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span>{isEn ? 'Dim:' : 'البُعد:'}</span>
-            <strong dir="ltr">{sanitizeDimensionCode(profile.dimensionCode)}</strong>
-            {serverAccount && (
-              <>
-                <span className="text-[#64748B]">·</span>
-                <span className="text-emerald-300">@{serverAccount.username}</span>
-              </>
-            )}
+            {t(language, 'navRewards')} {isEn ? '→' : '←'}
           </button>
-          <span>
-            {isEn ? 'Etheria Open World Progress:' : 'تقدم استكشاف إيثيريا:'}{' '}
-            <strong className="text-white font-mono">
-              {profile.discoveredRegions.length}/{OVERWORLD_MAP.regions?.length || 9}
-            </strong>{' '}
-            {isEn ? 'Regions' : 'أقاليم'} ·{' '}
-            <strong className="text-[#34D399] font-mono">
-              {profile.exploredChunks.length}
-            </strong>{' '}
-            {isEn ? 'Chunks' : 'قطاع'} ·{' '}
-            <strong className="text-[#38BDF8] font-mono">
-              {profile.defeatedSecretBossIds.length}/4
-            </strong>{' '}
-            {isEn ? 'Secret Bosses' : 'زعماء سريون'}
-          </span>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('rewards')}
-          className="text-[#38BDF8] hover:underline font-bold cursor-pointer"
-        >
-          {t(language, 'navRewards')} {isEn ? '→' : '←'}
-        </button>
+
+        {calendarGuideOpen && (
+          <div className="pt-3 border-t border-white/10 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-[#FDE68A]">
+                {isEn
+                  ? `${ETHERIA_ERA_NAME_EN} (Started 1270 AD) · Year ${clockSnap.calendar.year} · ${ETHERIA_DAYS_PER_YEAR} Days/Yr`
+                  : `${ETHERIA_ERA_NAME_AR} (بدأ التقويم مطلع 1270م) · السنة ${clockSnap.calendar.year} · ${ETHERIA_DAYS_PER_YEAR} يوماً في السنة`}
+              </div>
+              <span className="text-[11px] text-[#94A3B8]">
+                {isEn
+                  ? '4 Etheria days = 1 Real day (6h per full day/night cycle). Months span 65 to 160 days across 12 seasons.'
+                  : 'كل يوم حقيقي = 4 أيام في إيثيريا (كل 6 ساعات = يوم وليلة كاملان)، وتتراوح الشهور الـ 12 بين 65 و160 يوماً.'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
+              {ETHERIA_CALENDAR_MONTHS.map((m) => {
+                const active = m.index === clockSnap.calendar.monthIndex;
+                return (
+                  <div
+                    key={m.index}
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] ${
+                      active
+                        ? 'bg-[#211A0C] border-[#E6B85C]/65 text-[#FDE68A]'
+                        : 'bg-white/[0.03] border-white/10 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 font-bold">
+                      <span className="truncate">{m.index}. {isEn ? m.nameEn : m.nameAr}</span>
+                      <span className="font-mono text-[#38BDF8] shrink-0">{m.days}{isEn ? 'd' : 'ي'}</span>
+                    </div>
+                    <div className="text-[10px] text-[#94A3B8] truncate">{isEn ? m.seasonEn : m.seasonAr}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </main>
   );

@@ -151,7 +151,7 @@ export function detectWebGLCapability(forceRefresh = false): WebGLCapabilityRepo
       hardwareTier,
       rendererName,
       maxTextureSize,
-      recommendedEngine: isSoftwareGl ? 'canvas2d' : 'hybrid',
+      recommendedEngine: isSoftwareGl ? 'canvas2d' : 'webgl',
     };
     return cachedReport;
   } catch {

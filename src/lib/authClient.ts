@@ -238,3 +238,17 @@ export async function logoutServerAccount(customServerUrl?: string): Promise<voi
   }
   setAuthToken(null);
 }
+
+export async function fetchServerClock(
+  customServerUrl?: string
+): Promise<{ ok: boolean; serverDateKey?: string }> {
+  try {
+    const { status, data } = await callAuthApi('/api/health', 'GET', undefined, customServerUrl);
+    if (status >= 200 && status < 300 && typeof data.serverDateKey === 'string') {
+      return { ok: true, serverDateKey: data.serverDateKey };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}

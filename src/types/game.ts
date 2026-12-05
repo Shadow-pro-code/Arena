@@ -76,11 +76,33 @@ export type KeyActionId =
   | 'forbiddenConvert'
   | 'martialNode0'
   | 'martialNode1'
-  | 'martialNode2';
+  | 'martialNode2'
+  | 'sheatheWeapon';
 
 export type KeyBindingsConfig = Record<KeyActionId, string>;
 
-export type MobileLayoutPreset = 'standard' | 'compact' | 'spread' | 'moba_arc' | 'ergonomic';
+export type MobileLayoutPreset =
+  | 'standard'
+  | 'compact'
+  | 'spread'
+  | 'moba_arc'
+  | 'ergonomic'
+  | 'claw_4finger';
+
+export type DesktopLayoutPreset = 'minimal_arpg' | 'classic_corner' | 'tactical_focus';
+
+export type HudPresetId = 'clean' | 'balanced' | 'tactical_pro';
+
+export type TacticalQuickActionId =
+  | 'sheathe'
+  | 'infuse'
+  | 'transmute'
+  | 'mana_breath'
+  | 'eye_of_truth'
+  | 'forbidden_convert'
+  | 'warp'
+  | 'chart'
+  | 'map';
 
 export interface HudWidgetVisibility {
   radar: boolean;
@@ -90,26 +112,55 @@ export interface HudWidgetVisibility {
   controlsHint: boolean;
   floatingDamage: boolean;
   bossBar: boolean;
+  companionPanel?: boolean;
+  worldClock?: boolean;
+  potionsBar?: boolean;
+  stanceBar?: boolean;
+  worldLabels?: boolean;
+  statusTicker?: boolean;
 }
 
 export interface HudCustomizationConfig {
   zenMode: boolean;
+  hudPreset?: HudPresetId;
+  desktopPreset?: DesktopLayoutPreset;
+  desktopDockAlign?: 'center' | 'split_corners';
+  cleanHubMode?: boolean;
+  compactPlayerCard?: boolean;
+  compactBottomBar?: boolean;
+  uiTextScale?: number;
+  pinnedTacticalActions?: TacticalQuickActionId[];
   hudScale: number;
   hudOpacity: number;
   cameraSensitivity?: number;
   autoDrinkHeal?: boolean;
+  showOnboardingHints?: boolean;
   mobilePreset: MobileLayoutPreset;
   mobileButtonsScale: number;
   joystickScale?: number;
   skillsScale?: number;
+  attackScale?: number;
+  radarScale?: number;
   touchOpacity?: number;
+  topHudOpacity?: number;
+  touchButtonsGap?: number;
+  touchButtonShape?: 'rounded' | 'circle' | 'sharp';
+  touchLabelMode?: 'full' | 'compact' | 'icons_only';
+  touchCooldownStyle?: 'timer_bar' | 'big_seconds' | 'minimal';
+  touchCameraSensitivity?: number;
   swapTouchSides?: boolean;
   joystickMode?: 'fixed' | 'floating';
   joystickDeadzone?: number;
   actionPadLayout?: 'rows' | 'arc';
+  mobileShowQuickPotions?: boolean;
+  mobileShowDeckButtons?: boolean;
+  mobileShowLockButton?: boolean;
+  mobileShowSprintButton?: boolean;
+  hapticFeedback?: boolean;
   autoLockOnAttack?: boolean;
   sprintToggleMode?: boolean;
   joystickOffset: { x: number; y: number };
+  skillsOffset?: { x: number; y: number };
   actionsOffset: { x: number; y: number };
   widgets: HudWidgetVisibility;
 }
@@ -756,6 +807,14 @@ export interface RenderWorldNpc extends WorldNpcDef {
   walkPhase?: number;
   aiState?: 'patrol' | 'work' | 'rest' | 'flee' | 'guard_engage' | 'caravan';
   chatLine?: string;
+  hp?: number;
+  maxHp?: number;
+  dead?: boolean;
+  hitFlash?: number;
+  isHostile?: boolean;
+  recognizedCrime?: boolean;
+  homeX?: number;
+  homeZ?: number;
 }
 
 export type SpeciesFamilyId =
@@ -895,6 +954,7 @@ export interface ArenaDef {
   worldPortals?: WorldPortalDef[];
   worldNodes?: OverworldNodeDef[];
   worldWaystones?: WorldFastTravelDef[];
+  worldReplicators?: WorldReplicatorDef[];
   regions?: WorldRegionDef[];
   monsterPool?: MonsterArchetype[];
   bossArchetype?: MonsterArchetype;
@@ -1414,6 +1474,30 @@ export interface PlayerProfile {
   unlockedBlueprintNodes: string[];
   savedBlueprints: SkillBlueprintGraph[];
   dismantledPowerIds: PowerId[];
+  // V0.0083 Expanded Blacksmith, Sheathing, City Crime & Save Integrity
+  weaponInfusions?: Partial<Record<WeaponId, WeaponInfusionSpec>>;
+  weaponFusions?: Partial<Record<WeaponId, number>>;
+  weaponSheathed?: boolean;
+  bannedCities?: string[];
+  cityCrimeBounties?: Record<string, number>;
+  localJsonImported?: boolean;
+  knownNpcIds?: string[];
+}
+
+export interface WeaponInfusionSpec {
+  ore?: number;
+  crystal?: number;
+  herb?: number;
+}
+
+export interface WorldReplicatorDef {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  regionId: string;
+  x: number;
+  z: number;
+  color: string;
 }
 
 export interface MatchResult {

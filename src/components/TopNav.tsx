@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Compass,
   Crown,
@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { AppDestination, AppLanguage, SystemTheme } from '../types/game';
+import { APP_VERSION } from '../data/appMeta';
 import { getRankLabel } from '../data/gameCatalog';
 import { sanitizeDimensionCode } from '../lib/authClient';
 import { t } from '../i18n/translations';
@@ -59,6 +60,26 @@ export const TopNav: React.FC<TopNavProps> = ({
 
   const isEn = language === 'en';
   const cleanDim = sanitizeDimensionCode(dimensionCode);
+  const [brandOpen, setBrandOpen] = useState(false);
+  const brandRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!brandOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (brandRef.current && !brandRef.current.contains(e.target as Node)) {
+        setBrandOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBrandOpen(false);
+    };
+    window.addEventListener('mousedown', onDocDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [brandOpen]);
 
   const navItems: {
     id: AppDestination;
@@ -104,19 +125,82 @@ export const TopNav: React.FC<TopNavProps> = ({
     <>
       <header className="sticky top-0 z-40 border-b border-white/10 bg-[#080C18]/94 backdrop-blur-md">
         <div className="max-w-[var(--ui-shell-max)] mx-auto px-[var(--ui-pad-x)] h-16 flex items-center justify-between lg:grid lg:grid-cols-[auto_minmax(0,1fr)_auto] gap-2 sm:gap-3 lg:gap-4 landscape-phone-header-inner">
-          {/* Zone 1: Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => onNavigate('hub')}
-            className="flex items-center gap-2.5 text-start min-w-0 shrink-0 group whitespace-nowrap cursor-pointer"
-          >
-            <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-gradient-to-br from-[#1D2D4E] to-[#0B1325] border border-[#38BDF8]/40 text-[#38BDF8] group-hover:border-[#38BDF8] transition-colors shrink-0">
-              <Crown className="w-4 h-4" />
-            </div>
-            <span className="font-black text-xs sm:text-sm xl:text-base tracking-tight text-white whitespace-nowrap truncate max-w-[115px] sm:max-w-[165px] xl:max-w-none landscape-hide-brand-text">
-              {t(language, 'brandName')}
-            </span>
-          </button>
+          {/* Zone 1: Compact Crown Brand Trigger + Popover (prevents RTL header overflow/clipping) */}
+          <div ref={brandRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setBrandOpen((v) => !v)}
+              title={`${t(language, 'brandName')} (${APP_VERSION})`}
+              aria-expanded={brandOpen}
+              className="flex items-center gap-2 text-start shrink-0 group whitespace-nowrap cursor-pointer"
+            >
+              <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-gradient-to-br from-[#1D2D4E] to-[#0B1325] border border-[#38BDF8]/40 text-[#38BDF8] group-hover:border-[#38BDF8] transition-colors shrink-0">
+                <Crown className="w-4 h-4" />
+              </div>
+              <span className="hidden 2xl:inline font-black text-sm tracking-tight text-white whitespace-nowrap">
+                {t(language, 'brandName')}
+              </span>
+            </button>
+
+            {brandOpen && (
+              <div
+                dir={isEn ? 'ltr' : 'rtl'}
+                className="absolute top-12 start-0 z-[55] w-72 p-3.5 rounded-xl bg-[#0A1222]/98 border border-[#38BDF8]/45 shadow-2xl space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-white">{t(language, 'brandName')}</span>
+                  <span className="px-2 py-0.5 rounded bg-[#E6B85C]/15 border border-[#E6B85C]/35 text-[10px] font-mono font-bold text-[#FDE68A]">
+                    {APP_VERSION}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[11px] tabular-nums">
+                  <div className="px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10">
+                    <div className="text-[#94A3B8] text-[10px]">{t(language, 'gold')}</div>
+                    <div className="font-mono font-bold text-[#FDE047]">{gold.toLocaleString()}</div>
+                  </div>
+                  <div className="px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10">
+                    <div className="text-[#94A3B8] text-[10px]">{t(language, 'gems')}</div>
+                    <div className="font-mono font-bold text-[#38BDF8]">{gems.toLocaleString()}</div>
+                  </div>
+                </div>
+                <div className="text-[11px] text-[#CBD5E1] flex items-center justify-between">
+                  <span>{t(language, 'level')} {level} · {rankLabel}</span>
+                  <span className="font-mono text-[#34D399]">{cleanDim}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={onToggleTheme}
+                    className="py-1.5 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-bold text-[#CBD5E1] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Palette className="w-3.5 h-3.5 text-[#E6B85C] shrink-0" />
+                    <span className="truncate">{theme === 'royal_cyan' ? t(language, 'themeRoyal') : t(language, 'themeAbyss')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBrandOpen(false);
+                      onOpenGuide();
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-bold text-[#CBD5E1] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                    <span className="truncate">{t(language, 'guideBtn')}</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBrandOpen(false);
+                    onNavigate('hub');
+                  }}
+                  className="w-full py-1.5 px-3 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/35 text-xs font-bold text-[#7DD3FC] cursor-pointer"
+                >
+                  {t(language, 'navHub')}
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Zone 2: True Dead-Center Single-Line Navigation Links */}
           <nav className="hidden lg:flex min-w-0 overflow-x-auto no-scrollbar items-center [justify-content:safe_center] gap-1 xl:gap-2.5 px-2 landscape-phone-inline-nav">
@@ -144,7 +228,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             })}
           </nav>
 
-          {/* Zone 3: Balanced Uniform-Height Utilities, Account/Dimension & Primary Action */}
+          {/* Zone 3: Streamlined Utility Cluster + Primary World CTA */}
           <div className="flex items-center justify-end gap-1.5 shrink-0">
             <div
               title={`${t(language, 'level')} ${level} · ${rankLabel}`}
@@ -168,24 +252,6 @@ export const TopNav: React.FC<TopNavProps> = ({
               className="px-2.5 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-black text-[#E2E8F0] whitespace-nowrap shrink-0 transition-colors flex items-center justify-center cursor-pointer"
             >
               {t(language, 'langSwitch')}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              title={theme === 'royal_cyan' ? t(language, 'themeRoyal') : t(language, 'themeAbyss')}
-              className="hidden sm:flex landscape-hide-util w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#CBD5E1] items-center justify-center shrink-0 transition-colors cursor-pointer"
-            >
-              <Palette className="w-4 h-4 text-[#E6B85C]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenGuide}
-              title={t(language, 'guideBtn')}
-              className="hidden sm:flex landscape-hide-util w-9 h-9 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-[#CBD5E1] items-center justify-center shrink-0 transition-colors cursor-pointer"
-            >
-              <HelpCircle className="w-4 h-4 text-[#38BDF8]" />
             </button>
 
             {onOpenAccounts && (
@@ -228,7 +294,7 @@ export const TopNav: React.FC<TopNavProps> = ({
       </header>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#080C18]/96 border-t border-white/10 backdrop-blur-md px-2 py-1.5 flex items-center justify-around landscape-phone-hide-bottom">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#080C18]/96 border-t border-white/10 backdrop-blur-md px-2 py-1.5 flex items-center justify-around landscape-phone-hide-bottom">
         {navItems.map((item) => {
           const isActive = active === item.id;
           return (

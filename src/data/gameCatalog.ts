@@ -4587,6 +4587,11 @@ export const STAT_BREAKPOINTS_INFO: {
   { key: 'lck', label: 'الحظ (LCK)', formulaDesc: '+1.35% حاسمة + نجاة 1 HP + مكافأة صناديق + خصم تفكيك + نجاح الطقوس', exampleBonus: 'صمود مميت وموارد نادرة ونجاح الطقوس' },
 ];
 
+export function getWeaponUpgradeCostGold(level: number): number {
+  const safeLv = Math.max(1, Math.round(level || 1));
+  return 180 + safeLv * 150;
+}
+
 export function computeFighterDerivedStats(
   avatar: AvatarConfig,
   weaponLevel = 1,
@@ -4599,6 +4604,8 @@ export function computeFighterDerivedStats(
     mentalSkillLevels?: Partial<Record<import('../types/game').MentalSkillId, number>>;
     manaBreathingActive?: boolean;
     soulArchetypeId?: import('../types/game').SoulArchetypeId;
+    weaponInfusion?: import('../types/game').WeaponInfusionSpec;
+    weaponFusionTier?: number;
   }
 ) {
   const weapon = WEAPONS[avatar.weaponId] || WEAPONS.vanguard_sword;
@@ -4689,6 +4696,19 @@ export function computeFighterDerivedStats(
 
   const netBonus = unlockedNetworkNodes ? computeSkillNetworkBonuses(unlockedNetworkNodes) : null;
   const levelMult = 1 + (weaponLevel - 1) * 0.16;
+  const fusionTier = Math.max(0, Math.min(5, Math.round(v8Options?.weaponFusionTier || 0)));
+  const fusionDmgMult = 1 + fusionTier * 0.15;
+  const fusionCritBonus = fusionTier * 3;
+  const fusionPowerBonus = fusionTier * 0.12;
+  const infOre = Math.max(0, Math.min(20, Math.round(v8Options?.weaponInfusion?.ore || 0)));
+  const infCrystal = Math.max(0, Math.min(20, Math.round(v8Options?.weaponInfusion?.crystal || 0)));
+  const infHerb = Math.max(0, Math.min(20, Math.round(v8Options?.weaponInfusion?.herb || 0)));
+  const infAtkFlat = infOre * 5;
+  const infHeavyFlat = infOre * 6;
+  const infCritFlat = infCrystal * 1;
+  const infPowerBonus = infCrystal * 0.025;
+  const infSpeedBonus = infHerb * 0.015;
+  const infLifestealPct = infHerb * 0.004;
 
   // V0.008 Uncapped 4-Bar Capacity Engine (Blood, Stamina, Mana, Soul)
   const fourBars = computeFourBarCapacity({
@@ -4711,18 +4731,24 @@ export function computeFighterDerivedStats(
   const thoughtAccelLv = v8Options?.mentalSkillLevels?.thought_acceleration || (mentalSkillIds.includes('thought_acceleration') ? 1 : 0);
 
   const attackDamage = Math.round(
-    (weapon.damage * levelMult + (st.str || 1) * 2.2 + magicBonus + buildDamageBonus + gearDmg) * setDmgMult
+    (weapon.damage * levelMult + infAtkFlat + (st.str || 1) * 2.2 + magicBonus + buildDamageBonus + gearDmg) *
+      setDmgMult *
+      fusionDmgMult
   );
   const heavyDamage = Math.round(
-    (weapon.heavyDamage * levelMult + (st.str || 1) * 3.1 + magicBonus * 1.25 + buildDamageBonus * 1.4 + gearDmg * 1.3) * setDmgMult
+    (weapon.heavyDamage * levelMult + infHeavyFlat + (st.str || 1) * 3.1 + magicBonus * 1.25 + buildDamageBonus * 1.4 + gearDmg * 1.3) *
+      setDmgMult *
+      fusionDmgMult
   );
   const moveSpeed = Number(
     ((6.3 + (st.agi || 1) * 0.2 + (st.dex || 1) * 0.06 + buildSpeedBonus + gearSpeed) * setSpeedMult).toFixed(2)
   );
-  const rawCrit = weapon.critBonus + (st.agi || 1) * 0.9 + (st.lck || 1) * 1.35 + gearCrit + setCritBonus;
+  const rawCrit = weapon.critBonus + (st.agi || 1) * 0.9 + (st.lck || 1) * 1.35 + gearCrit + setCritBonus + infCritFlat + fusionCritBonus;
   const critChance = Math.round((rawCrit / (rawCrit + 45)) * 96);
   const critMult = Number((1.6 + (st.lck || 1) * 0.025).toFixed(2));
-  const powerScale = Number(((1 + (st.int || 1) * 0.075 + (st.spr || 1) * 0.025 + gearPwrScale + mentalManipulationBonus) * setDmgMult).toFixed(2));
+  const powerScale = Number(
+    ((1 + (st.int || 1) * 0.075 + (st.spr || 1) * 0.025 + gearPwrScale + mentalManipulationBonus + infPowerBonus + fusionPowerBonus) * setDmgMult).toFixed(2)
+  );
 
   const maxStamina = fourBars.maxStamina;
   const staminaRegen = fourBars.staminaRegenPerSec;
@@ -4731,7 +4757,7 @@ export function computeFighterDerivedStats(
 
   const rawArmor = 0.04 + (st.def || 1) * 0.016 + (st.vit || 1) * 0.005 + (avatar.build === 'heavy' ? 0.05 : 0) + (weapon.armorBonus || 0) + gearArmor + setArmorBonus;
   const armorReduction = Number(((rawArmor / (rawArmor + 0.55)) * 0.85).toFixed(3));
-  const rawDexSpeed = (st.dex || 1) * 0.022 + thoughtAccelLv * 0.04;
+  const rawDexSpeed = (st.dex || 1) * 0.022 + thoughtAccelLv * 0.04 + infSpeedBonus;
   const attackSpeedMult = Number((1 + (rawDexSpeed <= 0.65 ? rawDexSpeed : 0.65 + (rawDexSpeed - 0.65) * 0.28)).toFixed(2));
   const rawCdr = (st.dex || 1) * 0.015 + thoughtAccelLv * 0.05;
   const cooldownReduction = Number(((rawCdr / (rawCdr + 0.55)) * 0.72).toFixed(2));
@@ -4791,7 +4817,7 @@ export function computeFighterDerivedStats(
     dismantleDiscountPct,
     blueprintStabilityBonus,
     ritualSuccessBonusPct,
-    setLifestealPct,
+    setLifestealPct: Number((setLifestealPct + infLifestealPct).toFixed(3)),
     activeSetBonuses,
   };
 }

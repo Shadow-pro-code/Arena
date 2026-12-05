@@ -38,25 +38,25 @@ export class FloatingLabelPlacer {
       shiftStepPx?: number;
     }
   ): LabelPlacementResult | null {
-    const marginX = options?.marginX ?? 12;
-    const minY = options?.minY ?? 46;
-    const maxY = options?.maxY ?? Math.max(minY + 20, viewportH - 34);
-    const maxEdgeSlackPx = options?.maxEdgeSlackPx ?? 34;
+    const marginX = options?.marginX ?? 16;
+    const minY = options?.minY ?? 84;
+    const maxY = options?.maxY ?? Math.max(minY + 28, viewportH - 72);
+    const maxEdgeSlackPx = options?.maxEdgeSlackPx ?? 24;
     const maxVerticalShifts = options?.maxVerticalShifts ?? 3;
-    const shiftStepPx = options?.shiftStepPx ?? 17;
+    const shiftStepPx = options?.shiftStepPx ?? 20;
 
     // Cull entities that are well off-screen horizontally/vertically instead of sticking at edges
     if (
       rawX < -maxEdgeSlackPx ||
       rawX > viewportW + maxEdgeSlackPx ||
-      rawY < -24 ||
-      rawY > viewportH + 24
+      rawY < -20 ||
+      rawY > viewportH + 20
     ) {
       return null;
     }
 
     const measuredW = ctx.measureText(text).width;
-    const halfW = Math.min(viewportW * 0.36, measuredW * 0.5 + 8);
+    const halfW = Math.min(viewportW * 0.34, measuredW * 0.5 + 10);
     const minCenterX = halfW + marginX;
     const maxCenterX = viewportW - halfW - marginX;
     const sx =
@@ -66,16 +66,21 @@ export class FloatingLabelPlacer {
 
     const baseY = Math.max(minY, Math.min(maxY, rawY));
 
-    for (let attempt = 0; attempt <= maxVerticalShifts; attempt++) {
-      // Alternate upward nudges first so stacked city NPCs separate upward cleanly above heads
-      const sy = baseY - attempt * shiftStepPx;
-      if (sy < minY - 12) continue;
+    const offsets: number[] = [0];
+    for (let step = 1; step <= maxVerticalShifts; step++) {
+      offsets.push(-step * shiftStepPx);
+      offsets.push(step * shiftStepPx);
+    }
+
+    for (const dy of offsets) {
+      const sy = baseY + dy;
+      if (sy < minY || sy > maxY) continue;
 
       const candidate: ScreenLabelRect = {
         x1: sx - halfW,
-        y1: sy - 13,
+        y1: sy - 16,
         x2: sx + halfW,
-        y2: sy + 4,
+        y2: sy + 6,
       };
 
       let collides = false;

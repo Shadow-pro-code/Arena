@@ -93,7 +93,7 @@ export const WorldGateModal: React.FC<WorldGateModalProps> = ({
       <div
         dir={isEn ? 'ltr' : 'rtl'}
         onPointerDown={(e) => e.stopPropagation()}
-        className="absolute inset-0 z-35 bg-[#060A14]/94 flex flex-col p-3 sm:p-6 overflow-y-auto overscroll-contain"
+        className="absolute inset-0 z-[55] bg-[#060A14]/94 flex flex-col p-3 sm:p-6 overflow-y-auto overscroll-contain"
         role="dialog"
         aria-modal="true"
       >
@@ -308,7 +308,7 @@ export const WorldGateModal: React.FC<WorldGateModalProps> = ({
     <div
       dir={isEn ? 'ltr' : 'rtl'}
       onPointerDown={(e) => e.stopPropagation()}
-      className="absolute inset-0 z-35 bg-[#060A14]/94 flex flex-col p-3 sm:p-6 overflow-y-auto overscroll-contain"
+      className="absolute inset-0 z-[55] bg-[#060A14]/94 flex flex-col p-3 sm:p-6 overflow-y-auto overscroll-contain"
       role="dialog"
       aria-modal="true"
     >

@@ -15,6 +15,7 @@ import type {
   WeaponId,
   WorldBuildingDef,
   WorldCityDef,
+  WorldReplicatorDef,
   WorldTempleDef,
 } from '../types/game';
 import { ATLAS_CITIES, ATLAS_REALMS } from './etheriaWorldAtlas';
@@ -23,6 +24,66 @@ export const INN_REST_COST_GOLD = 40;
 export const DUNGEON_SEAL_COST_GOLD = 240;
 export const DUNGEON_SEAL_COST_MARKS = 6;
 export const GATEKEEPER_FREE_WAYSTONE_ID = 'ws_haven';
+export const MAX_INFUSION_PER_MATERIAL = 20;
+export const WEAPON_INFUSION_GOLD_COST = 40;
+export const MAX_WEAPON_FUSION_TIER = 5;
+export const CITY_PARDON_BASE_GOLD = 280;
+
+export interface ReplicatableMaterialDef {
+  id: 'herb' | 'ore' | 'crystal' | 'awakening_crystal' | 'void_essence';
+  nameAr: string;
+  nameEn: string;
+  costGold: number;
+  costGems: number;
+  color: string;
+}
+
+export const REPLICATABLE_MATERIALS: ReplicatableMaterialDef[] = [
+  { id: 'herb', nameAr: 'أعشاب إيثيريا', nameEn: 'Etheria Herbs', costGold: 55, costGems: 0, color: '#22C55E' },
+  { id: 'ore', nameAr: 'خام المعادن', nameEn: 'Iron & Gold Ore', costGold: 75, costGems: 0, color: '#F59E0B' },
+  { id: 'crystal', nameAr: 'بلورات الأثير', nameEn: 'Ether Crystals', costGold: 95, costGems: 0, color: '#38BDF8' },
+  { id: 'awakening_crystal', nameAr: 'بلورة الإيقاظ النادرة', nameEn: 'Awakening Crystal', costGold: 340, costGems: 2, color: '#FBBF24' },
+  { id: 'void_essence', nameAr: 'جوهر الفراغ الفطري', nameEn: 'Void Core Essence', costGold: 420, costGems: 3, color: '#C084FC' },
+];
+
+export const WORLD_REPLICATORS: WorldReplicatorDef[] = [
+  {
+    id: 'rep_haven_forge',
+    nameAr: 'مذبح استنساخ الخامات — الملاذ',
+    nameEn: 'Haven Smithy Replication Altar',
+    regionId: 'haven_village',
+    x: -16,
+    z: -24,
+    color: '#F59E0B',
+  },
+  {
+    id: 'rep_ironforge',
+    nameAr: 'مذبح نسخ المعادن — حصن الحدادين',
+    nameEn: 'Ironforge Replication Anvil',
+    regionId: 'dragon_ridge',
+    x: -322,
+    z: 22,
+    color: '#F97316',
+  },
+  {
+    id: 'rep_crystal_harbor',
+    nameAr: 'مذبح تبلور الميناء — بحيرة الكريستال',
+    nameEn: 'Harbor Crystal Replicator',
+    regionId: 'crystal_lake',
+    x: 32,
+    z: 294,
+    color: '#38BDF8',
+  },
+  {
+    id: 'rep_arcane_field',
+    nameAr: 'منارة مضاعفة الأثير — المرصد',
+    nameEn: 'Observatory Essence Replicator',
+    regionId: 'arcane_observatory',
+    x: 305,
+    z: 295,
+    color: '#C084FC',
+  },
+];
 
 export function computeGatekeeperTollGold(
   targetX: number,

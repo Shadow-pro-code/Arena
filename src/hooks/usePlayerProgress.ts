@@ -117,19 +117,26 @@ import {
   getNetworkRespecCost,
   getStatRespecCost,
   getTodayDateKey,
+  getWeaponUpgradeCostGold,
   pickDailyChallengesForDate,
   resolvePowerDef,
   synthesizeCustomSkill,
   xpForNextLevel,
 } from '../data/gameCatalog';
 import {
+  CITY_PARDON_BASE_GOLD,
   COMPANION_BOND_MAX_LEVEL,
   COMPANION_CONTRACTS,
   DUNGEON_SEAL_COST_GOLD,
   DUNGEON_SEAL_COST_MARKS,
   INN_REST_COST_GOLD,
+  MAX_INFUSION_PER_MATERIAL,
+  MAX_WEAPON_FUSION_TIER,
   PHYSICAL_BAGS,
+  REPLICATABLE_MATERIALS,
   SPATIAL_STORAGE_TIERS,
+  WEAPON_INFUSION_GOLD_COST,
+  WORLD_CITIES,
   WORLD_TEMPLES,
   checkTempleQualification,
   computeContainerUsedM3,
@@ -179,11 +186,17 @@ function detectInitialDeviceMode(): DeviceMode {
   return narrow || coarse ? 'mobile' : 'desktop';
 }
 
+let syncedServerDateKey: string | null = null;
+
+function getEffectiveDateKey(): string {
+  return syncedServerDateKey || getTodayDateKey();
+}
+
 function syncDailyChallenges(
   date: string | undefined,
   existing: DailyChallengeProgress[] | undefined
 ): { dailyChallengesDate: string; dailyChallenges: DailyChallengeProgress[] } {
-  const today = getTodayDateKey();
+  const today = getEffectiveDateKey();
   if (date === today && Array.isArray(existing) && existing.length > 0) {
     return { dailyChallengesDate: today, dailyChallenges: existing };
   }
@@ -567,6 +580,7 @@ function createInitialProfile(accountId = 'slot_1'): PlayerProfile {
     unlockedBlueprintNodes: [...STARTER_UNLOCKED_BLUEPRINT_NODES],
     savedBlueprints: [],
     dismantledPowerIds: [],
+    knownNpcIds: [],
   };
 }
 
@@ -932,6 +946,10 @@ export function mergeLoadedProfile(parsed: Partial<PlayerProfile>): PlayerProfil
       hudConfig: {
         ...DEFAULT_HUD_CONFIG,
         ...(parsed.hudConfig && typeof parsed.hudConfig === 'object' ? parsed.hudConfig : {}),
+        pinnedTacticalActions:
+          Array.isArray(parsed.hudConfig?.pinnedTacticalActions)
+            ? parsed.hudConfig.pinnedTacticalActions
+            : [...(DEFAULT_HUD_CONFIG.pinnedTacticalActions || [])],
         joystickOffset: {
           ...DEFAULT_HUD_CONFIG.joystickOffset,
           ...(parsed.hudConfig?.joystickOffset || {}),
@@ -1018,6 +1036,26 @@ export function mergeLoadedProfile(parsed: Partial<PlayerProfile>): PlayerProfil
       ),
       savedBlueprints: Array.isArray(parsed.savedBlueprints) ? parsed.savedBlueprints : [],
       dismantledPowerIds: Array.isArray(parsed.dismantledPowerIds) ? (parsed.dismantledPowerIds as PowerId[]) : [],
+      weaponInfusions:
+        parsed.weaponInfusions && typeof parsed.weaponInfusions === 'object'
+          ? { ...parsed.weaponInfusions }
+          : {},
+      weaponFusions:
+        parsed.weaponFusions && typeof parsed.weaponFusions === 'object'
+          ? { ...parsed.weaponFusions }
+          : {},
+      weaponSheathed: Boolean(parsed.weaponSheathed),
+      bannedCities: Array.isArray(parsed.bannedCities)
+        ? Array.from(new Set(parsed.bannedCities.filter((id) => typeof id === 'string')))
+        : [],
+      cityCrimeBounties:
+        parsed.cityCrimeBounties && typeof parsed.cityCrimeBounties === 'object'
+          ? { ...parsed.cityCrimeBounties }
+          : {},
+      localJsonImported: Boolean(parsed.localJsonImported),
+      knownNpcIds: Array.isArray(parsed.knownNpcIds)
+        ? Array.from(new Set(parsed.knownNpcIds.filter((id) => typeof id === 'string')))
+        : [],
     };
   } catch {
     return createInitialProfile();
@@ -1525,39 +1563,48 @@ export function usePlayerProgress() {
     };
   }, []);
 
-  const unlockOrEquipWeapon = useCallback((weaponId: WeaponId): { ok: boolean; message: string } => {
-    const def = WEAPONS[weaponId];
-    const curr = profileRef.current;
-    const lang = curr.language || 'ar';
-    const isEn = lang === 'en';
-    const wName = trEntity(lang, weaponId, def.name);
-    if (curr.unlockedWeapons.includes(weaponId)) {
-      setProfile((prev) => ({ ...prev, avatar: { ...prev.avatar, weaponId } }));
-      return { ok: true, message: isEn ? `Equipped ${wName}` : `تم تجهيز ${wName}` };
-    }
-    if (curr.gold < def.costGold || curr.gems < def.costGems) {
+  const unlockOrEquipWeapon = useCallback(
+    (weaponId: WeaponId, autoEquip = false): { ok: boolean; message: string } => {
+      const def = WEAPONS[weaponId];
+      const curr = profileRef.current;
+      const lang = curr.language || 'ar';
+      const isEn = lang === 'en';
+      const wName = trEntity(lang, weaponId, def.name);
+      if (curr.unlockedWeapons.includes(weaponId)) {
+        setProfile((prev) => ({ ...prev, avatar: { ...prev.avatar, weaponId } }));
+        return { ok: true, message: isEn ? `Equipped ${wName}` : `تم تجهيز ${wName}` };
+      }
+      if (curr.gold < def.costGold || curr.gems < def.costGems) {
+        return {
+          ok: false,
+          message: isEn ? 'Not enough Gold or Gems.' : 'رصيد الذهب أو الجواهر غير كافٍ.',
+        };
+      }
+      audioSynth.playReward();
+      setProfile((prev) => {
+        if (prev.unlockedWeapons.includes(weaponId)) return prev;
+        if (prev.gold < def.costGold || prev.gems < def.costGems) return prev;
+        return {
+          ...prev,
+          gold: prev.gold - def.costGold,
+          gems: prev.gems - def.costGems,
+          unlockedWeapons: [...prev.unlockedWeapons, weaponId],
+          avatar: autoEquip ? { ...prev.avatar, weaponId } : prev.avatar,
+        };
+      });
       return {
-        ok: false,
-        message: isEn ? 'Not enough Gold or Gems.' : 'رصيد الذهب أو الجواهر غير كافٍ.',
+        ok: true,
+        message: autoEquip
+          ? isEn
+            ? `Purchased and equipped ${wName}`
+            : `تم شراء وتجهيز ${wName}`
+          : isEn
+            ? `Purchased ${wName} (stored in armory without unequipping current weapon)`
+            : `تم شراء ${wName} وإضافته لترسانتك بدون تبديل سلاحك الحالي`,
       };
-    }
-    audioSynth.playReward();
-    setProfile((prev) => {
-      if (prev.unlockedWeapons.includes(weaponId)) return prev;
-      if (prev.gold < def.costGold || prev.gems < def.costGems) return prev;
-      return {
-        ...prev,
-        gold: prev.gold - def.costGold,
-        gems: prev.gems - def.costGems,
-        unlockedWeapons: [...prev.unlockedWeapons, weaponId],
-        avatar: { ...prev.avatar, weaponId },
-      };
-    });
-    return {
-      ok: true,
-      message: isEn ? `Purchased and equipped ${wName}` : `تم شراء وتجهيز ${wName}`,
-    };
-  }, []);
+    },
+    []
+  );
 
   const upgradeWeapon = useCallback((weaponId: WeaponId, useStone = false): { ok: boolean; message: string } => {
     const curr = profileRef.current;
@@ -1569,7 +1616,7 @@ export function usePlayerProgress() {
         message: isEn ? 'Weapon reached max level (Lv 5).' : 'وصل السلاح للحد الأقصى (المستوى 5).',
       };
     }
-    const costGold = currentLv * 220;
+    const costGold = getWeaponUpgradeCostGold(currentLv);
     if (useStone) {
       if (curr.sharpeningStones <= 0) {
         return {
@@ -1588,7 +1635,7 @@ export function usePlayerProgress() {
     setProfile((prev) => {
       const liveLv = prev.weaponLevels[weaponId] || 1;
       if (liveLv >= 5) return prev;
-      const liveCost = liveLv * 220;
+      const liveCost = getWeaponUpgradeCostGold(liveLv);
       if (useStone ? prev.sharpeningStones <= 0 : prev.gold < liveCost) return prev;
       return {
         ...prev,
@@ -2829,14 +2876,27 @@ export function usePlayerProgress() {
         message: isEn ? 'Region Codex reward already claimed.' : 'تم استلام مكافأة هذا الإقليم بالفعل.',
       };
     }
+    let granted = false;
+    setProfile((prev) => {
+      if (!prev.discoveredRegions.includes(regionId) || prev.claimedCodexRegions.includes(regionId)) {
+        return prev;
+      }
+      granted = true;
+      return {
+        ...prev,
+        gold: prev.gold + 150,
+        guildMarks: prev.guildMarks + 12,
+        warriorChests: prev.warriorChests + 1,
+        claimedCodexRegions: [...prev.claimedCodexRegions, regionId],
+      };
+    });
+    if (!granted) {
+      return {
+        ok: false,
+        message: isEn ? 'Region Codex reward already claimed.' : 'تم استلام مكافأة هذا الإقليم بالفعل.',
+      };
+    }
     audioSynth.playAchievementUnlock();
-    setProfile((prev) => ({
-      ...prev,
-      gold: prev.gold + 150,
-      guildMarks: prev.guildMarks + 12,
-      warriorChests: prev.warriorChests + 1,
-      claimedCodexRegions: [...prev.claimedCodexRegions, regionId],
-    }));
     const regName = trEntity(lang, regionId, region.name);
     return {
       ok: true,
@@ -3461,6 +3521,18 @@ export function usePlayerProgress() {
     return true;
   }, []);
 
+  const recordMetNpc = useCallback((npcId: string) => {
+    if (!npcId) return;
+    setProfile((prev) => {
+      const existing = prev.knownNpcIds || [];
+      if (existing.includes(npcId)) return prev;
+      return {
+        ...prev,
+        knownNpcIds: [...existing, npcId],
+      };
+    });
+  }, []);
+
   const recordWorldChestOpened = useCallback(
     (chestId: string, gold: number, gems: number, xp: number): boolean => {
       const curr = profileRef.current;
@@ -3742,6 +3814,7 @@ export function usePlayerProgress() {
       ...prev,
       hudConfig: {
         ...DEFAULT_HUD_CONFIG,
+        pinnedTacticalActions: [...(DEFAULT_HUD_CONFIG.pinnedTacticalActions || [])],
         joystickOffset: { ...DEFAULT_HUD_CONFIG.joystickOffset },
         actionsOffset: { ...DEFAULT_HUD_CONFIG.actionsOffset },
         widgets: { ...DEFAULT_HUD_CONFIG.widgets },
@@ -5281,6 +5354,306 @@ export function usePlayerProgress() {
     };
   }, []);
 
+  const infuseWeaponMaterial = useCallback(
+    (weaponId: WeaponId, material: 'ore' | 'crystal' | 'herb'): { ok: boolean; message: string } => {
+      const curr = profileRef.current;
+      const isEn = curr.language === 'en';
+      if (!curr.unlockedWeapons.includes(weaponId)) {
+        return { ok: false, message: isEn ? 'Unlock this weapon first.' : 'افتح هذا السلاح أولاً.' };
+      }
+      const existing = curr.weaponInfusions?.[weaponId] || {};
+      const currentCount = existing[material] || 0;
+      if (currentCount >= MAX_INFUSION_PER_MATERIAL) {
+        return {
+          ok: false,
+          message: isEn
+            ? `Max infusion (${MAX_INFUSION_PER_MATERIAL}) reached for this material.`
+            : `وصلت للحد الأقصى (${MAX_INFUSION_PER_MATERIAL}) لهذا النوع على السلاح.`,
+        };
+      }
+      const ownedQty = (curr.physicalBagItems[material] || 0) + (curr.spatialStorageItems[material] || 0);
+      if (ownedQty < 1) {
+        return {
+          ok: false,
+          message: isEn ? `No ${material} in your Bag or Vault.` : 'لا تملك هذه الخامة في الحقيبة أو المخزن.',
+        };
+      }
+      if (curr.gold < WEAPON_INFUSION_GOLD_COST) {
+        return {
+          ok: false,
+          message: isEn
+            ? `Need ${WEAPON_INFUSION_GOLD_COST} Gold to infuse.`
+            : `تحتاج ${WEAPON_INFUSION_GOLD_COST} ذهب لدمج الخامة.`,
+        };
+      }
+      audioSynth.playReward();
+      setProfile((prev) => {
+        const liveInf = prev.weaponInfusions?.[weaponId] || {};
+        const liveCnt = liveInf[material] || 0;
+        if (liveCnt >= MAX_INFUSION_PER_MATERIAL || prev.gold < WEAPON_INFUSION_GOLD_COST) return prev;
+        const res = deductFromContainers(prev.physicalBagItems, prev.spatialStorageItems, material, 1, true);
+        if (res.deducted < 1) return prev;
+        const synced = syncStorageTotals(res.bagItems, res.spatialItems);
+        return {
+          ...prev,
+          gold: prev.gold - WEAPON_INFUSION_GOLD_COST,
+          physicalBagItems: res.bagItems,
+          spatialStorageItems: res.spatialItems,
+          consumables: synced.consumables,
+          gatheredResources: synced.gatheredResources,
+          weaponInfusions: {
+            ...(prev.weaponInfusions || {}),
+            [weaponId]: { ...liveInf, [material]: liveCnt + 1 },
+          },
+        };
+      });
+      const statDesc =
+        material === 'ore'
+          ? isEn
+            ? '+5 ATK & +6 Heavy'
+            : '+5 هجوم و+6 ثقيل'
+          : material === 'crystal'
+            ? isEn
+              ? '+1% Crit & +2.5% Element'
+              : '+1% حاسمة و+2.5% سحر'
+            : isEn
+              ? '+1.5% Speed & +0.4% Lifesteal'
+              : '+1.5% سرعة و+0.4% سرقة حياة';
+      return {
+        ok: true,
+        message: isEn ? `Infused into blade (${statDesc})!` : `تم صهر الخامة في السلاح (${statDesc})!`,
+      };
+    },
+    []
+  );
+
+  const fuseWeapons = useCallback(
+    (targetWeaponId: WeaponId, sacrificeWeaponId: WeaponId): { ok: boolean; message: string } => {
+      const curr = profileRef.current;
+      const isEn = curr.language === 'en';
+      if (targetWeaponId === sacrificeWeaponId) {
+        return {
+          ok: false,
+          message: isEn ? 'Pick a different sacrifice weapon.' : 'اختر سلاحاً مختلفاً لدمجه في السلاح الهدف.',
+        };
+      }
+      if (!curr.unlockedWeapons.includes(targetWeaponId) || !curr.unlockedWeapons.includes(sacrificeWeaponId)) {
+        return { ok: false, message: isEn ? 'Both weapons must be unlocked.' : 'يجب امتلاك السلاحين أولاً.' };
+      }
+      if (curr.unlockedWeapons.length <= 1) {
+        return { ok: false, message: isEn ? 'Cannot sacrifice your last weapon.' : 'لا يمكن التضحية بآخر سلاح تملكه.' };
+      }
+      const tier = curr.weaponFusions?.[targetWeaponId] || 0;
+      if (tier >= MAX_WEAPON_FUSION_TIER) {
+        return {
+          ok: false,
+          message: isEn
+            ? `Weapon reached max Fusion Tier (+${MAX_WEAPON_FUSION_TIER}).`
+            : `وصل السلاح لأقصى رتبة دمج (+${MAX_WEAPON_FUSION_TIER}).`,
+        };
+      }
+      const goldCost = 350 * (tier + 1);
+      if (curr.gold < goldCost) {
+        return {
+          ok: false,
+          message: isEn ? `Weapon fusion costs ${goldCost} Gold.` : `دمج الأسلحة يتطلب ${goldCost} ذهب.`,
+        };
+      }
+      audioSynth.playAchievementUnlock();
+      setProfile((prev) => {
+        const liveTier = prev.weaponFusions?.[targetWeaponId] || 0;
+        const liveCost = 350 * (liveTier + 1);
+        if (
+          targetWeaponId === sacrificeWeaponId ||
+          liveTier >= MAX_WEAPON_FUSION_TIER ||
+          prev.gold < liveCost ||
+          !prev.unlockedWeapons.includes(targetWeaponId) ||
+          !prev.unlockedWeapons.includes(sacrificeWeaponId) ||
+          prev.unlockedWeapons.length <= 1
+        ) {
+          return prev;
+        }
+        const remainingWeapons = prev.unlockedWeapons.filter((w) => w !== sacrificeWeaponId);
+        const nextEquipped =
+          prev.avatar.weaponId === sacrificeWeaponId ? targetWeaponId : prev.avatar.weaponId;
+        return {
+          ...prev,
+          gold: prev.gold - liveCost,
+          unlockedWeapons: remainingWeapons,
+          weaponFusions: {
+            ...(prev.weaponFusions || {}),
+            [targetWeaponId]: liveTier + 1,
+          },
+          avatar: {
+            ...prev.avatar,
+            weaponId: nextEquipped,
+          },
+        };
+      });
+      return {
+        ok: true,
+        message: isEn
+          ? `Weapon fused to Tier +${tier + 1}! (+15% DMG, +3% Crit, +12% Aura)`
+          : `تم دمج السلاح إلى الرتبة +${tier + 1}! (+15% ضرر، +3% حاسمة، +12% مهارة)`,
+      };
+    },
+    []
+  );
+
+  const replicateRawMaterial = useCallback(
+    (
+      materialId: 'herb' | 'ore' | 'crystal' | 'awakening_crystal' | 'void_essence',
+      count = 1
+    ): { ok: boolean; message: string } => {
+      const curr = profileRef.current;
+      const isEn = curr.language === 'en';
+      const meta = REPLICATABLE_MATERIALS.find((m) => m.id === materialId);
+      if (!meta) return { ok: false, message: isEn ? 'Invalid material.' : 'خامة غير صالحة.' };
+      const safeQty = Math.max(1, Math.min(10, Math.round(count)));
+      const owned = (curr.physicalBagItems[materialId] || 0) + (curr.spatialStorageItems[materialId] || 0);
+      if (owned < 1) {
+        return {
+          ok: false,
+          message: isEn
+            ? 'You need at least 1 sample of this material to replicate it.'
+            : 'يجب أن تمتلك قطعة واحدة على الأقل من الخامة لنسخها.',
+        };
+      }
+      const goldCost = meta.costGold * safeQty;
+      const gemCost = meta.costGems * safeQty;
+      if (curr.gold < goldCost || curr.gems < gemCost) {
+        return {
+          ok: false,
+          message: isEn
+            ? `Need ${goldCost}G${gemCost > 0 ? ` & ${gemCost} Gems` : ''}.`
+            : `تحتاج ${goldCost} ذهب${gemCost > 0 ? ` و ${gemCost} جوهرة` : ''}.`,
+        };
+      }
+      const trial = addItemToAvailableContainer(
+        curr.physicalBagItems,
+        curr.spatialStorageItems,
+        curr.equippedPhysicalBag,
+        curr.spatialStorageLevel,
+        materialId,
+        safeQty
+      );
+      if (trial.added < safeQty) {
+        return {
+          ok: false,
+          message: isEn ? 'Storage bags are full! Upgrade or free space.' : 'الحقيبة والمخزن الفراغي ممتلئان! وسّع السعة أولاً.',
+        };
+      }
+      audioSynth.playReward();
+      setProfile((prev) => {
+        if (prev.gold < goldCost || prev.gems < gemCost) return prev;
+        const prevOwned = (prev.physicalBagItems[materialId] || 0) + (prev.spatialStorageItems[materialId] || 0);
+        if (prevOwned < 1) return prev;
+        const placed = addItemToAvailableContainer(
+          prev.physicalBagItems,
+          prev.spatialStorageItems,
+          prev.equippedPhysicalBag,
+          prev.spatialStorageLevel,
+          materialId,
+          safeQty
+        );
+        if (placed.added <= 0) return prev;
+        const synced = syncStorageTotals(placed.bagItems, placed.spatialItems);
+        return {
+          ...prev,
+          gold: prev.gold - meta.costGold * placed.added,
+          gems: prev.gems - meta.costGems * placed.added,
+          physicalBagItems: placed.bagItems,
+          spatialStorageItems: placed.spatialItems,
+          consumables: synced.consumables,
+          gatheredResources: synced.gatheredResources,
+        };
+      });
+      return {
+        ok: true,
+        message: isEn
+          ? `Replicated +${safeQty} ${meta.nameEn}!`
+          : `تم استنساخ +${safeQty} ${meta.nameAr}!`,
+      };
+    },
+    []
+  );
+
+  const toggleWeaponSheathe = useCallback((force?: boolean): boolean => {
+    const nextVal = typeof force === 'boolean' ? force : !profileRef.current.weaponSheathed;
+    setProfile((prev) => ({
+      ...prev,
+      weaponSheathed: nextVal,
+    }));
+    return nextVal;
+  }, []);
+
+  const banCityForCrime = useCallback((cityId: string, fineGold = 120): { bannedNow: boolean; goldLost: number } => {
+    const curr = profileRef.current;
+    const goldLost = Math.min(curr.gold, Math.max(0, Math.round(fineGold)));
+    const alreadyBanned = (curr.bannedCities || []).includes(cityId);
+    setProfile((prev) => {
+      const existing = prev.bannedCities || [];
+      const nextBanned = existing.includes(cityId) ? existing : [...existing, cityId];
+      const nextBounties = { ...(prev.cityCrimeBounties || {}), [cityId]: Math.max(CITY_PARDON_BASE_GOLD, fineGold) };
+      return {
+        ...prev,
+        gold: Math.max(0, prev.gold - Math.min(prev.gold, Math.max(0, Math.round(fineGold)))),
+        bannedCities: nextBanned,
+        cityCrimeBounties: nextBounties,
+      };
+    });
+    return { bannedNow: !alreadyBanned, goldLost };
+  }, []);
+
+  const pardonCityBan = useCallback((cityId: string): { ok: boolean; message: string } => {
+    const curr = profileRef.current;
+    const isEn = curr.language === 'en';
+    const banned = curr.bannedCities || [];
+    if (!banned.includes(cityId)) {
+      return { ok: false, message: isEn ? 'This city has no active ban.' : 'لا يوجد حظر نشط لهذه المدينة.' };
+    }
+    const fee = curr.cityCrimeBounties?.[cityId] || CITY_PARDON_BASE_GOLD;
+    if (curr.gold < fee) {
+      return {
+        ok: false,
+        message: isEn ? `Need ${fee} Gold for Imperial Pardon.` : `تحتاج ${fee} ذهب لشراء العفو الإمبراطوري.`,
+      };
+    }
+    const cityDef = WORLD_CITIES.find((c) => c.id === cityId);
+    const cityName = cityDef ? (isEn ? cityDef.nameEn : cityDef.nameAr) : cityId;
+    audioSynth.playAchievementUnlock();
+    setProfile((prev) => {
+      const liveFee = prev.cityCrimeBounties?.[cityId] || CITY_PARDON_BASE_GOLD;
+      if (prev.gold < liveFee) return prev;
+      const nextBounties = { ...(prev.cityCrimeBounties || {}) };
+      delete nextBounties[cityId];
+      return {
+        ...prev,
+        gold: prev.gold - liveFee,
+        bannedCities: (prev.bannedCities || []).filter((id) => id !== cityId),
+        cityCrimeBounties: nextBounties,
+      };
+    });
+    return {
+      ok: true,
+      message: isEn
+        ? `Imperial Pardon granted for ${cityName} (-${fee}G). Guards stand down.`
+        : `تم رفع الحظر عن ${cityName} بعفو إمبراطوري (-${fee} ذهب)!`,
+    };
+  }, []);
+
+  const syncServerDateKey = useCallback((serverDateKey: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(serverDateKey)) return;
+    syncedServerDateKey = serverDateKey;
+    setProfile((prev) => {
+      if (prev.dailyChallengesDate === serverDateKey) return prev;
+      return {
+        ...prev,
+        ...syncDailyChallenges(prev.dailyChallengesDate, prev.dailyChallenges),
+      };
+    });
+  }, []);
+
   const replaceProfileFromCloud = useCallback((rawProfile: Partial<PlayerProfile>) => {
     setProfile(mergeLoadedProfile(rawProfile));
   }, []);
@@ -5301,7 +5674,7 @@ export function usePlayerProgress() {
       if (!target || typeof target !== 'object' || !target.avatar) {
         return { ok: false, error: 'ملف الحفظ غير صالح أو لا يحتوي على بيانات بطل.' };
       }
-      setProfile(mergeLoadedProfile(target));
+      setProfile(mergeLoadedProfile({ ...target, localJsonImported: true }));
       return { ok: true };
     } catch {
       return { ok: false, error: 'تعذر قراءة ملف JSON.' };
@@ -5432,5 +5805,14 @@ export function usePlayerProgress() {
     buyBlueprintScroll,
     compileAndSaveBlueprint,
     dismantleSkill,
+    // V0.0083 Expanded Blacksmith, Sheathing, City Crime & Server Clock Actions
+    infuseWeaponMaterial,
+    fuseWeapons,
+    replicateRawMaterial,
+    toggleWeaponSheathe,
+    banCityForCrime,
+    pardonCityBan,
+    syncServerDateKey,
+    recordMetNpc,
   };
 }

@@ -16,7 +16,9 @@ import type {
 import { RIVAL_CHAMPIONS, computeFighterDerivedStats, computePowerRating } from './data/gameCatalog';
 import { usePlayerProgress } from './hooks/usePlayerProgress';
 import { useMultiplayerSocket } from './hooks/useMultiplayerSocket';
+import { useAdaptiveUI } from './hooks/useAdaptiveUI';
 import {
+  fetchServerClock,
   getAuthToken,
   loadCloudProfileFromServer,
   loginServerAccount,
@@ -179,6 +181,14 @@ export function App() {
     dismantleSkill,
     payGatekeeperToll,
     setDimensionCode,
+    infuseWeaponMaterial,
+    fuseWeapons,
+    replicateRawMaterial,
+    toggleWeaponSheathe,
+    banCityForCrime,
+    pardonCityBan,
+    syncServerDateKey,
+    recordMetNpc,
   } = usePlayerProgress();
 
   const mp = useMultiplayerSocket();
@@ -214,6 +224,12 @@ export function App() {
   const language = profile.language || 'ar';
   const isEn = language === 'en';
   const powerRating = computePowerRating(profile);
+  const appAdaptive = useAdaptiveUI({
+    deviceMode: profile.deviceMode,
+    landscapeLocked: profile.landscapeLocked,
+    hudConfig: profile.hudConfig,
+  });
+  const isAppCompactLandscape = appAdaptive.isShortLandscape || appAdaptive.useCssLandscapeRotation;
 
   // Supabase Cloud Save state
   const cloudConfigured = isSupabaseConfigured();
@@ -305,6 +321,18 @@ export function App() {
     blueprintEditorState.open,
     profile.hasRolledAffinity,
   ]);
+
+  useEffect(() => {
+    let active = true;
+    fetchServerClock(mp.customServerUrl).then((res) => {
+      if (active && res.serverDateKey) {
+        syncServerDateKey(res.serverDateKey);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [mp.customServerUrl, syncServerDateKey]);
 
   const {
     importCloudChatHistory,
@@ -885,18 +913,76 @@ export function App() {
     return unlockOrEquipPower(powerId, targetSlot, 0);
   };
 
+  const handleToggleLandscapeApp = useCallback(
+    async (explicitNext?: boolean) => {
+      const next = typeof explicitNext === 'boolean' ? explicitNext : !profile.landscapeLocked;
+      setLandscapeLocked(next);
+      try {
+        const shouldUseFullscreen = profile.deviceMode === 'mobile' || window.innerHeight > window.innerWidth;
+        if (next && shouldUseFullscreen) {
+          if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen().catch(() => undefined);
+          }
+          const orient = screen.orientation as { lock?: (mode: string) => Promise<void> } | undefined;
+          if (orient?.lock) {
+            await orient.lock('landscape').catch(() => undefined);
+          }
+        } else if (!next) {
+          const orient = screen.orientation as { unlock?: () => void } | undefined;
+          orient?.unlock?.();
+          if (document.fullscreenElement && document.exitFullscreen) {
+            await document.exitFullscreen().catch(() => undefined);
+          }
+        }
+      } catch {
+        // Fallback CSS landscape rotation handles browsers/iframes without screen orientation lock
+      }
+    },
+    [profile.landscapeLocked, profile.deviceMode, setLandscapeLocked]
+  );
+
   return (
     <div
-      ref={mainShellRef}
-      tabIndex={destination !== 'combat' ? -1 : undefined}
       data-system-theme={profile.systemTheme}
+      data-landscape-compact={
+        destination !== 'combat' && isAppCompactLandscape ? 'true' : undefined
+      }
       dir={isEn ? 'ltr' : 'rtl'}
-      className={`isekai-rune-bg text-[#F1F5F9] flex flex-col focus:outline-none ${
+      style={{
+        ...(profile.hudConfig?.uiTextScale && profile.hudConfig.uiTextScale !== 1
+          ? ({ fontSize: `${Math.round(profile.hudConfig.uiTextScale * 100)}%` } as React.CSSProperties)
+          : {}),
+        ...(destination !== 'combat' && appAdaptive.useCssLandscapeRotation
+          ? {
+              width: `${appAdaptive.effectiveWidth}px`,
+              height: `${appAdaptive.effectiveHeight}px`,
+              transform: 'rotate(90deg)',
+              transformOrigin: 'top left',
+              position: 'fixed' as const,
+              top: 0,
+              left: `${appAdaptive.rawWidth}px`,
+            }
+          : {}),
+      }}
+      className={`isekai-rune-bg text-[#F1F5F9] flex flex-col focus:outline-none overflow-hidden ${
         destination !== 'combat'
-          ? 'h-[100dvh] overflow-y-auto overflow-x-hidden overscroll-y-contain scroll-smooth pb-24 lg:pb-0 safe-pad-bottom landscape-phone-root'
-          : 'min-h-[100dvh] overflow-hidden'
+          ? appAdaptive.useCssLandscapeRotation
+            ? 'landscape-phone-root'
+            : 'h-[100dvh] landscape-phone-root'
+          : 'min-h-[100dvh]'
       }`}
     >
+      <div
+        ref={mainShellRef}
+        tabIndex={destination !== 'combat' ? -1 : undefined}
+        className={
+          destination !== 'combat'
+            ? `flex-1 min-h-0 flex flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain scroll-smooth focus:outline-none ${
+                appAdaptive.useCssLandscapeRotation ? '' : 'pb-24 lg:pb-0 safe-pad-bottom'
+              }`
+            : 'flex-1 min-h-0 flex flex-col overflow-hidden'
+        }
+      >
       {destination !== 'combat' && (
         <TopNav
           active={destination}
@@ -956,6 +1042,13 @@ export function App() {
           onOpenSoulFreezeModal={() => setShowSoulFreezeModal(true)}
           onCustomizeGuestHero={() => setShowHeroCreator(true)}
           onExportSaveJson={handleExportSaveJson}
+          onToggleCleanHubMode={() =>
+            setHudConfig((prev) => ({
+              ...prev,
+              cleanHubMode: !(prev.cleanHubMode !== false),
+            }))
+          }
+          onPardonCityBan={pardonCityBan}
         />
       )}
 
@@ -1030,6 +1123,9 @@ export function App() {
           language={language}
           onUnlockOrEquipWeapon={unlockOrEquipWeapon}
           onUpgradeWeapon={upgradeWeapon}
+          onInfuseWeaponMaterial={infuseWeaponMaterial}
+          onFuseWeapons={fuseWeapons}
+          onReplicateRawMaterial={replicateRawMaterial}
           onUnlockOrEquipGear={unlockOrEquipGear}
           onUpgradeGear={upgradeGear}
           onUnequipGearSlot={unequipGearSlot}
@@ -1219,6 +1315,16 @@ export function App() {
           onSetCompanionOrder={setCompanionOrder}
           onForgeCombatSkill={registerCombatForgedSkill}
           onUpgradeWeapon={upgradeWeapon}
+          onInfuseWeaponMaterial={infuseWeaponMaterial}
+          onFuseWeapons={fuseWeapons}
+          onReplicateRawMaterial={replicateRawMaterial}
+          onPardonCityBan={pardonCityBan}
+          onToggleWeaponSheathe={(sheathed) => {
+            toggleWeaponSheathe(sheathed);
+          }}
+          onBanCity={(cityId, _cityNameAr, bountyGold) => {
+            banCityForCrime(cityId, bountyGold);
+          }}
           onCraftRecipe={craftRecipe}
           onBuyOrEquipPhysicalBag={buyOrEquipPhysicalBag}
           onBuyConsumable={buyConsumable}
@@ -1233,11 +1339,13 @@ export function App() {
           onDeathPenalty={applyDeathPenalty}
           onToggleManaBreathing={(active) => toggleManaBreathing(active)}
           onToggleEyeOfTruth={(active) => toggleEyeOfTruth(active)}
+          onMeetNpc={recordMetNpc}
           onToggleSound={() => setSoundEnabled(!profile.soundEnabled)}
           onMatchComplete={handleMatchComplete}
           onExit={handleExitCombat}
         />
       )}
+      </div>
 
       <WelcomeGatewayModal
         open={!profile.hasCreatedHero && !showHeroCreator && destination !== 'combat'}
@@ -1342,7 +1450,9 @@ export function App() {
         deviceMode={profile.deviceMode}
         onChangeDeviceMode={setDeviceMode}
         landscapeLocked={profile.landscapeLocked}
-        onToggleLandscape={() => setLandscapeLocked(!profile.landscapeLocked)}
+        onToggleLandscape={() => {
+          void handleToggleLandscapeApp();
+        }}
         cameraView={profile.cameraView}
         onChangeCamera={setCameraView}
         hudConfig={profile.hudConfig || DEFAULT_HUD_CONFIG}
@@ -1428,15 +1538,15 @@ export function App() {
       {destination !== 'combat' && (() => {
         const kb = profile.keyBindings || DEFAULT_KEY_BINDINGS;
         return (
-          <footer className="mt-auto border-t border-[#E6B85C]/15 bg-[#0B101D]/65 py-5 px-[var(--ui-pad-x)] text-xs text-[#94A3B8]">
+          <footer className="border-t border-[#E6B85C]/15 bg-[#0B101D]/65 py-5 px-[var(--ui-pad-x)] text-xs text-[#94A3B8]">
             <div className="max-w-[var(--ui-shell-max)] mx-auto flex flex-wrap items-center justify-between gap-3">
               <span className="flex items-center gap-2">
                 <strong dir="ltr" className="font-mono text-[#E6B85C] tabular-nums">{APP_VERSION}</strong>
                 <span aria-hidden="true">·</span>
                 <span>
                   {isEn
-                    ? 'Arena of Heroes — 20,000m Etheria Master Atlas, 3D Dungeons & Combat Arenas'
-                    : 'ميدان الأبطال — أطلس إيثيريا المفتوح (20,000م · 100 مدينة و7 أنهار)، المغارات، وساحات 3D'}
+                    ? 'Arena of Heroes — Etheria Open World, 3D Dungeons & Combat Arenas'
+                    : 'ميدان الأبطال — عالم إيثيريا المفتوح، المغارات، وساحات 3D'}
                 </span>
               </span>
               <span>

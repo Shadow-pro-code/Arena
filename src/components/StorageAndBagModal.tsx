@@ -116,7 +116,7 @@ export const StorageAndBagModal: React.FC<StorageAndBagModalProps> = ({
     <div
       dir={isEn ? 'ltr' : 'rtl'}
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 bg-[#060A14]/92 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-[70] bg-[#060A14]/92 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto"
     >
       <div className="my-auto w-full max-w-4xl max-h-[92%] landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#38BDF8]/35 overflow-hidden shadow-2xl">
         {/* Header */}

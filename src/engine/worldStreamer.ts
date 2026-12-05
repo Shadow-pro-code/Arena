@@ -150,6 +150,9 @@ function createAtlasChunk(cx: number, cz: number, baseArena: ArenaDef): Streamed
       { archetype: 'ember_imp', x: -92, z: -48 },
       { archetype: 'venom_crawler', x: 94, z: -46 },
       { archetype: 'ash_stalker', x: -64, z: 92 },
+      { archetype: 'ash_stalker', x: 24, z: 108 },
+      { archetype: 'ember_imp', x: -24, z: 128 },
+      { archetype: 'venom_crawler', x: 46, z: 168 },
     ];
     for (const nc of noviceCandidates) {
       const samplePt = sampleAtlasPoint(nc.x, nc.z);

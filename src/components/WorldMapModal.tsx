@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   Globe,
-  Layers,
   Lock,
   MapPin,
   Plus,
@@ -28,7 +27,6 @@ import {
   WORLD_EVENT_ZONES,
 } from '../data/gameCatalog';
 import {
-  ATLAS_AREA_STATS,
   ATLAS_BRIDGES,
   ATLAS_CITIES,
   ATLAS_FORESTS,
@@ -111,7 +109,6 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 }) => {
   const isEn = language === 'en';
   const [scope, setScope] = useState<'kingdom' | 'continent'>('continent');
-  const [atlasLayerMode, setAtlasLayerMode] = useState<'atlas' | 'fog'>('fog');
   const [selectedCity, setSelectedCity] = useState<AtlasCityDef | null>(null);
   const [realmFilter, setRealmFilter] = useState<AtlasRealmId | 'all'>('all');
   const [usingTargetedScroll, setUsingTargetedScroll] = useState(false);
@@ -335,24 +332,26 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             <div className="min-w-0">
               <h2 className="font-display text-sm sm:text-lg font-extrabold text-[#F8FAFC] truncate">
                 {isEn
-                  ? 'Etheria Master World Atlas & Exploration Map (20,000m)'
-                  : 'الأطلس المرجعي لعالم إيثيريا — القارتان وشبه القارة والأنهار والمدن الـ 100'}
+                  ? 'Etheria Exploration Map'
+                  : 'خريطة استكشاف عالم إيثيريا'}
               </h2>
               <p className="landscape-modal-subtitle text-[11px] text-[#94A3B8] truncate tabular-nums">
                 {isEn ? 'Sector' : 'القطاع'}{' '}
                 <span dir="ltr" className="inline-block font-mono-num text-[#38BDF8]">[{currentChunkKey}]</span> ·{' '}
                 {isEn ? 'Explored' : 'المستكشف'}{' '}
                 <span className="font-mono-num text-[#E6B85C]">{explorationPct}%</span> ·{' '}
-                {isEn ? 'Cities' : 'المدن'}{' '}
-                <span className="font-mono-num text-[#34D399]">{discoveredCitiesCount}/100</span>
+                {isEn ? 'Cities Discovered' : 'المدن المكتشفة'}{' '}
+                <span className="font-mono-num text-[#34D399]">{discoveredCitiesCount}</span>
                 {' · '}
                 {(() => {
                   const snap = getEtheriaClockSnapshot();
                   const displayTime =
                     worldTimeHour !== undefined ? formatEtheriaHourHHMM(worldTimeHour) : snap.formattedTime;
                   return (
-                    <span dir="ltr" className="font-mono-num text-[#FDE68A]">
-                      {displayTime} · {isEn ? snap.watchLabelEn : snap.watchLabelAr} ({snap.cycleOfDay}/4)
+                    <span className="font-mono-num text-[#FDE68A]">
+                      {displayTime} · {isEn ? snap.watchLabelEn : snap.watchLabelAr} ·{' '}
+                      {isEn ? snap.calendar.formattedDateEn : snap.calendar.formattedDateAr}{' '}
+                      ({isEn ? `Day ${snap.calendar.dayOfMonth}/${snap.calendar.monthDaysTotal}` : `يوم ${snap.calendar.dayOfMonth}/${snap.calendar.monthDaysTotal}`})
                     </span>
                   );
                 })()}
@@ -455,7 +454,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   }`}
                 >
                   <Globe className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Full World Atlas (20,000m)' : 'خريطة العالم الكاملة (20,000م)'}</span>
+                  <span>{isEn ? 'World Map' : 'خريطة العالم'}</span>
                 </button>
                 <button
                   type="button"
@@ -466,31 +465,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       : 'bg-[#0F172A] border-white/10 text-[#94A3B8]'
                   }`}
                 >
-                  {isEn ? 'Central Subcontinent (9 Regions)' : 'شبه القارة الوسطى (الأقاليم الـ 9)'}
+                  {isEn ? 'Central Subcontinent' : 'شبه القارة الوسطى'}
                 </button>
-
-                {scope === 'continent' && (
-                  <button
-                    type="button"
-                    onClick={() => setAtlasLayerMode((m) => (m === 'atlas' ? 'fog' : 'atlas'))}
-                    className={`py-1.5 px-2.5 rounded-lg font-bold border flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                      atlasLayerMode === 'atlas'
-                        ? 'bg-[#0F2A3F] border-[#38BDF8]/55 text-[#7DD3FC]'
-                        : 'bg-[#0F172A] border-white/15 text-[#CBD5E1]'
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>
-                      {atlasLayerMode === 'atlas'
-                        ? isEn
-                          ? 'Atlas View'
-                          : 'عرض الأطلس'
-                        : isEn
-                          ? 'Fog-of-War'
-                          : 'ضباب الاستكشاف'}
-                    </span>
-                  </button>
-                )}
 
                 <button
                   type="button"
@@ -780,12 +756,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     </mask>
                   </defs>
 
-                  {/* Encircling Great Ocean Base */}
-                  <circle cx={0} cy={0} r={WORLD_ATLAS_RADIUS} fill="#05172E" stroke="#1E3A5F" strokeWidth={110} />
+                  {/* Encircling Great Ocean Base (Uncharted Fog) */}
+                  <circle cx={0} cy={0} r={WORLD_ATLAS_RADIUS} fill="#040B18" stroke="#1E3A5F" strokeWidth={110} />
 
+                  {/* Strictly Fog-Masked Geography, Landmarks & Sea Names */}
                   <g
+                    mask="url(#world-fog-mask)"
                     clipPath="url(#world-circle-clip)"
-                    opacity={atlasLayerMode === 'fog' ? 0.28 : 1}
                   >
                     {/* Fixed Deterministic Atlas Geography Tiles (Continents, Seas, Forests, Volcanoes, Kingdoms) */}
                     {ATLAS_MAP_TILES.filter((t) => t.isLand || t.color !== '#071B36').map((tile, idx) => (
@@ -814,7 +791,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       />
                     ))}
 
-                    {/* 5 Great Forests Highlight Halos (including Elf & Fairy Forests) */}
+                    {/* Forest Terrain (Names revealed only once territory is explored) */}
                     {ATLAS_FORESTS.map((f) => (
                       <g key={`fr_${f.id}`}>
                         <ellipse
@@ -829,24 +806,26 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           strokeOpacity={0.75}
                           strokeWidth={45}
                         />
-                        <text
-                          x={f.x}
-                          y={f.z - f.rz * 0.25}
-                          textAnchor="middle"
-                          fill="#ECFDF5"
-                          fontSize={320}
-                          fontWeight="800"
-                          paintOrder="stroke"
-                          stroke="#04070F"
-                          strokeWidth={95}
-                          className="pointer-events-none select-none"
-                        >
-                          {isEn ? f.nameEn : f.nameAr}
-                        </text>
+                        {isPointRevealed(f.x, f.z) && (
+                          <text
+                            x={f.x}
+                            y={f.z - f.rz * 0.25}
+                            textAnchor="middle"
+                            fill="#ECFDF5"
+                            fontSize={320}
+                            fontWeight="800"
+                            paintOrder="stroke"
+                            stroke="#04070F"
+                            strokeWidth={95}
+                            className="pointer-events-none select-none"
+                          >
+                            {isEn ? f.nameEn : f.nameAr}
+                          </text>
+                        )}
                       </g>
                     ))}
 
-                    {/* Sea Shipping Lanes (Inner Seas, Strait, Enclosed Sea) */}
+                    {/* Sea Shipping Lanes */}
                     {ATLAS_SEA_ROUTES.map((sr) => (
                       <polyline
                         key={`sr_${sr.id}`}
@@ -873,7 +852,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       />
                     ))}
 
-                    {/* 7 Major Named Rivers */}
+                    {/* Named Rivers */}
                     {ATLAS_RIVERS.map((rv) => (
                       <polyline
                         key={`rv_${rv.id}`}
@@ -900,10 +879,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       />
                     ))}
 
-                    {/* Two Volcanoes */}
+                    {/* Volcanoes (Names revealed only once approached) */}
                     {ATLAS_VOLCANOES.map((v) => (
                       <g key={`vol_${v.id}`}>
-                        <title>{isEn ? v.nameEn : v.nameAr}</title>
+                        {isPointRevealed(v.x, v.z) && (
+                          <title>{isEn ? v.nameEn : v.nameAr}</title>
+                        )}
                         <circle cx={v.x} cy={v.z} r={v.slopeRadius} fill="#EA580C" fillOpacity={0.2} />
                         <polygon
                           points={`${v.x},${v.z - 420} ${v.x + 360},${v.z + 290} ${v.x - 360},${v.z + 290}`}
@@ -911,60 +892,25 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           stroke="#FDE047"
                           strokeWidth={55}
                         />
-                        <text
-                          x={v.x}
-                          y={v.z + 650}
-                          textAnchor="middle"
-                          fill="#FED7AA"
-                          fontSize={310}
-                          fontWeight="800"
-                          paintOrder="stroke"
-                          stroke="#04070F"
-                          strokeWidth={95}
-                          className="pointer-events-none select-none"
-                        >
-                          {isEn ? v.nameEn : v.nameAr}
-                        </text>
+                        {isPointRevealed(v.x, v.z) && (
+                          <text
+                            x={v.x}
+                            y={v.z + 650}
+                            textAnchor="middle"
+                            fill="#FED7AA"
+                            fontSize={310}
+                            fontWeight="800"
+                            paintOrder="stroke"
+                            stroke="#04070F"
+                            strokeWidth={95}
+                            className="pointer-events-none select-none"
+                          >
+                            {isEn ? v.nameEn : v.nameAr}
+                          </text>
+                        )}
                       </g>
                     ))}
-
-                    {/* Sea & Geographic Labels */}
-                    <text x={0} y={-2650} textAnchor="middle" fill="#7DD3FC" fontSize={360} fontWeight="800" paintOrder="stroke" stroke="#041124" strokeWidth={95} className="pointer-events-none select-none">
-                      {isEn ? 'Northern Inner Sea' : 'البحر الداخلي الشمالي'}
-                    </text>
-                    <text x={0} y={2850} textAnchor="middle" fill="#7DD3FC" fontSize={360} fontWeight="800" paintOrder="stroke" stroke="#041124" strokeWidth={95} className="pointer-events-none select-none">
-                      {isEn ? 'Southern Inner Sea' : 'البحر الداخلي الجنوبي'}
-                    </text>
-                    <text x={0} y={-5550} textAnchor="middle" fill="#BAE6FD" fontSize={310} fontWeight="800" paintOrder="stroke" stroke="#041124" strokeWidth={95} className="pointer-events-none select-none">
-                      {isEn ? 'Northern Strait' : 'المضيق الشمالي'}
-                    </text>
-                    <text x={0} y={5750} textAnchor="middle" fill="#BAE6FD" fontSize={310} fontWeight="800" paintOrder="stroke" stroke="#041124" strokeWidth={95} className="pointer-events-none select-none">
-                      {isEn ? 'Southern Strait' : 'المضيق الجنوبي'}
-                    </text>
-                    <text x={5650} y={-200} textAnchor="middle" fill="#67E8F9" fontSize={310} fontWeight="800" paintOrder="stroke" stroke="#041124" strokeWidth={95} className="pointer-events-none select-none">
-                      {isEn ? 'Enclosed East Sea' : 'البحر المغلق الشرقي'}
-                    </text>
-                    <text x={-7600} y={-6100} textAnchor="middle" fill="#38BDF8" fontSize={340} fontWeight="800" opacity={0.85} className="pointer-events-none select-none">
-                      {isEn ? 'Great Ocean' : 'المحيط العظيم'}
-                    </text>
                   </g>
-
-                  {/* Fog Reveal Overlay when in Fog Mode */}
-                  {atlasLayerMode === 'fog' && (
-                    <g mask="url(#world-fog-mask)" clipPath="url(#world-circle-clip)">
-                      <rect x={-halfSpan} y={-halfSpan} width={WORLD_VIEW_SPAN} height={WORLD_VIEW_SPAN} fill="#1E3A5F" fillOpacity={0.28} />
-                      {ATLAS_RIVERS.map((rv) => (
-                        <polyline
-                          key={`frv_${rv.id}`}
-                          points={pointsToSvgPolyline(rv.points)}
-                          fill="none"
-                          stroke={rv.color}
-                          strokeWidth={95}
-                          strokeLinecap="round"
-                        />
-                      ))}
-                    </g>
-                  )}
 
                   {/* Charted Sector Markers */}
                   {exploredCenters.map((c) => (
@@ -982,9 +928,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     />
                   ))}
 
-                  {/* World Events & Secret Bosses when revealed */}
+                  {/* World Events & Secret Bosses only when revealed */}
                   {WORLD_EVENT_ZONES.map((ez) => {
-                    if (atlasLayerMode === 'fog' && !isPointRevealed(ez.x, ez.z)) return null;
+                    if (!isPointRevealed(ez.x, ez.z)) return null;
                     const done = profile.completedWorldEventIds.includes(ez.id);
                     return (
                       <circle
@@ -1002,7 +948,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   })}
 
                   {SECRET_WORLD_BOSSES.map((sb) => {
-                    if (atlasLayerMode === 'fog' && !isPointRevealed(sb.x, sb.z)) return null;
+                    if (!isPointRevealed(sb.x, sb.z)) return null;
                     const defeated = profile.defeatedSecretBossIds.includes(sb.id);
                     return (
                       <rect
@@ -1019,10 +965,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     );
                   })}
 
-                  {/* All 100 Fixed Cities */}
+                  {/* Only Discovered / Visited Cities */}
                   {filteredAtlasCities.map((city) => {
                     const revealed =
-                      atlasLayerMode === 'atlas' ||
                       city.id === 'haven_sanctuary' ||
                       isPointRevealed(city.x, city.z, city.regionId);
                     if (!revealed) return null;
@@ -1129,7 +1074,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 text-center">
                   <div className="bg-[#070B14] border border-white/10 rounded-lg p-1.5">
-                    <div className="font-mono-num font-extrabold text-[#34D399]">{discoveredCitiesCount}/100</div>
+                    <div className="font-mono-num font-extrabold text-[#34D399]">{discoveredCitiesCount}</div>
                     <div className="text-[10px] text-[#94A3B8]">{isEn ? 'Cities Found' : 'مدن مكتشفة'}</div>
                   </div>
                   <div className="bg-[#070B14] border border-white/10 rounded-lg p-1.5">
@@ -1143,20 +1088,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     </div>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5 pt-0.5 text-[10px] text-[#CBD5E1]">
-                  <span className="px-2 py-0.5 rounded bg-[#070B14] border border-white/10">
-                    {isEn ? `${ATLAS_AREA_STATS.landPct}% Land · ${ATLAS_AREA_STATS.civilizedOfLandPct}% Civilized` : `${ATLAS_AREA_STATS.landPct}% يابسة · ${ATLAS_AREA_STATS.civilizedOfLandPct}% معمورة`}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-[#070B14] border border-white/10">
-                    {isEn ? '1 Empire + 3 Kingdoms' : 'إمبراطورية + 3 ممالك'}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-[#070B14] border border-white/10">
-                    {isEn ? '5 Forests · 7 Rivers' : '5 غابات · 7 أنهار'}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-[#070B14] border border-white/10">
-                    {isEn ? '2 Volcanoes · 100 Cities' : 'بركانان · 100 مدينة'}
-                  </span>
-                </div>
+                <p className="text-[10px] text-[#94A3B8] pt-0.5 leading-snug">
+                  {isEn
+                    ? 'Uncharted territories, cities, and landmarks stay hidden in mist until you explore them or activate Cartography.'
+                    : 'تبقى الأقاليم والمدن والمعالم مخفية في الضباب حتى تستكشفها بنفسك أو تفعّل مهارة رسم الخريطة.'}
+                </p>
               </div>
 
               {/* Realm Filter & Selected City Card */}
@@ -1164,10 +1100,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 <div className="bg-[#0B1222] border border-white/10 rounded-xl p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-[#F8FAFC]">
-                      {isEn ? 'Realms & 100 Cities Filter' : 'تصفية القوى والمدن الـ 100'}
+                      {isEn ? 'Discovered Realms Filter' : 'تصفية القوى والمدن المكتشفة'}
                     </span>
                     <span className="font-mono-num text-[11px] text-[#38BDF8]">
-                      {filteredAtlasCities.length}/100
+                      {filteredAtlasCities.filter((c) => c.id === 'haven_sanctuary' || isPointRevealed(c.x, c.z, c.regionId)).length}
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1">
@@ -1180,10 +1116,17 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           : 'bg-[#070B14] border-white/10 text-[#94A3B8]'
                       }`}
                     >
-                      {isEn ? 'All (100)' : 'الكل (100)'}
+                      {isEn ? 'All Discovered' : 'كل المكتشف'}
                     </button>
                     {(Object.values(ATLAS_REALMS) as Array<(typeof ATLAS_REALMS)[AtlasRealmId]>)
-                      .filter((r) => r.id !== 'wilderness')
+                      .filter((r) =>
+                        r.id !== 'wilderness' &&
+                        ATLAS_CITIES.some(
+                          (c) =>
+                            c.realmId === r.id &&
+                            (c.id === 'haven_sanctuary' || isPointRevealed(c.x, c.z, c.regionId))
+                        )
+                      )
                       .map((realm) => (
                         <button
                           key={realm.id}

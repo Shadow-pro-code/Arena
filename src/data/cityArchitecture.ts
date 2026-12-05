@@ -18,7 +18,7 @@ interface RealmPalette {
 }
 
 const REALM_PALETTES: Record<Exclude<AtlasRealmId, 'wilderness'>, RealmPalette> = {
-  empire_etheria: { wall: '#E5DFD3', trim: '#E6B85C', roof: '#991B1B', plaza: '#334155', innerPlaza: '#475569' },
+  empire_etheria: { wall: '#8A92A0', trim: '#E6B85C', roof: '#991B1B', plaza: '#334155', innerPlaza: '#475569' },
   kingdom_solis: { wall: '#CBD5E1', trim: '#38BDF8', roof: '#1E40AF', plaza: '#3B4A62', innerPlaza: '#4B5E7B' },
   kingdom_frostcrown: { wall: '#94A3B8', trim: '#7DD3FC', roof: '#0369A1', plaza: '#37485E', innerPlaza: '#4E6582' },
   kingdom_orient: { wall: '#D6B48C', trim: '#F59E0B', roof: '#C2410C', plaza: '#4A3B31', innerPlaza: '#614B3C' },
@@ -95,7 +95,7 @@ function pushMonumentalFortifications(
       kind: 'watch_tower',
       x: Math.round(city.x + Math.cos(a) * (wallRadius + 2)),
       z: Math.round(city.z + Math.sin(a) * (wallRadius + 2)),
-      scale: city.tier === 'capital' ? 1.38 : 1.16,
+      scale: city.tier === 'capital' ? 1.22 : 1.04,
       rotY: -a,
       color: palette.wall,
       accentColor: palette.trim,
@@ -103,17 +103,17 @@ function pushMonumentalFortifications(
     });
   }
 
-  // 8 Twin Gatehouse Watchtowers flanking the 4 Cardinal Roads (N, S, E, W)
+  // 8 Twin Gatehouse Watchtowers flanking the 4 Cardinal Roads (N, S, E, W) with wide boulevard clearance
   if (addCardinalGatehouses) {
     const gateOffsets = [
-      { gx: -8, gz: -wallRadius },
-      { gx: 8, gz: -wallRadius },
-      { gx: -8, gz: wallRadius },
-      { gx: 8, gz: wallRadius },
-      { gx: -wallRadius, gz: -8 },
-      { gx: -wallRadius, gz: 8 },
-      { gx: wallRadius, gz: -8 },
-      { gx: wallRadius, gz: 8 },
+      { gx: -13.5, gz: -wallRadius },
+      { gx: 13.5, gz: -wallRadius },
+      { gx: -13.5, gz: wallRadius },
+      { gx: 13.5, gz: wallRadius },
+      { gx: -wallRadius, gz: -13.5 },
+      { gx: -wallRadius, gz: 13.5 },
+      { gx: wallRadius, gz: -13.5 },
+      { gx: wallRadius, gz: 13.5 },
     ];
     for (let g = 0; g < gateOffsets.length; g++) {
       const go = gateOffsets[g];
@@ -122,7 +122,7 @@ function pushMonumentalFortifications(
         kind: 'watch_tower',
         x: Math.round(city.x + go.gx),
         z: Math.round(city.z + go.gz),
-        scale: city.tier === 'capital' ? 1.26 : 1.08,
+        scale: city.tier === 'capital' ? 0.86 : 0.78,
         rotY: 0,
         color: palette.wall,
         accentColor: palette.trim,

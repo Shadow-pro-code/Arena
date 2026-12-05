@@ -1,10 +1,13 @@
 import type {
+  DesktopLayoutPreset,
   DisplaySettings,
   GraphicsQuality,
   HudCustomizationConfig,
+  HudPresetId,
   KeyActionId,
   KeyBindingsConfig,
   RenderEngineMode,
+  TacticalQuickActionId,
 } from '../types/game';
 
 export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
@@ -53,6 +56,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindingsConfig = {
   martialNode0: 'Digit5',
   martialNode1: 'Digit6',
   martialNode2: 'Digit7',
+  sheatheWeapon: 'KeyL',
 };
 
 export const KEY_ACTION_LABELS: { id: KeyActionId; label: string; labelEn: string; group: 'movement' | 'combat' | 'utility' }[] = [
@@ -89,37 +93,239 @@ export const KEY_ACTION_LABELS: { id: KeyActionId; label: string; labelEn: strin
   { id: 'potion2', label: 'لفيفة الطاقة والمانا', labelEn: 'Mana & Stamina Scroll', group: 'utility' },
   { id: 'potion3', label: 'إكسير الغضب', labelEn: 'Fury Elixir', group: 'utility' },
   { id: 'potion4', label: 'الأداة التكتيكية السريعة', labelEn: 'Tactical Gadget', group: 'utility' },
+  { id: 'sheatheWeapon', label: 'إخفاء / إظهار السلاح (بالمدن)', labelEn: 'Sheathe / Draw Weapon', group: 'utility' },
+];
+
+export const DEFAULT_PINNED_TACTICAL_ACTIONS: TacticalQuickActionId[] = [
+  'sheathe',
+  'infuse',
+];
+
+export const TACTICAL_ACTION_CATALOG: {
+  id: TacticalQuickActionId;
+  ar: string;
+  en: string;
+}[] = [
+  { id: 'sheathe', ar: 'إخفاء السلاح', en: 'Sheathe Weapon' },
+  { id: 'infuse', ar: 'شحن السلاح', en: 'Aura Infuse' },
+  { id: 'transmute', ar: 'تحويل الطاقة', en: 'Transmute' },
+  { id: 'mana_breath', ar: 'تنفس المانا 10x', en: 'Mana Breath' },
+  { id: 'eye_of_truth', ar: 'عين الحقيقة', en: 'Eye of Truth' },
+  { id: 'forbidden_convert', ar: 'التحويل المحرم', en: 'Forbidden Convert' },
+  { id: 'warp', ar: 'بوابة الانتقال', en: 'Teleport' },
+  { id: 'chart', ar: 'رسم الخريطة', en: 'Cartography' },
+  { id: 'map', ar: 'خريطة إيثيريا', en: 'World Map' },
+];
+
+export const HUD_PRESET_OPTIONS: {
+  id: HudPresetId;
+  ar: string;
+  en: string;
+  descAr: string;
+  descEn: string;
+}[] = [
+  {
+    id: 'clean',
+    ar: 'وضع التحسين (مبسّط أنيق)',
+    en: 'Clean Ergonomic Mode',
+    descAr: 'يزيل التكدس والأزرار الثانوية داخل قائمة أدوات ذكية مع إبقاء القتال والرادار واضحين',
+    descEn: 'Removes clutter and tucks secondary controls into a sleek Tactical Drawer while keeping combat crisp',
+  },
+  {
+    id: 'balanced',
+    ar: 'متوازن (قياسي)',
+    en: 'Balanced Standard',
+    descAr: 'توازن عملي بين وضوح الشاشة وعناصر القتال الأساسية والمرافق',
+    descEn: 'Balanced visibility for core combat bars, companion panel, and quick actions',
+  },
+  {
+    id: 'tactical_pro',
+    ar: 'تكتيكي متقدم (كامل)',
+    en: 'Tactical Pro (Full HUD)',
+    descAr: 'يعرض كل الأشرطة والوضعيات والتلميحات والأدوات مباشرة على الشاشة',
+    descEn: 'Displays secondary stance bar, status ticker, FPS, and expanded tactical controls on-screen',
+  },
+];
+
+export const DESKTOP_LAYOUT_OPTIONS: {
+  id: DesktopLayoutPreset;
+  ar: string;
+  en: string;
+  descAr: string;
+  descEn: string;
+}[] = [
+  {
+    id: 'minimal_arpg',
+    ar: 'طراز ARPG حديث (مبسّط)',
+    en: 'Minimal ARPG Deck',
+    descAr: 'شريط مهارات نقي في أسفل المنتصف مع جرعات جانبية هادئة ومساحة رؤية قصوى للمشهد',
+    descEn: 'Sleek bottom-center 4-skill deck with quiet corner consumables and maximum battlefield visibility',
+  },
+  {
+    id: 'classic_corner',
+    ar: 'الزوايا المتوازنة (قياسي)',
+    en: 'Balanced Corner Dock',
+    descAr: 'يفصل المهارات عن الجرعات وشريط الحالة بوضوح بدون تكدّس',
+    descEn: 'Separates the skill bar, status feed, and consumables across dedicated bottom anchors',
+  },
+  {
+    id: 'tactical_focus',
+    ar: 'تكتيكي متقدّم (كامل)',
+    en: 'Tactical Pro Focus',
+    descAr: 'يُظهر شريط الوضعيات الثانوي والأزرار المثبتة ومؤشر FPS مباشرة',
+    descEn: 'Displays the secondary stance bar, pinned tactical slots, and FPS counter on-screen',
+  },
 ];
 
 export const DEFAULT_HUD_CONFIG: HudCustomizationConfig = {
   zenMode: false,
+  hudPreset: 'clean',
+  desktopPreset: 'minimal_arpg',
+  desktopDockAlign: 'center',
+  cleanHubMode: true,
+  compactPlayerCard: true,
+  compactBottomBar: true,
+  uiTextScale: 1,
+  pinnedTacticalActions: [...DEFAULT_PINNED_TACTICAL_ACTIONS],
   hudScale: 1,
   hudOpacity: 0.92,
   cameraSensitivity: 1,
   autoDrinkHeal: true,
+  showOnboardingHints: true,
   mobilePreset: 'standard',
   mobileButtonsScale: 1,
   joystickScale: 1,
   skillsScale: 1,
+  attackScale: 1,
+  radarScale: 1,
   touchOpacity: 0.94,
+  topHudOpacity: 0.92,
+  touchButtonsGap: 6,
+  touchButtonShape: 'rounded',
+  touchLabelMode: 'compact',
+  touchCooldownStyle: 'timer_bar',
+  touchCameraSensitivity: 1,
   swapTouchSides: false,
   joystickMode: 'fixed',
   joystickDeadzone: 0.08,
   actionPadLayout: 'rows',
+  mobileShowQuickPotions: true,
+  mobileShowDeckButtons: true,
+  mobileShowLockButton: true,
+  mobileShowSprintButton: true,
+  hapticFeedback: true,
   autoLockOnAttack: true,
   sprintToggleMode: true,
   joystickOffset: { x: 0, y: 0 },
+  skillsOffset: { x: 0, y: 0 },
   actionsOffset: { x: 0, y: 0 },
   widgets: {
     radar: true,
     mission: true,
     biomeStrip: true,
-    fps: true,
-    controlsHint: true,
+    fps: false,
+    controlsHint: false,
     floatingDamage: true,
     bossBar: true,
+    companionPanel: true,
+    worldClock: true,
+    potionsBar: true,
+    stanceBar: false,
+    worldLabels: false,
+    statusTicker: false,
   },
 };
+
+export function applyHudPresetConfig(
+  current: HudCustomizationConfig,
+  preset: HudPresetId
+): HudCustomizationConfig {
+  if (preset === 'clean') {
+    return {
+      ...current,
+      hudPreset: 'clean',
+      desktopPreset: 'minimal_arpg',
+      desktopDockAlign: 'center',
+      zenMode: false,
+      cleanHubMode: true,
+      compactPlayerCard: true,
+      compactBottomBar: true,
+      pinnedTacticalActions: ['sheathe', 'infuse'],
+      widgets: {
+        ...current.widgets,
+        radar: true,
+        mission: false,
+        biomeStrip: true,
+        fps: false,
+        controlsHint: false,
+        floatingDamage: true,
+        bossBar: true,
+        companionPanel: true,
+        worldClock: true,
+        potionsBar: true,
+        stanceBar: false,
+        worldLabels: false,
+        statusTicker: false,
+      },
+    };
+  }
+  if (preset === 'balanced') {
+    return {
+      ...current,
+      hudPreset: 'balanced',
+      desktopPreset: 'classic_corner',
+      desktopDockAlign: 'split_corners',
+      zenMode: false,
+      cleanHubMode: false,
+      compactPlayerCard: true,
+      compactBottomBar: true,
+      pinnedTacticalActions: ['sheathe', 'infuse', 'transmute'],
+      widgets: {
+        ...current.widgets,
+        radar: true,
+        mission: true,
+        biomeStrip: true,
+        fps: false,
+        controlsHint: false,
+        floatingDamage: true,
+        bossBar: true,
+        companionPanel: true,
+        worldClock: true,
+        potionsBar: true,
+        stanceBar: true,
+        worldLabels: false,
+        statusTicker: true,
+      },
+    };
+  }
+  return {
+    ...current,
+    hudPreset: 'tactical_pro',
+    desktopPreset: 'tactical_focus',
+    desktopDockAlign: 'split_corners',
+    zenMode: false,
+    cleanHubMode: false,
+    compactPlayerCard: false,
+    compactBottomBar: false,
+    pinnedTacticalActions: ['sheathe', 'infuse', 'transmute', 'warp'],
+    widgets: {
+      ...current.widgets,
+      radar: true,
+      mission: true,
+      biomeStrip: true,
+      fps: true,
+      controlsHint: true,
+      floatingDamage: true,
+      bossBar: true,
+      companionPanel: true,
+      worldClock: true,
+      potionsBar: true,
+      stanceBar: true,
+      worldLabels: false,
+      statusTicker: true,
+    },
+  };
+}
 
 export const QUALITY_LEVELS: {
   id: GraphicsQuality;

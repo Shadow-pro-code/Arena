@@ -15,7 +15,7 @@ import type {
   WeaponId,
 } from '../types/game';
 import { MONSTERS, WEAPONS } from '../data/gameCatalog';
-import { WORLD_BUILDINGS, WORLD_TEMPLES } from '../data/worldLaws';
+import { WORLD_BUILDINGS, WORLD_REPLICATORS, WORLD_TEMPLES } from '../data/worldLaws';
 import type {
   Camera3D,
   RenderFighter,
@@ -278,6 +278,8 @@ interface FighterVisualRig {
   leftElbow: THREE.Group;
   rightElbow: THREE.Group;
   backAnchor: THREE.Group;
+  weaponGroup: THREE.Group;
+  offhandGroup?: THREE.Group;
   shadowDisc: THREE.Mesh;
   auraRing: THREE.Mesh;
   shieldSphere: THREE.Mesh;
@@ -1922,6 +1924,38 @@ export class WebGLRenderer3D {
         grp.add(base, altar, crystal, halo);
         this.chunkGroup.add(grp);
       }
+
+      // Material Replication Altars (Overworld)
+      for (const rep of WORLD_REPLICATORS) {
+        const grp = new THREE.Group();
+        grp.position.set(rep.x, 0, rep.z);
+        const baseGeo = new THREE.CylinderGeometry(1.5, 1.85, 0.72, 8);
+        const slabGeo = new THREE.BoxGeometry(1.25, 0.72, 0.78);
+        const crysGeo = new THREE.OctahedronGeometry(0.5, 0);
+        const haloGeo = new THREE.TorusGeometry(0.95, 0.075, 8, 22);
+        this.disposableChunkGeos.push(baseGeo, slabGeo, crysGeo, haloGeo);
+        const rMat = new THREE.MeshStandardMaterial({
+          color: rep.color,
+          emissive: rep.color,
+          emissiveIntensity: 0.9,
+          roughness: 0.18,
+          metalness: 0.65,
+        });
+        this.disposableChunkMats.push(rMat);
+        const base = new THREE.Mesh(baseGeo, rockMat);
+        base.position.y = 0.36;
+        const slab = new THREE.Mesh(slabGeo, rockMat);
+        slab.position.y = 1.05;
+        slab.rotation.y = 0.35;
+        const crystal = new THREE.Mesh(crysGeo, rMat);
+        crystal.position.y = 2.25;
+        const halo = new THREE.Mesh(haloGeo, rMat);
+        halo.rotation.x = Math.PI / 2;
+        halo.position.y = 2.25;
+        grp.add(base, slab, crystal, halo);
+        this.chunkGroup.add(grp);
+        this.animatedOrbs.push({ obj: crystal, baseY: 2.25, amp: 0.16, speed: 2.8, spin: 1.5 });
+      }
     }
   }
 
@@ -2325,56 +2359,69 @@ export class WebGLRenderer3D {
     const preset = ARENA_LIGHTING[payload.arena.id] || ARENA_LIGHTING.obsidian_citadel;
     const damp = 1 - Math.exp(-3.2 * dt);
 
-    // Horizon Fog & Sky Color (responds smoothly to Overworld biome + Day/Night cycle)
-    const hour = payload.worldTimeHour ?? 12;
+    // Horizon Fog & Sky Color (smooth continuous interpolation across Overworld Day/Night cycle)
+    const hour = ((payload.worldTimeHour ?? 12) % 24 + 24) % 24;
     const isOverworldDiurnal = Boolean(payload.isOverworld);
-    const isNightHour = hour >= 20 || hour < 5;
-    const isDawnHour = hour >= 5 && hour < 8;
-    const isDuskHour = hour >= 17.5 && hour < 20;
-    const diurnalHex = !isOverworldDiurnal
-      ? null
-      : isDawnHour
-        ? '#FDBA74'
-        : hour >= 8 && hour < 17.5
-          ? '#7DD3FC'
-          : isDuskHour
-            ? '#FB7185'
-            : '#09112A';
+    const smoothBand = (edge0: number, edge1: number, x: number) => {
+      const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.001, edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    };
+    const sunTheta = ((hour - 6) / 24) * Math.PI * 2;
+    const rawSunSin = Math.sin(sunTheta);
+    const nightWeight = !isOverworldDiurnal
+      ? 0
+      : hour >= 20 || hour < 4.5
+        ? 1
+        : hour >= 18.2
+          ? smoothBand(18.2, 20.0, hour)
+          : hour < 6.0
+            ? 1 - smoothBand(4.5, 6.0, hour)
+            : 0;
+    const dawnWeight = !isOverworldDiurnal ? 0 : Math.max(0, 1 - Math.abs(hour - 6.2) / 1.8);
+    const duskWeight = !isOverworldDiurnal ? 0 : Math.max(0, 1 - Math.abs(hour - 18.2) / 1.8);
+    const dayWeight = !isOverworldDiurnal ? 1 : Math.max(0, 1 - Math.min(1, nightWeight + dawnWeight * 0.65 + duskWeight * 0.65));
+
     const skyTargetHex =
       payload.isOverworld && payload.biomeSkyTint ? payload.biomeSkyTint : payload.arena.skyHorizon;
     const fogTargetHex =
       payload.isOverworld && payload.biomeSkyTint ? payload.biomeSkyTint : payload.arena.fogColor;
 
     _c1.set(skyTargetHex);
-    if (diurnalHex) {
-      _c3.set(diurnalHex);
-      _c1.lerp(_c3, isNightHour ? 0.82 : 0.45);
+    if (isOverworldDiurnal) {
+      _c3.set('#7DD3FC').multiplyScalar(dayWeight);
+      const _tmpCol = new THREE.Color('#09112A').multiplyScalar(nightWeight);
+      _c3.add(_tmpCol);
+      _tmpCol.set('#FDBA74').multiplyScalar(dawnWeight * 0.72);
+      _c3.add(_tmpCol);
+      _tmpCol.set('#FB7185').multiplyScalar(duskWeight * 0.72);
+      _c3.add(_tmpCol);
+      _c1.lerp(_c3, 0.42 + nightWeight * 0.44);
     }
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.lerp(_c1, damp);
     }
     this.skyDomeMat.uniforms.uHorizonColor.value.lerp(_c1, damp);
-    _c3.copy(_c1).multiplyScalar(isNightHour ? 0.14 : 0.36);
+    _c3.copy(_c1).multiplyScalar(0.36 - nightWeight * 0.22);
     this.skyDomeMat.uniforms.uTopColor.value.lerp(_c3, damp);
-    _c3.copy(_c1).multiplyScalar(isNightHour ? 0.12 : 0.22);
+    _c3.copy(_c1).multiplyScalar(0.22 - nightWeight * 0.1);
     this.skyDomeMat.uniforms.uBottomColor.value.lerp(_c3, damp);
 
     // Update skyDome solar arc, moon & starfield uniforms
-    const sunTheta = ((hour - 6) / 24) * Math.PI * 2;
-    const sunY = Math.max(0.08, Math.sin(sunTheta));
+    const sunY = Math.max(0.06, rawSunSin);
     this.skyDomeMat.uniforms.uSunDir.value.set(Math.cos(sunTheta) * 0.85, sunY, -0.45).normalize();
-    const targetSunA = !isOverworldDiurnal ? 0.85 : isNightHour ? 0.0 : isDawnHour || isDuskHour ? 0.72 : 1.0;
-    const targetMoonA = !isOverworldDiurnal ? 0.0 : isNightHour ? 0.95 : isDuskHour ? 0.55 : isDawnHour ? 0.32 : 0.0;
-    const targetStarA = !isOverworldDiurnal ? 0.15 : isNightHour ? 0.95 : isDuskHour || isDawnHour ? 0.42 : 0.0;
+    const targetSunA = !isOverworldDiurnal ? 0.85 : Math.max(0, Math.min(1, 1 - nightWeight * 1.05));
+    const targetMoonA = !isOverworldDiurnal ? 0.0 : Math.max(0, Math.min(0.95, nightWeight * 0.95 + duskWeight * 0.35 + dawnWeight * 0.22));
+    const targetStarA = !isOverworldDiurnal ? 0.15 : Math.max(0, Math.min(0.95, nightWeight * 0.95 + (duskWeight + dawnWeight) * 0.28));
     this.skyDomeMat.uniforms.uSunAlpha.value += (targetSunA - this.skyDomeMat.uniforms.uSunAlpha.value) * damp;
     this.skyDomeMat.uniforms.uMoonAlpha.value += (targetMoonA - this.skyDomeMat.uniforms.uMoonAlpha.value) * damp;
     this.skyDomeMat.uniforms.uStarAlpha.value += (targetStarA - this.skyDomeMat.uniforms.uStarAlpha.value) * damp;
 
     if (this.scene.fog instanceof THREE.FogExp2) {
       _c2.set(fogTargetHex);
-      if (diurnalHex) {
-        _c3.set(diurnalHex);
-        _c2.lerp(_c3, isNightHour ? 0.78 : 0.38);
+      if (isOverworldDiurnal) {
+        _c2.lerp(_c3.set('#09112A'), nightWeight * 0.78);
+        _c2.lerp(_c3.set('#FDBA74'), dawnWeight * 0.34);
+        _c2.lerp(_c3.set('#FB7185'), duskWeight * 0.34);
       }
       this.scene.fog.color.lerp(_c2, damp);
       const targetDensity =
@@ -2390,15 +2437,13 @@ export class WebGLRenderer3D {
 
     // Key Sun Light + Tight Moving Shadow Frustum centered near focus target
     const sunArc = isOverworldDiurnal
-      ? isNightHour
-        ? 0.36
-        : Math.max(0.46, Math.min(1.15, 0.72 + Math.sin(sunTheta) * 0.42))
+      ? Math.max(0.36, Math.min(1.15, 0.72 + rawSunSin * 0.42)) * (1 - nightWeight * 0.5)
       : 1.0;
 
     _c1.set(preset.keyColor);
-    if (diurnalHex) {
-      _c3.set(isNightHour ? '#7DD3FC' : isDawnHour || isDuskHour ? '#FDBA74' : '#FFFBEB');
-      _c1.lerp(_c3, isNightHour ? 0.62 : 0.45);
+    if (isOverworldDiurnal) {
+      _c3.set('#FFFBEB').lerp(_c2.set('#FDBA74'), Math.min(1, dawnWeight + duskWeight)).lerp(_c2.set('#7DD3FC'), nightWeight);
+      _c1.lerp(_c3, 0.42 + nightWeight * 0.24);
     }
     if (payload.isOverworld && payload.biomeSkyTint) {
       _c3.set(payload.biomeSkyTint);
@@ -2410,9 +2455,9 @@ export class WebGLRenderer3D {
 
     // Hemisphere Light
     _c1.set(preset.hemiSky);
-    if (diurnalHex) {
-      _c3.set(diurnalHex);
-      _c1.lerp(_c3, isNightHour ? 0.6 : 0.38);
+    if (isOverworldDiurnal) {
+      _c3.set('#7DD3FC').lerp(_c2.set('#FDBA74'), Math.min(1, dawnWeight + duskWeight)).lerp(_c2.set('#09112A'), nightWeight);
+      _c1.lerp(_c3, 0.36 + nightWeight * 0.26);
     }
     if (payload.isOverworld && payload.biomeSkyTint) {
       _c3.set(payload.biomeSkyTint);
@@ -2421,17 +2466,17 @@ export class WebGLRenderer3D {
     this.hemiLight.color.lerp(_c1, damp);
     _c2.set(preset.hemiGround);
     this.hemiLight.groundColor.lerp(_c2, damp);
-    const hemiNightScale = isOverworldDiurnal && isNightHour ? 0.56 : 0.72 + sunArc * 0.28;
+    const hemiNightScale = isOverworldDiurnal ? Math.max(0.54, 0.72 + rawSunSin * 0.28 - nightWeight * 0.22) : 1.0;
     this.hemiLight.intensity +=
       (preset.hemiIntensity * qualBoost * hemiNightScale - this.hemiLight.intensity) * damp;
 
     // Rim Light
-    _c1.set(diurnalHex && isNightHour ? '#38BDF8' : preset.rimColor);
+    _c1.set(preset.rimColor).lerp(_c2.set('#38BDF8'), nightWeight * 0.85);
     this.rimLight.color.lerp(_c1, damp);
     this.rimLight.intensity += (preset.rimIntensity - this.rimLight.intensity) * damp;
 
     const exposureBoost = payload.quality === 'impossible' ? 1.06 : payload.quality === 'mythic' ? 1.02 : 0.98;
-    const diurnalExpScale = isOverworldDiurnal && isNightHour ? 0.86 : 1.0;
+    const diurnalExpScale = isOverworldDiurnal ? 1.0 - nightWeight * 0.08 : 1.0;
     this.renderer.toneMappingExposure +=
       (preset.exposure * exposureBoost * diurnalExpScale - this.renderer.toneMappingExposure) * damp;
 
@@ -2439,8 +2484,17 @@ export class WebGLRenderer3D {
     const fx = p1 ? p1.x : 0;
     const fz = p1 ? p1.z : 0;
     this.keyLight.target.position.set(fx, 0, fz);
-    this.keyLight.position.set(fx + preset.sunDir[0], preset.sunDir[1], fz + preset.sunDir[2]);
-    this.rimLight.position.set(fx - preset.sunDir[0] * 0.8, 18, fz - preset.sunDir[2] * 0.8);
+    if (isOverworldDiurnal) {
+      const arcRadius = 38;
+      const sunOx = Math.cos(sunTheta) * arcRadius;
+      const sunOy = 16 + Math.max(0.15, Math.abs(rawSunSin)) * 28;
+      const sunOz = Math.sin(sunTheta + 0.5) * 16;
+      this.keyLight.position.set(fx + sunOx, sunOy, fz + sunOz);
+      this.rimLight.position.set(fx - sunOx * 0.7, 19, fz - sunOz * 0.7);
+    } else {
+      this.keyLight.position.set(fx + preset.sunDir[0], preset.sunDir[1], fz + preset.sunDir[2]);
+      this.rimLight.position.set(fx - preset.sunDir[0] * 0.8, 18, fz - preset.sunDir[2] * 0.8);
+    }
 
     const highFx =
       !this.isSoftwareGl &&
@@ -2450,9 +2504,13 @@ export class WebGLRenderer3D {
         payload.quality === 'impossible');
     if (highFx && p1) {
       this.fillLight.position.set(fx, p1.y + 2.5, fz);
-      _c1.set(p1.overdriveActive ? '#F59E0B' : p1.avatar.accentColor || preset.rimColor);
+      _c1.set(p1.overdriveActive ? '#F59E0B' : nightWeight > 0.4 ? '#60A5FA' : p1.avatar.accentColor || preset.rimColor);
       this.fillLight.color.lerp(_c1, damp);
-      const targetFill = p1.overdriveActive ? 2.4 : payload.quality === 'impossible' ? 1.55 : 1.1;
+      const targetFill = p1.overdriveActive
+        ? 2.4
+        : payload.quality === 'impossible'
+          ? 1.55 + nightWeight * 0.45
+          : 1.1 + nightWeight * 0.35;
       this.fillLight.intensity += (targetFill - this.fillLight.intensity) * damp;
     } else {
       this.fillLight.intensity = 0;
@@ -2659,6 +2717,13 @@ export class WebGLRenderer3D {
       }
 
       rig.backAnchor.rotation.x = Math.sin(payload.time * 4.5) * 0.08 + (f.animState === 'run' ? 0.25 : 0);
+      const hideSheathed =
+        Boolean(f.weaponSheathed) &&
+        f.animState !== 'attack' &&
+        f.animState !== 'heavy' &&
+        f.animState !== 'power';
+      rig.weaponGroup.visible = !hideSheathed;
+      if (rig.offhandGroup) rig.offhandGroup.visible = !hideSheathed;
       rig.shieldSphere.visible = f.shieldActive;
       if (f.shieldActive) rig.shieldSphere.rotation.y = payload.time * 1.4;
 
@@ -2825,13 +2890,37 @@ export class WebGLRenderer3D {
         rig = { root: grp, body, halo };
         this.dynamicNpcRigs.set(npc.id, rig);
       }
-      const isMoving = 'isMoving' in npc && Boolean(npc.isMoving);
+      const isDead = 'dead' in npc && Boolean(npc.dead);
+      const isHostile = 'isHostile' in npc && Boolean(npc.isHostile);
+      const hitFlash = 'hitFlash' in npc && typeof npc.hitFlash === 'number' ? npc.hitFlash : 0;
+      const isMoving = !isDead && 'isMoving' in npc && Boolean(npc.isMoving);
       const walkPhase =
         'walkPhase' in npc && typeof npc.walkPhase === 'number' ? npc.walkPhase : 0;
-      const bounce = isMoving ? Math.abs(Math.sin(walkPhase * (npc.role === 'child' ? 11 : 8))) * 0.08 : Math.sin(payload.time * 2 + npc.x) * 0.025;
-      rig.root.position.set(npc.x, bounce, npc.z);
-      rig.root.rotation.y = npc.yaw;
-      rig.halo.rotation.z = payload.time * 1.4;
+      if (isDead) {
+        rig.root.position.set(npc.x, 0.28, npc.z);
+        rig.root.rotation.set(Math.PI / 2, npc.yaw, 0);
+        rig.halo.visible = false;
+      } else {
+        const bounce = isMoving ? Math.abs(Math.sin(walkPhase * (npc.role === 'child' ? 11 : 8))) * 0.08 : Math.sin(payload.time * 2 + npc.x) * 0.025;
+        rig.root.position.set(npc.x, bounce, npc.z);
+        rig.root.rotation.set(0, npc.yaw, 0);
+        rig.halo.visible = true;
+        rig.halo.rotation.z = payload.time * (isHostile ? 4.5 : 1.4);
+        const haloMat = rig.halo.material as THREE.MeshBasicMaterial;
+        haloMat.color.set(isHostile ? '#EF4444' : npc.role === 'gatekeeper' ? '#E6B85C' : npc.accentColor || '#38BDF8');
+        rig.halo.scale.setScalar(isHostile ? 1.25 + Math.sin(payload.time * 8) * 0.14 : 1);
+      }
+      const bMat = rig.body.material as THREE.MeshStandardMaterial;
+      if (hitFlash > 0) {
+        bMat.emissive.set('#FFFFFF');
+        bMat.emissiveIntensity = hitFlash * 0.85;
+      } else if (isHostile) {
+        bMat.emissive.set('#DC2626');
+        bMat.emissiveIntensity = 0.28;
+      } else {
+        bMat.emissive.setHex(0x000000);
+        bMat.emissiveIntensity = 0;
+      }
     }
     for (const [id, rig] of this.dynamicNpcRigs.entries()) {
       if (!activeNpcs.has(id)) {
@@ -3200,19 +3289,24 @@ export class WebGLRenderer3D {
       const ratio = Math.max(0, Math.min(1, m.hp / Math.max(1, m.maxHp)));
       ctx.fillStyle = m.isBoss ? '#F59E0B' : '#F43F5E';
       ctx.fillRect(sx - bw / 2 + 1, sy - 4, (bw - 2) * ratio, 4);
-      const lv = m.level || Math.max(1, def?.tier || 1);
-      const labelColor = m.isBoss ? '#FDE047' : lv <= 4 ? '#A7F3D0' : '#F8FAFC';
-      ctx.font = m.isBoss ? 'bold 12px Tajawal, sans-serif' : 'bold 10.5px Tajawal, sans-serif';
-      const labelText = m.isBoss ? `★ [Lv.${lv}] ${m.name}` : `[Lv.${lv}] ${m.name}`;
-      drawClampedLabel(sx, sy - 10, labelText, labelColor, 2);
+      if (payload.eyeOfTruthActive || m.hp < m.maxHp || m.isBoss || m.hitFlash > 0) {
+        const lv = m.level || Math.max(1, def?.tier || 1);
+        const labelColor = m.isBoss ? '#FDE047' : lv <= 4 ? '#A7F3D0' : '#F8FAFC';
+        ctx.font = m.isBoss ? 'bold 12px Tajawal, sans-serif' : 'bold 10.5px Tajawal, sans-serif';
+        const labelText = m.isBoss ? `★ [Lv.${lv}] ${m.name}` : `[Lv.${lv}] ${m.name}`;
+        drawClampedLabel(sx, sy - 10, labelText, labelColor, 2);
+      }
     }
 
     const p1Pos = payload.fighters.find((f) => f.team === 'player1');
     const labelNpcs = payload.dynamicNpcs || payload.arena.worldNpcs;
-    if (payload.showFloorLabels && labelNpcs) {
+    if (payload.arena.isOverworld && labelNpcs) {
+      const knownNpcSet = new Set(payload.knownNpcIds || []);
       ctx.font = 'bold 11px Tajawal, sans-serif';
       const nearbyNpcs: { npc: (typeof labelNpcs)[number]; dist: number }[] = [];
       for (const npc of labelNpcs) {
+        if ('dead' in npc && npc.dead) continue;
+        if (!payload.eyeOfTruthActive && !knownNpcSet.has(npc.id)) continue;
         const dist = p1Pos ? Math.hypot(npc.x - p1Pos.x, npc.z - p1Pos.z) : 0;
         const isAmbientCitizen =
           npc.role === 'villager' ||
@@ -3221,14 +3315,14 @@ export class WebGLRenderer3D {
           npc.role === 'merchant' ||
           npc.role === 'guard';
         const hasJobs = Boolean(npc.jobIds && npc.jobIds.length > 0);
-        const limit = isAmbientCitizen && !hasJobs ? 22 : 28;
+        const limit = isAmbientCitizen && !hasJobs ? 15 : 23;
         if (p1Pos && dist > limit) continue;
         nearbyNpcs.push({ npc, dist });
       }
       nearbyNpcs.sort((a, b) => a.dist - b.dist);
       let drawnNpcCount = 0;
       for (const { npc } of nearbyNpcs) {
-        if (drawnNpcCount >= 7) break;
+        if (drawnNpcCount >= 5) break;
         const pt = this.projectToScreen(npc.x, 2.35, npc.z, w, h);
         if (!pt) continue;
         const rankTag = npc.rankGrade ? `[${npc.rankGrade}] ` : '';
@@ -3238,7 +3332,7 @@ export class WebGLRenderer3D {
       }
     }
 
-    if (payload.showFloorLabels && payload.arena.worldPortals) {
+    if (payload.eyeOfTruthActive && payload.arena.worldPortals) {
       ctx.font = 'bold 12px Tajawal, sans-serif';
       for (const wp of payload.arena.worldPortals) {
         if (p1Pos && Math.hypot(wp.x - p1Pos.x, wp.z - p1Pos.z) > 36) continue;
@@ -3248,7 +3342,7 @@ export class WebGLRenderer3D {
       }
     }
 
-    if (payload.showFloorLabels && payload.arena.sceneryProps) {
+    if (payload.eyeOfTruthActive && payload.arena.sceneryProps) {
       ctx.font = 'bold 12px Tajawal, sans-serif';
       for (const sp of payload.arena.sceneryProps) {
         if (sp.kind === 'dungeon_gate') {
@@ -3267,7 +3361,7 @@ export class WebGLRenderer3D {
       }
     }
 
-    if (payload.showFloorLabels && payload.arena.isOverworld) {
+    if (payload.eyeOfTruthActive && payload.arena.isOverworld) {
       ctx.font = 'bold 12px Tajawal, sans-serif';
       const claimedSet = new Set(payload.claimedTemples || []);
       for (const temple of WORLD_TEMPLES) {
@@ -3282,6 +3376,12 @@ export class WebGLRenderer3D {
           claimed ? '#94A3B8' : temple.accentColor,
           2
         );
+      }
+      for (const rep of WORLD_REPLICATORS) {
+        if (p1Pos && Math.hypot(rep.x - p1Pos.x, rep.z - p1Pos.z) > 36) continue;
+        const pt = this.projectToScreen(rep.x, 3.6, rep.z, w, h);
+        if (!pt) continue;
+        drawClampedLabel(pt[0], pt[1], `⚗️ ${rep.nameAr} [G]`, rep.color, 2);
       }
     }
 
@@ -3807,6 +3907,7 @@ function buildUnifiedFighterRig(
   weaponGroup.position.set(0, -0.24 * h, 0.02);
   rightArmBuilt.elbowGrp.add(weaponGroup);
 
+  let offhandGroup: THREE.Group | undefined;
   if (
     av.weaponId === 'bastion_mace' ||
     av.weaponId === 'aegis_greatshield' ||
@@ -3814,7 +3915,7 @@ function buildUnifiedFighterRig(
     av.weaponId === 'shadow_daggers' ||
     av.weaponId === 'chrono_twinblades'
   ) {
-    const offhandGroup = buildWeaponGroupShared(av.weaponId, av.accentColor, true, weaponLevel);
+    offhandGroup = buildWeaponGroupShared(av.weaponId, av.accentColor, true, weaponLevel);
     offhandGroup.scale.setScalar(weapMul);
     offhandGroup.position.set(0, -0.24 * h, 0.02);
     leftArmBuilt.elbowGrp.add(offhandGroup);
@@ -3901,6 +4002,8 @@ function buildUnifiedFighterRig(
     leftElbow: leftArmBuilt.elbowGrp,
     rightElbow: rightArmBuilt.elbowGrp,
     backAnchor,
+    weaponGroup,
+    offhandGroup,
     shadowDisc,
     auraRing,
     shieldSphere,

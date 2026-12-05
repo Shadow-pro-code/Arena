@@ -189,7 +189,7 @@ export function generateCityNpcs(city: AtlasCityDef): WorldNpcDef[] {
             ? 'woman'
             : slot.role === 'child'
               ? 'child'
-              : slot.role === 'merchant' || slot.role === 'caravan' || slot.role === 'alchemist'
+              : slot.role === 'merchant' || slot.role === 'caravan'
                 ? 'merchant'
                 : slot.role === 'guild_master'
                   ? 'guild_master'
@@ -197,7 +197,12 @@ export function generateCityNpcs(city: AtlasCityDef): WorldNpcDef[] {
                     ? 'dungeoneer'
                     : 'villager';
     const titlePool = names.titles[titleCat] || names.titles.villager;
-    const baseTitle = titlePool[(cityNum + i) % titlePool.length];
+    const baseTitle =
+      slot.role === 'blacksmith'
+        ? `حدّاد ${city.nameAr}`
+        : slot.role === 'alchemist'
+          ? `خيميائية ${city.nameAr}`
+          : titlePool[(cityNum + i) % titlePool.length];
 
     // Keep Haven Sanctuary's central core clear; place extra Haven NPCs along outer gates & bazaar
     const scaleRadius = city.id === 'haven_sanctuary' ? 1.85 : Math.max(0.75, city.safeRadius / 34);
@@ -215,23 +220,34 @@ export function generateCityNpcs(city: AtlasCityDef): WorldNpcDef[] {
               ? robes.child
               : slot.role === 'merchant' || slot.role === 'caravan'
                 ? robes.merchant
-                : slot.role === 'dungeoneer' || slot.role === 'guild_master'
-                  ? robes.adventurer
-                  : robes.citizen;
+                : slot.role === 'blacksmith'
+                  ? '#44403C'
+                  : slot.role === 'alchemist'
+                    ? '#065F46'
+                    : slot.role === 'dungeoneer' || slot.role === 'guild_master'
+                      ? robes.adventurer
+                      : robes.citizen;
 
     const lines = [
-      `أهلاً بك في ${city.nameAr} (${realmMeta.nameAr})! الحياة هنا مزدهرة رغم تهديدات الوحوش خارج الأسوار.`,
-      slot.role === 'gatekeeper'
-        ? `أنا حارس بوابة الانتقال في ${city.nameAr}؛ العبور الإقليمي يتطلب رسوماً ذهبية ما لم تحمل لفيفة انتقال محدد إمبراطورية.`
-        : slot.role === 'guard'
-          ? `نحن حراس ${city.nameAr} نرصد أي وحش يقترب من البوابات على مدار الساعة لحماية العائلات والقوافل.`
-          : slot.role === 'child'
-            ? `نحن نلعب في ساحة ${city.nameAr} نهاراً ونعود لبيوتنا قبل الغروب! هل زرت سوق اللفائف اليوم؟`
-            : slot.role === 'woman'
-              ? `سوق ${city.nameAr} عامر بالبضائع والأعشاب ولفائف الانتقال الآني طوال النهار.`
-              : slot.role === 'dungeoneer'
-                ? `تنتشر في البراري المحيطة بـ${city.nameAr} أصناف نادرة من موسوعة الـ1000 كائن — راجع رتبة التهديد قبل الهجوم!`
-                : `أسواق ${city.nameAr} تستقبل المغامرين من الرتبة E حتى SS وتبيع اللفائف والجرعات وتشترى الخامات.`,
+      slot.role === 'blacksmith'
+        ? `نار المطرقة في ${city.nameAr} لا تنطفئ! أستطيع ترقية سلاحك وشحنه بالخام والبلور ليرتفع ضرره فوراً.`
+        : slot.role === 'alchemist'
+          ? `أحضِر الأعشاب والبلورات إلى مرجل ${city.nameAr} لأقطّر لك جرعات الشفاء والطاقة وإكسير الروح.`
+          : slot.role === 'guild_master'
+            ? `ديوان نقابة ${city.nameAr} يصرف شارات البطولة، العقود الرسمية، ورفع الحظر عن المدن لمن يلتزم بالقانون.`
+            : slot.role === 'gatekeeper'
+              ? `أنا قيّم بوابة ${city.nameAr}؛ أمنحك عبوراً فورياً إلى الملاذ أو العواصم المفتوحة برسوم عبور أو بلفافة إمبراطورية.`
+              : slot.role === 'guard'
+                ? `حرس ${city.nameAr} يراقبون الأسوار والأسلحة المشهرة! أغمد سلاحك داخل المدينة حتى لا يتأهب الحراس.`
+                : slot.role === 'child'
+                  ? `نلعب في ساحة ${city.nameAr} نهاراً ونستمع لحكايات الكنوز المخفية خلف التلال عند الغروب!`
+                  : slot.role === 'woman'
+                    ? `أهالي ${city.nameAr} يعرفون مواسم السماء وتقلبات الطرق؛ استرح قرب نافورتنا وسأهديك بركة عافية.`
+                    : slot.role === 'dungeoneer'
+                      ? `من أروقة ${city.nameAr} أزوّد المغامرين بأختام السراديب وخرائط الوحوش المحيطة بهذا الإقليم.`
+                      : slot.role === 'merchant' || slot.role === 'caravan'
+                        ? `قوافل ${city.nameAr} (${realmMeta.nameAr}) تشتري خاماتك وأعشابك وتبيع اللفائف والمؤن النادرة.`
+                        : `أهلاً بك في ${city.nameAr}! نتبادل أخبار القارة والتوقيت السماوي في هذا الحي الهادئ.`,
     ];
 
     list.push({
@@ -240,19 +256,25 @@ export function generateCityNpcs(city: AtlasCityDef): WorldNpcDef[] {
       title: `${baseTitle} · ${city.nameAr}`,
       role: slot.role,
       serviceLabel:
-        slot.role === 'gatekeeper'
-          ? `حراسة بوابة ${city.nameAr}`
-          : slot.role === 'guard'
-            ? `حراسة ${city.nameAr}`
-            : slot.role === 'merchant'
-              ? `سوق وبازار ${city.nameAr}`
-              : slot.role === 'woman'
-                ? `حياة وأسواق ${city.nameAr}`
-                : slot.role === 'child'
-                  ? `ساحة أطفال ${city.nameAr}`
-                  : slot.role === 'dungeoneer'
-                    ? 'أخبار المغامرين والصيد'
-                    : `أخبار ${city.nameAr} + بركة شفاء`,
+        slot.role === 'blacksmith'
+          ? `سندان حدادة وترقية أسلحة`
+          : slot.role === 'alchemist'
+            ? `تقطير جرعات وخيمياء`
+            : slot.role === 'guild_master'
+              ? `ديوان النقابة والعفو`
+              : slot.role === 'gatekeeper'
+                ? `بوابة السفر والانتقال`
+                : slot.role === 'guard'
+                  ? `حراسة وأمن ${city.nameAr}`
+                  : slot.role === 'merchant' || slot.role === 'caravan'
+                    ? `بازار القوافل والمؤن`
+                    : slot.role === 'woman'
+                      ? `شائعات وأخبار المدينة`
+                      : slot.role === 'child'
+                        ? `أسرار الساحة والكنوز`
+                        : slot.role === 'dungeoneer'
+                          ? `أختام ومهام السراديب`
+                          : `حكيم وإرشاد محلي`,
       x: nx,
       z: nz,
       yaw: Math.atan2(-slot.ox, -slot.oz),

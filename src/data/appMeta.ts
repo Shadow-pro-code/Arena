@@ -2,9 +2,9 @@ import type { AppLanguage } from '../types/game';
 
 /**
  * Release Version Convention:
- * - Increment on every subsequent public build/release (e.g., V0.008 -> V0.0081 -> V0.0082).
+ * - Increment on every subsequent public build/release (e.g., V0.008 -> V0.0081 -> V0.0082 -> V0.0083).
  */
-export const APP_VERSION = 'V0.0082';
+export const APP_VERSION = 'V0.0083';
 export const APP_VERSION_STEP = 0.0001;
 
 export interface AppAboutInfo {
@@ -31,7 +31,7 @@ export function getAppAboutInfo(lang: AppLanguage): AppAboutInfo {
         'Zone-Aware Death Rules & Dual 3D Engine: Safe cities (0% loss), Trial Dungeons (awaken), Wilds (half-core), WebGL + Canvas2D.',
       ],
       controlsTip:
-        'Desktop: WASD/Arrows move · LMB/J Attack · RMB/E Heavy · Space Jump · Shift Dodge · Q/R/Z/X Skills · [5] Switch Stance · O Eye of Truth · P Mana Breathing · M Map.',
+        'Desktop: WASD/Arrows move · LMB/J Attack · RMB/E Heavy · Space Jump · Shift Dodge · Q/R/Z/X Skills · L Sheathe · O Eye of Truth · P Mana Breathing · M Map.',
     };
   }
 
@@ -48,6 +48,6 @@ export function getAppAboutInfo(lang: AppLanguage): AppAboutInfo {
       'قانون الموت المرن ومحرك ثنائي: القرى الآمنة (0% خسارة)، دنجونز عهد البعث، البراري (تنصيف النقاط)، وWebGL + Canvas2D.',
     ],
     controlsTip:
-      'الحاسوب: WASD/الأسهم للحركة · الأيسر/J هجوم · الأيمن/E ثقيلة · Space قفز · Shift مراوغة · [5] مغير وضعية الحركة · O عين الحقيقة · P تنفس المانا · M الخريطة.',
+      'الحاسوب: WASD/الأسهم للحركة · الأيسر/J هجوم · الأيمن/E ثقيلة · Space قفز · Shift مراوغة · L إخفاء السلاح · O عين الحقيقة · P تنفس المانا · M الخريطة.',
   };
 }

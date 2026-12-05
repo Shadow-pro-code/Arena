@@ -24,8 +24,8 @@
     --sys-ambient-b: rgba(230, 184, 92, 0.07);
 
     /* Fluid Adaptive UI Engine Tokens */
-    --ui-shell-max: 1320px;
-    --ui-pad-x: clamp(0.875rem, 2.5vw, 2rem);
+    --ui-shell-max: clamp(1320px, 90vw, 1680px);
+    --ui-pad-x: clamp(0.875rem, 2.5vw, 2.5rem);
     --ui-pad-y: clamp(0.875rem, 2vh, 1.75rem);
     --ui-section-gap: clamp(1rem, 2.2vw, 1.5rem);
     --safe-top: env(safe-area-inset-top, 0px);
@@ -274,8 +274,10 @@ input[type="range"].forge-slider::-webkit-slider-thumb:hover {
     display: none;
   }
   .landscape-phone-nav-link {
+    height: 2.75rem !important;
     font-size: 0.72rem !important;
     padding-block: 0.25rem !important;
+    padding-inline: 0.5rem !important;
   }
   .top-nav-active-bar {
     bottom: 0 !important;
@@ -362,6 +364,53 @@ input[type="range"].forge-slider::-webkit-slider-thumb:hover {
 /* Identical compact rules when CSS-rotated landscape is active inside portrait browsers */
 [data-landscape-compact="true"] .ui-shell-container {
   padding-block: 0.45rem !important;
+}
+[data-landscape-compact="true"] .ui-hero-title {
+  font-size: clamp(1.1rem, 2.2vw, 1.55rem) !important;
+}
+[data-landscape-compact="true"] .landscape-phone-header-inner {
+  height: 2.75rem !important;
+  padding-top: 0.15rem !important;
+  padding-bottom: 0.15rem !important;
+  gap: 0.5rem !important;
+}
+[data-landscape-compact="true"] .landscape-hide-brand-text,
+[data-landscape-compact="true"] .landscape-hide-util {
+  display: none !important;
+}
+[data-landscape-compact="true"] .landscape-phone-inline-nav {
+  display: flex !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  overflow-x: auto !important;
+  scrollbar-width: none !important;
+  justify-content: safe center !important;
+  padding-inline: 0.25rem !important;
+  gap: 0.5rem !important;
+}
+[data-landscape-compact="true"] .landscape-phone-inline-nav::-webkit-scrollbar {
+  display: none;
+}
+[data-landscape-compact="true"] .landscape-phone-nav-link {
+  height: 2.75rem !important;
+  font-size: 0.72rem !important;
+  padding-block: 0.25rem !important;
+  padding-inline: 0.5rem !important;
+}
+[data-landscape-compact="true"] .top-nav-active-bar {
+  bottom: 0 !important;
+}
+[data-landscape-compact="true"] .landscape-label-full {
+  display: none !important;
+}
+[data-landscape-compact="true"] .landscape-label-short {
+  display: inline !important;
+}
+[data-landscape-compact="true"] .landscape-phone-hide-bottom {
+  display: none !important;
+}
+[data-landscape-compact="true"] .landscape-phone-root {
+  padding-bottom: 0 !important;
 }
 [data-landscape-compact="true"] .landscape-phone-story-banner {
   height: 5rem !important;

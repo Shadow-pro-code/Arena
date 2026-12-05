@@ -439,6 +439,23 @@ function sanitizeStoredProfile(raw: unknown): Record<string, unknown> | null {
     dungeonKeys: clamp(Math.round(finiteOr(src.dungeonKeys, 1)), 0, 99),
     sharpeningStones: clamp(Math.round(finiteOr(src.sharpeningStones, 0)), 0, 250),
     unspentStatPoints: clamp(Math.round(finiteOr(src.unspentStatPoints, 0)), 0, 400),
+    weaponSheathed: Boolean(src.weaponSheathed),
+    localJsonImported: Boolean(src.localJsonImported),
+    bannedCities: Array.isArray(src.bannedCities)
+      ? src.bannedCities.filter((id): id is string => typeof id === 'string').slice(0, 64)
+      : [],
+    cityCrimeBounties:
+      src.cityCrimeBounties && typeof src.cityCrimeBounties === 'object' && !Array.isArray(src.cityCrimeBounties)
+        ? src.cityCrimeBounties
+        : {},
+    weaponInfusions:
+      src.weaponInfusions && typeof src.weaponInfusions === 'object' && !Array.isArray(src.weaponInfusions)
+        ? src.weaponInfusions
+        : {},
+    weaponFusions:
+      src.weaponFusions && typeof src.weaponFusions === 'object' && !Array.isArray(src.weaponFusions)
+        ? src.weaponFusions
+        : {},
   };
 }
 
@@ -790,6 +807,8 @@ async function startServer() {
       activeRooms: getRoomSummaries().length,
       activeDimensions: dimensions.size,
       uptimeSec: Math.round(process.uptime()),
+      serverDateKey: new Date().toISOString().slice(0, 10),
+      serverTimestamp: Date.now(),
       mode: IS_PRODUCTION ? 'production' : 'development',
     });
   });
@@ -923,6 +942,7 @@ async function startServer() {
     res.json({
       account: toPublicAccount(verified.account),
       profile: verified.account.profile,
+      serverDateKey: new Date().toISOString().slice(0, 10),
     });
   });
 
@@ -1007,8 +1027,15 @@ async function startServer() {
       wins?: unknown;
       weaponId?: unknown;
       rankTitle?: unknown;
+      localJsonImported?: unknown;
     };
     const acc = verified.account;
+    if (acc.profile?.localJsonImported === true || body.localJsonImported === true) {
+      res.status(403).json({
+        error: 'لا يمكن رفع نتائج ملف حفظ مستورد محلياً (JSON) إلى لوحة الصدارة المصنّفة.',
+      });
+      return;
+    }
     const requestedRating = typeof body.rating === 'number' && Number.isFinite(body.rating) ? body.rating : acc.rating;
     const requestedWins = typeof body.wins === 'number' && Number.isFinite(body.wins) ? body.wins : acc.wins;
 

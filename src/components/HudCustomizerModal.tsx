@@ -24,6 +24,7 @@ import {
 import type {
   AppLanguage,
   CameraViewMode,
+  DesktopLayoutPreset,
   DeviceMode,
   DisplaySettings,
   GraphicsQuality,
@@ -34,12 +35,18 @@ import type {
   ParticleDensity,
   RenderEngineMode,
   SystemTheme,
+  TacticalQuickActionId,
 } from '../types/game';
 import {
   DEFAULT_HUD_CONFIG,
+  DEFAULT_PINNED_TACTICAL_ACTIONS,
+  DESKTOP_LAYOUT_OPTIONS,
+  HUD_PRESET_OPTIONS,
   KEY_ACTION_LABELS,
   QUALITY_LEVELS,
   RENDER_ENGINE_OPTIONS,
+  TACTICAL_ACTION_CATALOG,
+  applyHudPresetConfig,
   formatKeyCodeLabel,
 } from '../data/controlDefaults';
 import { APP_VERSION, getAppAboutInfo } from '../data/appMeta';
@@ -140,9 +147,10 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
   const [previewOrientation, setPreviewOrientation] = useState<'landscape' | 'portrait'>(
     landscapeLocked ? 'landscape' : 'portrait'
   );
+  const [previewSelectedZone, setPreviewSelectedZone] = useState<'joystick' | 'skills' | 'actions'>('skills');
   const [logoImgFailed, setLogoImgFailed] = useState(false);
   const previewDragRef = useRef<{
-    target: 'joystick' | 'actions' | null;
+    target: 'joystick' | 'skills' | 'actions' | null;
     startX: number;
     startY: number;
     origX: number;
@@ -168,7 +176,12 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
         mobileButtonsScale: 0.9,
         joystickScale: 0.9,
         skillsScale: 0.88,
+        attackScale: 0.94,
+        touchButtonsGap: 4,
         actionPadLayout: 'rows',
+        joystickOffset: { x: 0, y: 0 },
+        skillsOffset: { x: 0, y: 0 },
+        actionsOffset: { x: 0, y: 0 },
       });
     } else if (preset === 'spread') {
       patchHud({
@@ -176,7 +189,12 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
         mobileButtonsScale: 1.05,
         joystickScale: 1.05,
         skillsScale: 1.04,
+        attackScale: 1.06,
+        touchButtonsGap: 8,
         actionPadLayout: 'rows',
+        joystickOffset: { x: 0, y: 0 },
+        skillsOffset: { x: 0, y: 0 },
+        actionsOffset: { x: 0, y: 0 },
       });
     } else if (preset === 'moba_arc') {
       patchHud({
@@ -184,7 +202,12 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
         mobileButtonsScale: 1.0,
         joystickScale: 1.02,
         skillsScale: 0.98,
+        attackScale: 1.08,
+        touchButtonsGap: 7,
         actionPadLayout: 'arc',
+        joystickOffset: { x: 0, y: 0 },
+        skillsOffset: { x: 0, y: 0 },
+        actionsOffset: { x: 0, y: 0 },
       });
     } else if (preset === 'ergonomic') {
       patchHud({
@@ -192,9 +215,27 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
         mobileButtonsScale: 1.04,
         joystickScale: 1.08,
         skillsScale: 0.96,
+        attackScale: 1.06,
+        touchButtonsGap: 7,
         actionPadLayout: 'arc',
         joystickOffset: { x: 0, y: -12 },
+        skillsOffset: { x: 0, y: -6 },
         actionsOffset: { x: 0, y: -12 },
+      });
+    } else if (preset === 'claw_4finger') {
+      patchHud({
+        mobilePreset: 'claw_4finger',
+        mobileButtonsScale: 0.96,
+        joystickScale: 0.96,
+        skillsScale: 0.94,
+        attackScale: 1.0,
+        touchButtonsGap: 6,
+        actionPadLayout: 'arc',
+        joystickOffset: { x: 0, y: -16 },
+        skillsOffset: { x: 0, y: -28 },
+        actionsOffset: { x: 0, y: -16 },
+        mobileShowQuickPotions: true,
+        hapticFeedback: true,
       });
     } else {
       patchHud({
@@ -202,7 +243,12 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
         mobileButtonsScale: 1.0,
         joystickScale: 1.0,
         skillsScale: 1.0,
+        attackScale: 1.0,
+        touchButtonsGap: 6,
         actionPadLayout: 'rows',
+        joystickOffset: { x: 0, y: 0 },
+        skillsOffset: { x: 0, y: 0 },
+        actionsOffset: { x: 0, y: 0 },
       });
     }
   };
@@ -258,13 +304,29 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
 
   const widgetLabels: { key: keyof HudCustomizationConfig['widgets']; ar: string; en: string }[] = [
     { key: 'radar', ar: 'الرادار والخريطة المصغّرة', en: 'Mini Radar & Nearby Pings' },
-    { key: 'mission', ar: 'صندوق المهمة الفورية', en: 'Active Mission Tracker' },
     { key: 'biomeStrip', ar: 'شريط الإقليم والموقع', en: 'Region & Biome Strip' },
+    { key: 'worldClock', ar: 'الساعة واليوم والفصل', en: 'World Clock & Cycle' },
+    { key: 'companionPanel', ar: 'لوحة المرافق المصغرة', en: 'Companion Mini Panel' },
+    { key: 'potionsBar', ar: 'شريط الجرعات السريع', en: 'Quick Potions Strip' },
+    { key: 'stanceBar', ar: 'شريط الوضعيات القتالية الثانوي', en: 'Secondary Stance Strip' },
+    { key: 'mission', ar: 'صندوق المهمة الفورية', en: 'Active Mission Tracker' },
+    { key: 'statusTicker', ar: 'شريط الحالة والتفاعل السفلي', en: 'Bottom Status Ticker' },
+    { key: 'bossBar', ar: 'شريط صحة الزعيم', en: 'Boss Health Bar' },
+    { key: 'floatingDamage', ar: 'أرقام الضرر العائمة', en: 'Floating Damage Numbers' },
     { key: 'fps', ar: 'عداد الإطارات FPS', en: 'FPS Performance Counter' },
     { key: 'controlsHint', ar: 'تلميحات الأزرار', en: 'Controls Shortcut Hints' },
-    { key: 'floatingDamage', ar: 'أرقام الضرر العائمة', en: 'Floating Damage Numbers' },
-    { key: 'bossBar', ar: 'شريط صحة الزعيم', en: 'Boss Health Bar' },
   ];
+
+  const isWidgetEnabled = (key: keyof HudCustomizationConfig['widgets']): boolean => {
+    const val = hudConfig.widgets[key];
+    if (key === 'fps' || key === 'controlsHint' || key === 'stanceBar') {
+      return Boolean(val);
+    }
+    if (key === 'statusTicker') {
+      return val ?? (hudConfig.hudPreset !== 'clean');
+    }
+    return val !== false;
+  };
 
   const particleOptions: { id: ParticleDensity; ar: string; en: string }[] = [
     { id: 'low', ar: 'منخفضة', en: 'Low' },
@@ -762,27 +824,197 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
             </div>
           )}
 
-          {tab === 'hud' && (
+          {tab === 'hud' && (() => {
+            const activePreset = hudConfig.hudPreset ?? 'clean';
+            const activeDesktopPreset: DesktopLayoutPreset =
+              hudConfig.desktopPreset ??
+              (activePreset === 'tactical_pro'
+                ? 'tactical_focus'
+                : activePreset === 'balanced'
+                ? 'classic_corner'
+                : 'minimal_arpg');
+            const cleanHubEnabled = hudConfig.cleanHubMode !== false;
+            const compactCardEnabled = hudConfig.compactPlayerCard ?? (activePreset !== 'tactical_pro');
+            const compactDockEnabled = hudConfig.compactBottomBar ?? (activePreset !== 'tactical_pro');
+            const onboardingHintsEnabled = hudConfig.showOnboardingHints !== false;
+            const textScale = hudConfig.uiTextScale ?? 1;
+            const pinnedList = (
+              hudConfig.pinnedTacticalActions && hudConfig.pinnedTacticalActions.length > 0
+                ? hudConfig.pinnedTacticalActions
+                : DEFAULT_PINNED_TACTICAL_ACTIONS
+            );
+
+            const togglePinnedAction = (actionId: TacticalQuickActionId) => {
+              const exists = pinnedList.includes(actionId);
+              if (exists) {
+                patchHud({
+                  pinnedTacticalActions: pinnedList.filter((id) => id !== actionId),
+                });
+              } else {
+                const next = [...pinnedList, actionId].slice(-4);
+                patchHud({ pinnedTacticalActions: next });
+              }
+            };
+
+            return (
             <div className="space-y-4">
-              <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-black text-white">
-                    {isEn ? 'HUD Scale, Opacity & Zen Mode' : 'حجم وشفافية واجهة القتال'}
-                  </span>
+              {/* Per-Device Customization Switcher */}
+              <div className="isekai-card p-3.5 rounded-xl border border-emerald-400/30 bg-emerald-500/5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  {deviceMode === 'mobile' ? (
+                    <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Monitor className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                  )}
+                  <div>
+                    <div className="text-xs font-black text-white">
+                      {isEn
+                        ? 'Per-Device Independent Profiles (PC & Mobile)'
+                        : 'تخصيص مستقل لكل جهاز (الحاسوب والهاتف)'}
+                    </div>
+                    <div className="text-[11px] text-[#94A3B8]">
+                      {isEn
+                        ? 'Your Desktop HUD deck and Mobile Touch thumb layout are stored independently so each screen feels native.'
+                        : 'إعدادات واجهة الحاسوب وأزرار اللمس للهاتف تُحفظ وتُضبط بشكل مستقل تماماً لتناسب شاشة كل جهاز.'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onChangeDeviceMode?.('desktop')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black whitespace-nowrap cursor-pointer ${
+                      deviceMode === 'desktop'
+                        ? 'bg-[#38BDF8] text-[#06101E]'
+                        : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+                    }`}
+                  >
+                    {isEn ? 'Desktop Profile' : 'ملف الحاسوب'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeDeviceMode?.('mobile');
+                      setTab('mobile');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black whitespace-nowrap cursor-pointer ${
+                      deviceMode === 'mobile'
+                        ? 'bg-emerald-400 text-[#052E16]'
+                        : 'bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+                    }`}
+                  >
+                    {isEn ? 'Mobile Touch Profile' : 'ملف الهاتف واللمس'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Desktop ARPG Combat Layout Selector */}
+              <div className="isekai-card p-4 rounded-xl border border-[#E6B85C]/30 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-black text-[#E6B85C]">
+                      {isEn ? 'Desktop Combat HUD Style' : 'تصميم واجهة القتال على الحاسوب'}
+                    </div>
+                    <div className="text-[11px] text-[#94A3B8]">
+                      {isEn
+                        ? 'Choose between Minimal ARPG (Genshin/WuWa center deck), Balanced Corners, or Full Tactical Focus.'
+                        : 'اختر بين طراز ARPG الحديث النقي في المنتصف أو الزوايا المتوازنة أو التركيز التكتيكي الكامل.'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  {DESKTOP_LAYOUT_OPTIONS.map((opt) => {
+                    const active = activeDesktopPreset === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          patchHud({
+                            desktopPreset: opt.id,
+                            desktopDockAlign: opt.id === 'minimal_arpg' ? 'center' : 'split_corners',
+                          })
+                        }
+                        className={`p-3 rounded-xl border text-start transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#E6B85C] bg-[#E6B85C]/15 text-white shadow-[0_0_20px_rgba(230,184,92,0.12)]'
+                            : 'border-white/10 bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black">{isEn ? opt.en : opt.ar}</span>
+                          {active && <Check className="w-4 h-4 text-[#E6B85C] shrink-0" />}
+                        </div>
+                        <p className="text-[11px] text-[#94A3B8] mt-1 leading-relaxed">
+                          {isEn ? opt.descEn : opt.descAr}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* UI Cleanliness & Layout Presets */}
+              <div className="isekai-card p-4 rounded-xl border border-[#38BDF8]/30 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-black text-[#38BDF8]">
+                      {isEn ? 'UI & HUD Cleanliness Mode' : 'أوضاع تنظيم الواجهة وتقليل التكدس'}
+                    </div>
+                    <div className="text-[11px] text-[#94A3B8]">
+                      {isEn
+                        ? 'Switch instantly between Clean Ergonomic Mode, Balanced, or Full Tactical Pro.'
+                        : 'اختر فوراً بين وضع التحسين المبسّط أو المتوازن أو العرض التكتيكي الكامل.'}
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={onResetHudConfig}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-[#CBD5E1] whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-[#CBD5E1] whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>{isEn ? 'Reset HUD' : 'إعادة ضبط الواجهة'}</span>
+                    <span>{isEn ? 'Reset Defaults' : 'إعادة الضبط الافتراضي'}</span>
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  {HUD_PRESET_OPTIONS.map((opt) => {
+                    const active = activePreset === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeHudConfig(applyHudPresetConfig(hudConfig, opt.id))}
+                        className={`p-3 rounded-xl border text-start transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#38BDF8] bg-[#38BDF8]/15 text-white shadow-[0_0_20px_rgba(56,189,248,0.12)]'
+                            : 'border-white/10 bg-white/5 text-[#CBD5E1] hover:bg-white/10'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black">{isEn ? opt.en : opt.ar}</span>
+                          {active && <Check className="w-4 h-4 text-[#38BDF8] shrink-0" />}
+                        </div>
+                        <p className="text-[11px] text-[#94A3B8] mt-1 leading-relaxed">
+                          {isEn ? opt.descEn : opt.descAr}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Scale, Text Size & Ergonomics */}
+              <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-4">
+                <div className="text-xs font-black text-white">
+                  {isEn ? 'HUD Scale, Font Size & Ergonomic Controls' : 'حجم الواجهة والخط والتحكم المريح'}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <label className="block space-y-1.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-[#CBD5E1]">{isEn ? 'HUD Scale' : 'حجم الواجهة'}</span>
+                      <span className="text-[#CBD5E1]">{isEn ? 'HUD Scale' : 'حجم عناصر القتال'}</span>
                       <span className="font-mono text-[#38BDF8] tabular-nums">
                         {Math.round(hudConfig.hudScale * 100)}%
                       </span>
@@ -800,8 +1032,26 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
 
                   <label className="block space-y-1.5">
                     <div className="flex justify-between text-xs">
+                      <span className="text-[#CBD5E1]">{isEn ? 'UI Text Scale' : 'حجم خط الواجهة'}</span>
+                      <span className="font-mono text-[#A78BFA] tabular-nums">
+                        {Math.round(textScale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.88}
+                      max={1.18}
+                      step={0.02}
+                      value={textScale}
+                      onChange={(e) => patchHud({ uiTextScale: Number(e.target.value) })}
+                      className="w-full accent-[#A78BFA]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <div className="flex justify-between text-xs">
                       <span className="text-[#CBD5E1]">
-                        {isEn ? 'HUD Opacity' : 'شفافية الواجهة'}
+                        {isEn ? 'Console Opacity' : 'شفافية الشريط السفلي'}
                       </span>
                       <span className="font-mono text-[#38BDF8] tabular-nums">
                         {Math.round(hudConfig.hudOpacity * 100)}%
@@ -809,12 +1059,52 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                     </div>
                     <input
                       type="range"
-                      min={0.45}
+                      min={0.4}
                       max={1}
                       step={0.05}
                       value={hudConfig.hudOpacity}
                       onChange={(e) => patchHud({ hudOpacity: Number(e.target.value) })}
                       className="w-full accent-[#38BDF8]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#CBD5E1]">
+                        {isEn ? 'Top HUD Opacity' : 'شفافية الشريط العلوي'}
+                      </span>
+                      <span className="font-mono text-[#38BDF8] tabular-nums">
+                        {Math.round((hudConfig.topHudOpacity ?? hudConfig.hudOpacity) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={1}
+                      step={0.05}
+                      value={hudConfig.topHudOpacity ?? hudConfig.hudOpacity}
+                      onChange={(e) => patchHud({ topHudOpacity: Number(e.target.value) })}
+                      className="w-full accent-[#38BDF8]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#CBD5E1]">
+                        {isEn ? 'Mini Radar Scale' : 'حجم الخريطة المصغرة'}
+                      </span>
+                      <span className="font-mono text-[#34D399] tabular-nums">
+                        {Math.round((hudConfig.radarScale ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.75}
+                      max={1.4}
+                      step={0.05}
+                      value={hudConfig.radarScale ?? 1}
+                      onChange={(e) => patchHud({ radarScale: Number(e.target.value) })}
+                      className="w-full accent-[#34D399]"
                     />
                   </label>
 
@@ -841,11 +1131,62 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                   </label>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => patchHud({ cleanHubMode: !cleanHubEnabled })}
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      cleanHubEnabled
+                        ? 'border-emerald-400/60 bg-emerald-500/12 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      {isEn ? 'Clean Hub & Menu Mode' : 'وضع المركز النظيف (تقليل الأزرار)'}
+                    </span>
+                    <span className="text-xs font-black shrink-0">
+                      {cleanHubEnabled ? (isEn ? 'ON' : 'مفعّل') : isEn ? 'OFF' : 'معطّل'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => patchHud({ compactPlayerCard: !compactCardEnabled })}
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      compactCardEnabled
+                        ? 'border-[#38BDF8]/60 bg-[#38BDF8]/12 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      {isEn ? 'Compact Hero Card' : 'بطاقة بطل مضغوطة'}
+                    </span>
+                    <span className="text-xs font-black shrink-0">
+                      {compactCardEnabled ? (isEn ? 'ON' : 'مفعّل') : isEn ? 'OFF' : 'معطّل'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => patchHud({ compactBottomBar: !compactDockEnabled })}
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      compactDockEnabled
+                        ? 'border-[#38BDF8]/60 bg-[#38BDF8]/12 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      {isEn ? 'Compact Skill Dock' : 'شريط مهارات سفلي مضغوط'}
+                    </span>
+                    <span className="text-xs font-black shrink-0">
+                      {compactDockEnabled ? (isEn ? 'ON' : 'مفعّل') : isEn ? 'OFF' : 'معطّل'}
+                    </span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => patchHud({ zenMode: !hudConfig.zenMode })}
-                    className={`p-3 rounded-lg border text-start flex items-center justify-between transition-colors ${
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                       hudConfig.zenMode
                         ? 'border-[#38BDF8] bg-[#38BDF8]/15 text-white'
                         : 'border-white/10 bg-white/5 text-[#CBD5E1]'
@@ -854,7 +1195,7 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                     <span className="text-xs font-bold">
                       {isEn ? 'Zen Cinema Mode [H]' : 'وضع الهدوء السينمائي [H]'}
                     </span>
-                    <span className="text-xs font-black">
+                    <span className="text-xs font-black shrink-0">
                       {hudConfig.zenMode ? (isEn ? 'ON' : 'مفعّل') : isEn ? 'OFF' : 'معطّل'}
                     </span>
                   </button>
@@ -864,7 +1205,7 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                     onClick={() =>
                       patchHud({ autoDrinkHeal: !(hudConfig.autoDrinkHeal ?? true) })
                     }
-                    className={`p-3 rounded-lg border text-start flex items-center justify-between transition-colors ${
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                       hudConfig.autoDrinkHeal ?? true
                         ? 'border-emerald-400/50 bg-emerald-500/12 text-white'
                         : 'border-white/10 bg-white/5 text-[#CBD5E1]'
@@ -872,11 +1213,36 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                   >
                     <span className="text-xs font-bold">
                       {isEn
-                        ? 'Auto-Drink Healing Potion (<28% HP)'
-                        : 'شرب جرعة الشفاء تلقائياً (<28% صحة)'}
+                        ? 'Auto-Drink Heal (<28% HP)'
+                        : 'شرب الشفاء تلقائياً (<28% صحة)'}
                     </span>
-                    <span className="text-xs font-black">
+                    <span className="text-xs font-black shrink-0">
                       {hudConfig.autoDrinkHeal ?? true
+                        ? isEn
+                          ? 'ON'
+                          : 'مفعّل'
+                        : isEn
+                        ? 'OFF'
+                        : 'معطّل'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => patchHud({ showOnboardingHints: !onboardingHintsEnabled })}
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      onboardingHintsEnabled
+                        ? 'border-[#E6B85C]/50 bg-[#E6B85C]/12 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      {isEn
+                        ? '3-Step Explorer Hints'
+                        : 'دليل الاستكشاف الخفيف (3 خطوات)'}
+                    </span>
+                    <span className="text-xs font-black shrink-0">
+                      {onboardingHintsEnabled
                         ? isEn
                           ? 'ON'
                           : 'مفعّل'
@@ -888,13 +1254,62 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                 </div>
               </div>
 
+              {/* Pinned Quick Tactical Actions */}
+              <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-black text-[#E6B85C]">
+                      {isEn ? 'Pinned Quick-Action Slots (Max 4)' : 'الأزرار التكتيكية المثبتة خارج الدرج (حتى 4)'}
+                    </div>
+                    <div className="text-[11px] text-[#94A3B8]">
+                      {isEn
+                        ? 'Choose which quick actions stay directly visible on your bar. All other tools remain neatly inside the [+] Tactical Drawer.'
+                        : 'اختر الأزرار التي تريد بقاءها مباشرة على الشريط؛ وتبقى بقية الأدوات منظمة داخل درج [+] التكتيكي.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchHud({ pinnedTacticalActions: [...DEFAULT_PINNED_TACTICAL_ACTIONS] })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] font-bold text-[#CBD5E1] cursor-pointer"
+                  >
+                    {isEn ? 'Default Pins' : 'التثبيت الافتراضي'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {TACTICAL_ACTION_CATALOG.map((act) => {
+                    const isPinned = pinnedList.includes(act.id);
+                    return (
+                      <button
+                        key={act.id}
+                        type="button"
+                        onClick={() => togglePinnedAction(act.id)}
+                        className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-2 text-xs font-bold transition-colors cursor-pointer ${
+                          isPinned
+                            ? 'border-[#E6B85C] bg-[#E6B85C]/15 text-[#FDE68A]'
+                            : 'border-white/10 bg-white/5 text-[#94A3B8] hover:text-white'
+                        }`}
+                      >
+                        <span className="truncate">{isEn ? act.en : act.ar}</span>
+                        <span className="text-[10px] font-black shrink-0">
+                          {isPinned ? (isEn ? 'Pinned' : 'مثبت') : (isEn ? 'Drawer' : 'بالدرج')}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* All Combat Widgets */}
               <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-3">
                 <div className="text-xs font-black text-white">
-                  {isEn ? 'Visible Combat Widgets' : 'عناصر الواجهة القتالية'}
+                  {isEn ? 'Visible Combat & World Elements (13)' : 'إظهار وإخفاء عناصر الواجهة والعالم (13 عنصراً)'}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {widgetLabels.map((w) => {
-                    const enabled = hudConfig.widgets[w.key];
+                    const enabled = isWidgetEnabled(w.key);
                     return (
                       <button
                         key={w.key}
@@ -904,11 +1319,11 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                             ...hudConfig,
                             widgets: {
                               ...hudConfig.widgets,
-                              [w.key]: !hudConfig.widgets[w.key],
+                              [w.key]: !enabled,
                             },
                           })
                         }
-                        className={`p-3 rounded-lg border flex items-center justify-between gap-2 text-xs font-bold transition-colors ${
+                        className={`p-3 rounded-lg border flex items-center justify-between gap-2 text-xs font-bold transition-colors cursor-pointer ${
                           enabled
                             ? 'border-[#38BDF8]/45 bg-[#38BDF8]/10 text-white'
                             : 'border-white/10 bg-white/5 text-[#94A3B8]'
@@ -924,7 +1339,8 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {tab === 'keys' && (
             <div className="space-y-4">
@@ -984,31 +1400,54 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
           {tab === 'mobile' && (() => {
             const joyScale = hudConfig.joystickScale ?? hudConfig.mobileButtonsScale ?? 1;
             const skScale = hudConfig.skillsScale ?? hudConfig.mobileButtonsScale ?? 1;
+            const btnScale = hudConfig.mobileButtonsScale ?? 1;
+            const atkScale = hudConfig.attackScale ?? 1;
+            const rScale = hudConfig.radarScale ?? 1;
             const tOpacity = hudConfig.touchOpacity ?? hudConfig.hudOpacity ?? 0.94;
+            const topOpacity = hudConfig.topHudOpacity ?? hudConfig.hudOpacity ?? 0.92;
+            const btnGap = hudConfig.touchButtonsGap ?? 6;
+            const btnShape = hudConfig.touchButtonShape ?? 'rounded';
+            const labelMode = hudConfig.touchLabelMode ?? 'compact';
+            const cdStyle = hudConfig.touchCooldownStyle ?? 'timer_bar';
+            const touchCamSens = hudConfig.touchCameraSensitivity ?? hudConfig.cameraSensitivity ?? 1;
             const deadzone = hudConfig.joystickDeadzone ?? 0.08;
             const swapSides = Boolean(hudConfig.swapTouchSides);
             const joyMode = hudConfig.joystickMode ?? 'fixed';
             const padLayout = hudConfig.actionPadLayout ?? 'rows';
             const autoLock = hudConfig.autoLockOnAttack ?? true;
             const sprintToggle = hudConfig.sprintToggleMode ?? true;
+            const showQuickHeal = hudConfig.mobileShowQuickPotions !== false;
+            const showDeckBtns = hudConfig.mobileShowDeckButtons !== false;
+            const showLockChip = hudConfig.mobileShowLockButton !== false;
+            const showSprintChip = hudConfig.mobileShowSprintButton !== false;
+            const hapticOn = hudConfig.hapticFeedback !== false;
+            const skillsOff = hudConfig.skillsOffset ?? { x: 0, y: 0 };
+            const actionsOff = hudConfig.actionsOffset ?? { x: 0, y: 0 };
 
-            const clampOff = (v: number) => Math.max(-120, Math.min(120, Math.round(v)));
+            const clampOff = (v: number) => Math.max(-200, Math.min(200, Math.round(v)));
             const startPreviewDrag = (
-              target: 'joystick' | 'actions',
+              target: 'joystick' | 'skills' | 'actions',
               e: React.PointerEvent<HTMLDivElement>
             ) => {
               e.stopPropagation();
+              setPreviewSelectedZone(target);
               try {
                 e.currentTarget.setPointerCapture(e.pointerId);
               } catch {
                 // ignore
               }
+              const orig =
+                target === 'joystick'
+                  ? hudConfig.joystickOffset
+                  : target === 'skills'
+                    ? skillsOff
+                    : actionsOff;
               previewDragRef.current = {
                 target,
                 startX: e.clientX,
                 startY: e.clientY,
-                origX: target === 'joystick' ? hudConfig.joystickOffset.x : hudConfig.actionsOffset.x,
-                origY: target === 'joystick' ? hudConfig.joystickOffset.y : hudConfig.actionsOffset.y,
+                origX: orig.x,
+                origY: orig.y,
               };
             };
             const movePreviewDrag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1020,6 +1459,8 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
               const nextY = clampOff(st.origY + (e.clientY - st.startY) * scaleFactor);
               if (st.target === 'joystick') {
                 patchHud({ joystickOffset: { x: nextX, y: nextY } });
+              } else if (st.target === 'skills') {
+                patchHud({ skillsOffset: { x: nextX, y: nextY } });
               } else {
                 patchHud({ actionsOffset: { x: nextX, y: nextY } });
               }
@@ -1028,17 +1469,67 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
               previewDragRef.current.target = null;
             };
 
+            const nudgeSelectedZone = (dx: number, dy: number) => {
+              if (previewSelectedZone === 'joystick') {
+                patchHud({
+                  joystickOffset: {
+                    x: clampOff(hudConfig.joystickOffset.x + dx),
+                    y: clampOff(hudConfig.joystickOffset.y + dy),
+                  },
+                });
+              } else if (previewSelectedZone === 'skills') {
+                patchHud({
+                  skillsOffset: {
+                    x: clampOff(skillsOff.x + dx),
+                    y: clampOff(skillsOff.y + dy),
+                  },
+                });
+              } else {
+                patchHud({
+                  actionsOffset: {
+                    x: clampOff(actionsOff.x + dx),
+                    y: clampOff(actionsOff.y + dy),
+                  },
+                });
+              }
+            };
+
+            const resetSelectedZoneOffset = () => {
+              if (previewSelectedZone === 'joystick') {
+                patchHud({ joystickOffset: { x: 0, y: 0 } });
+              } else if (previewSelectedZone === 'skills') {
+                patchHud({ skillsOffset: { x: 0, y: 0 } });
+              } else {
+                patchHud({ actionsOffset: { x: 0, y: 0 } });
+              }
+            };
+
+            const currentZoneOffset =
+              previewSelectedZone === 'joystick'
+                ? hudConfig.joystickOffset
+                : previewSelectedZone === 'skills'
+                  ? skillsOff
+                  : actionsOff;
+
             const presetsMeta: { id: MobileLayoutPreset; ar: string; en: string }[] = [
               { id: 'standard', ar: 'قياسي متوازن', en: 'Standard' },
-              { id: 'compact', ar: 'مضغوط للشاشات الصغيرة', en: 'Compact' },
+              { id: 'compact', ar: 'مضغوط صغير', en: 'Compact' },
               { id: 'spread', ar: 'موزّع واسع', en: 'Spread' },
-              { id: 'moba_arc', ar: 'قوس MOBA سريع', en: 'MOBA Arc' },
+              { id: 'moba_arc', ar: 'قوس MOBA', en: 'MOBA Arc' },
               { id: 'ergonomic', ar: 'مريح لليدين', en: 'Ergonomic' },
+              { id: 'claw_4finger', ar: 'قبضة 4 أصابع', en: '4-Finger Claw' },
             ];
+
+            const previewBtnRadius =
+              btnShape === 'circle'
+                ? 'rounded-full'
+                : btnShape === 'sharp'
+                  ? 'rounded-sm'
+                  : 'rounded';
 
             return (
             <div className="space-y-4">
-              {/* Device Mode + Live Combat Arranger CTA */}
+              {/* Device Mode + Live Combat 3-Pad Arranger CTA */}
               <div className="isekai-card p-4 rounded-xl border border-white/10 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <Gamepad2 className="w-4 h-4 text-[#38BDF8]" />
@@ -1048,8 +1539,8 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                     </div>
                     <div className="text-[11px] text-[#94A3B8]">
                       {isEn
-                        ? 'Desktop shows clean PC HUD; Mobile unlocks full customizer & touch controls.'
-                        : 'الحاسوب يعرض شريطاً سفلياً نظيفاً؛ الهاتف يفعّل عصا التحكم وتخصيص اللمس الكامل.'}
+                        ? 'Desktop shows spacious PC HUD; Mobile unlocks granular 3-pad touch customization & Landscape Mode.'
+                        : 'الحاسوب يعرض واجهة واسعة مريحة؛ الهاتف يفتح التخصيص الدقيق لـ 3 مجموعات لمس مع دعم الوضع الأفقي الكامل.'}
                     </div>
                   </div>
                 </div>
@@ -1103,21 +1594,21 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                       className="px-3 py-2 rounded-lg text-xs font-black bg-emerald-500 text-[#052e16] hover:bg-emerald-400 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
                       <Move className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Arrange Live In-Game' : 'ترتيب مباشر داخل اللعب'}</span>
+                      <span>{isEn ? 'Live 3-Pad Editor' : 'محرر 3 مجموعات المباشر'}</span>
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Interactive Mini Touch Layout Preview */}
+              {/* Interactive 3-Pad Touch Layout Preview + Pixel Nudge */}
               <div className="isekai-card p-4 rounded-xl border border-[#38BDF8]/30 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-black text-white">
                     <Move className="w-4 h-4 text-[#38BDF8]" />
                     <span>
                       {isEn
-                        ? 'Interactive Touch Layout Preview (Drag Pads to Reposition)'
-                        : 'معاينة وتعديل مواضع اللمس التفاعلية (اسحب العصا أو الأزرار)'}
+                        ? '3-Zone Interactive Touch Preview (Drag Stick, Skills, or Actions)'
+                        : 'معاينة التخصيص الدقيقة (اسحب العصا أو المهارات أو أزرار القتال منفصلة)'}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1147,34 +1638,50 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                       type="button"
                       onClick={() =>
                         patchHud({
+                          mobilePreset: 'standard',
                           joystickOffset: { ...DEFAULT_HUD_CONFIG.joystickOffset },
+                          skillsOffset: { x: 0, y: 0 },
                           actionsOffset: { ...DEFAULT_HUD_CONFIG.actionsOffset },
                           joystickScale: 1,
                           skillsScale: 1,
                           mobileButtonsScale: 1,
+                          attackScale: 1,
+                          radarScale: 1,
                           touchOpacity: 0.94,
+                          topHudOpacity: 0.92,
+                          touchButtonsGap: 6,
+                          touchButtonShape: 'rounded',
+                          touchLabelMode: 'compact',
+                          touchCooldownStyle: 'timer_bar',
+                          touchCameraSensitivity: 1,
                           swapTouchSides: false,
                           actionPadLayout: 'rows',
+                          mobileShowQuickPotions: true,
+                          mobileShowDeckButtons: true,
+                          mobileShowLockButton: true,
+                          mobileShowSprintButton: true,
+                          hapticFeedback: true,
                         })
                       }
                       className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/15 text-[11px] font-bold text-[#CBD5E1] flex items-center gap-1 cursor-pointer"
                     >
                       <RotateCcw className="w-3 h-3" />
-                      <span>{isEn ? 'Reset' : 'إعادة'}</span>
+                      <span>{isEn ? 'Reset All' : 'تصفير الكل'}</span>
                     </button>
                   </div>
                 </div>
 
-                <div className="flex justify-center">
+                {/* Preview Canvas */}
+                <div className="flex flex-col md:flex-row items-center justify-center gap-4">
                   <div
                     dir="ltr"
                     onPointerMove={movePreviewDrag}
                     onPointerUp={endPreviewDrag}
                     onPointerCancel={endPreviewDrag}
-                    className={`relative rounded-xl border border-white/20 bg-gradient-to-b from-[#0C172B] via-[#091220] to-[#070B14] overflow-hidden select-none touch-none ${
+                    className={`relative rounded-xl border border-white/20 bg-gradient-to-b from-[#0C172B] via-[#091220] to-[#070B14] overflow-hidden select-none touch-none shrink-0 ${
                       previewOrientation === 'landscape'
-                        ? 'w-full max-w-[440px] h-[195px]'
-                        : 'w-[225px] h-[290px]'
+                        ? 'w-full max-w-[450px] h-[205px]'
+                        : 'w-[235px] h-[305px]'
                     }`}
                   >
                     {/* Faint Alignment Grid */}
@@ -1187,100 +1694,266 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                       }}
                     />
 
-                    {/* Mock Top Bar */}
-                    <div className="absolute top-2 inset-x-2 flex items-center justify-between pointer-events-none opacity-65">
-                      <div className="px-2 py-1 rounded bg-[#0B101D] border border-[#E6B85C]/40 text-[9px] font-mono text-[#E6B85C]">
-                        HP 100%
+                    {/* Mock Top Bar Reflecting topHudOpacity & radarScale */}
+                    <div
+                      style={{ opacity: topOpacity }}
+                      className="absolute top-2 inset-x-2 flex items-start justify-between pointer-events-none"
+                    >
+                      <div className="flex items-start gap-1">
+                        <div className="px-2 py-1 rounded bg-[#0B101D] border border-[#E6B85C]/40 text-[8.5px] font-mono text-[#E6B85C]">
+                          HP 100%
+                        </div>
+                        <div
+                          style={{
+                            width: `${Math.round(22 * rScale)}px`,
+                            height: `${Math.round(22 * rScale)}px`,
+                          }}
+                          className="rounded-full bg-[#0B101D] border border-[#38BDF8]/50 flex items-center justify-center text-[7px] text-[#38BDF8]"
+                        >
+                          R
+                        </div>
                       </div>
                       <div className="px-2 py-0.5 rounded bg-[#0B101D] border border-white/15 text-[8px] text-[#94A3B8]">
-                        {joyMode === 'floating'
-                          ? isEn
-                            ? 'Dynamic Stick'
-                            : 'عصا حرة'
-                          : isEn
-                          ? 'Fixed Stick'
-                          : 'عصا ثابتة'}
+                        {joyMode === 'floating' ? (isEn ? 'Dynamic Stick' : 'عصا حرة') : isEn ? 'Fixed Stick' : 'عصا ثابتة'}
                       </div>
-                      <div className="px-2 py-1 rounded bg-[#0B101D] border border-[#38BDF8]/40 text-[9px] text-[#38BDF8]">
-                        ⚙ ⏸
+                      <div className="px-2 py-1 rounded bg-[#0B101D] border border-[#38BDF8]/40 text-[8.5px] text-[#38BDF8] flex items-center gap-1">
+                        <span className="text-emerald-300 font-bold">+</span>
+                        <span>⚙ ⏸</span>
                       </div>
                     </div>
 
-                    {/* Draggable Joystick Preview */}
+                    {/* Pad 1: Draggable Joystick Preview */}
                     <div
                       onPointerDown={(e) => startPreviewDrag('joystick', e)}
                       style={{
                         opacity: tOpacity,
                         bottom: '10px',
                         ...(swapSides ? { left: '12px' } : { right: '12px' }),
-                        transform: `translate(${(hudConfig.joystickOffset.x * 0.45).toFixed(1)}px, ${(
-                          hudConfig.joystickOffset.y * 0.45
-                        ).toFixed(1)}px) scale(${(joyScale * 0.88).toFixed(2)})`,
+                        transform: `translate(${(hudConfig.joystickOffset.x * 0.42).toFixed(1)}px, ${(
+                          hudConfig.joystickOffset.y * 0.42
+                        ).toFixed(1)}px) scale(${(joyScale * 0.86).toFixed(2)})`,
                         transformOrigin: swapSides ? 'bottom left' : 'bottom right',
                       }}
-                      className="absolute cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 p-1 rounded-xl border border-dashed border-[#E6B85C]/55 bg-[#E6B85C]/5"
+                      className={`absolute cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 p-1 rounded-xl border border-dashed ${
+                        previewSelectedZone === 'joystick'
+                          ? 'border-[#FDE047] bg-[#E6B85C]/15 ring-1 ring-[#FDE047]/40'
+                          : 'border-[#E6B85C]/55 bg-[#E6B85C]/5'
+                      }`}
                     >
-                      <div className="flex gap-0.5 text-[7px] font-bold text-[#94A3B8]">
-                        <span className="px-1 py-0.5 rounded bg-[#0B101D] border border-emerald-400/40">♥</span>
-                        <span className="px-1 py-0.5 rounded bg-[#0B101D] border border-sky-400/40">⚡</span>
-                        <span className="px-1 py-0.5 rounded bg-[#0B101D] border border-amber-400/40">⌖</span>
-                      </div>
-                      <div className="w-14 h-14 rounded-full bg-[#0B101D]/90 border-2 border-[#E6B85C]/70 flex items-center justify-center relative">
+                      {(showQuickHeal || showLockChip || showSprintChip) && (
+                        <div className="flex flex-nowrap gap-0.5 text-[7px] font-bold text-[#94A3B8]">
+                          {showQuickHeal && (
+                            <span className={`px-1 py-0.5 ${previewBtnRadius} bg-[#0B101D] border border-emerald-400/50 text-emerald-300`}>♥</span>
+                          )}
+                          {showLockChip && (
+                            <span className={`px-1 py-0.5 ${previewBtnRadius} bg-[#0B101D] border border-amber-400/40`}>⌖</span>
+                          )}
+                          {showSprintChip && (
+                            <span className={`px-1 py-0.5 ${previewBtnRadius} bg-[#0B101D] border border-sky-400/40`}>⚡</span>
+                          )}
+                        </div>
+                      )}
+                      <div className="w-13 h-13 rounded-full bg-[#0B101D]/90 border-2 border-[#E6B85C]/70 flex items-center justify-center relative">
                         <div className="w-6 h-6 rounded-full bg-[#E6B85C] border border-[#FEF3C7]" />
                       </div>
                     </div>
 
-                    {/* Draggable Action Pad Preview */}
+                    {/* Pad 2 & Pad 3 Independent Stack Wrapper */}
                     <div
-                      onPointerDown={(e) => startPreviewDrag('actions', e)}
                       style={{
                         opacity: tOpacity,
                         bottom: '10px',
                         ...(swapSides ? { right: '12px' } : { left: '12px' }),
-                        transform: `translate(${(hudConfig.actionsOffset.x * 0.45).toFixed(1)}px, ${(
-                          hudConfig.actionsOffset.y * 0.45
-                        ).toFixed(1)}px) scale(${(skScale * 0.88).toFixed(2)})`,
-                        transformOrigin: swapSides ? 'bottom right' : 'bottom left',
+                        gap: `${Math.max(2, Math.round(btnGap * 0.5))}px`,
                       }}
-                      className="absolute cursor-grab active:cursor-grabbing flex flex-col items-center gap-1 p-1.5 rounded-xl border border-dashed border-[#38BDF8]/55 bg-[#38BDF8]/5"
+                      className={`pointer-events-none absolute flex flex-col ${swapSides ? 'items-end' : 'items-start'}`}
                     >
-                      {padLayout === 'arc' ? (
-                        <div className="relative w-[108px] h-[68px]">
-                          <div className="absolute top-0 left-1 w-6 h-5 rounded bg-[#101A2F] border border-[#38BDF8]/70 text-[7px] flex items-center justify-center text-white">Q</div>
-                          <div className="absolute top-0 left-8 w-6 h-5 rounded bg-[#101A2F] border border-[#C084FC]/70 text-[7px] flex items-center justify-center text-white">R</div>
-                          <div className="absolute top-3 right-0 w-6 h-5 rounded bg-[#101A2F] border border-[#10B981]/70 text-[7px] flex items-center justify-center text-white">Z</div>
-                          <div className="absolute bottom-1 left-0 w-6 h-6 rounded-lg bg-[#0F2438] border border-cyan-400/60 text-[7px] flex items-center justify-center text-cyan-200">↑</div>
-                          <div className="absolute bottom-1 left-7 w-6 h-6 rounded-lg bg-[#121B2D] border border-white/30 text-[7px] flex items-center justify-center text-emerald-300">✦</div>
-                          <div className="absolute bottom-0 right-1 w-9 h-9 rounded-full bg-[#E6B85C] border border-[#FEF3C7] text-[8px] font-black flex items-center justify-center text-[#0A0F1A]">ATK</div>
+                      {/* Pad 2: Independent Draggable Skills Preview */}
+                      <div
+                        onPointerDown={(e) => startPreviewDrag('skills', e)}
+                        style={{
+                          transform: `translate(${(skillsOff.x * 0.42).toFixed(1)}px, ${(
+                            skillsOff.y * 0.42
+                          ).toFixed(1)}px) scale(${(skScale * 0.86).toFixed(2)})`,
+                          transformOrigin: swapSides ? 'bottom right' : 'bottom left',
+                        }}
+                        className={`pointer-events-auto cursor-grab active:cursor-grabbing p-1 rounded-xl border border-dashed ${
+                          previewSelectedZone === 'skills'
+                            ? 'border-[#38BDF8] bg-[#38BDF8]/18 ring-1 ring-[#38BDF8]/40'
+                            : 'border-[#38BDF8]/55 bg-[#38BDF8]/5'
+                        }`}
+                      >
+                        <div className={previewOrientation === 'portrait' ? 'grid grid-cols-2 gap-0.5' : 'flex gap-0.5'}>
+                          {showDeckBtns && (
+                            <div className={`w-4 h-4 ${previewBtnRadius} bg-[#231B0E] border border-[#E6B85C]/60 text-[6px] flex items-center justify-center text-[#E6B85C] font-bold`}>
+                              D
+                            </div>
+                          )}
+                          {['Q', 'R', 'Z', 'X'].map((k) => (
+                            <div
+                              key={k}
+                              className={`w-5 h-4 ${previewBtnRadius} bg-[#101A2F] border border-[#38BDF8]/60 text-[7px] flex items-center justify-center text-white font-bold`}
+                            >
+                              {labelMode === 'icons_only' ? '✦' : k}
+                            </div>
+                          ))}
                         </div>
-                      ) : (
-                        <>
-                          <div className="flex gap-1">
-                            {['Q', 'R', 'Z', 'X'].map((k) => (
-                              <div key={k} className="w-5 h-4 rounded bg-[#101A2F] border border-[#38BDF8]/60 text-[7px] flex items-center justify-center text-white font-bold">
-                                {k}
+                      </div>
+
+                      {/* Pad 3: Independent Draggable Action & Attack Preview */}
+                      <div
+                        onPointerDown={(e) => startPreviewDrag('actions', e)}
+                        style={{
+                          transform: `translate(${(actionsOff.x * 0.42).toFixed(1)}px, ${(
+                            actionsOff.y * 0.42
+                          ).toFixed(1)}px) scale(${(btnScale * 0.86).toFixed(2)})`,
+                          transformOrigin: swapSides ? 'bottom right' : 'bottom left',
+                        }}
+                        className={`pointer-events-auto cursor-grab active:cursor-grabbing p-1 rounded-xl border border-dashed ${
+                          previewSelectedZone === 'actions'
+                            ? 'border-[#A78BFA] bg-[#A78BFA]/18 ring-1 ring-[#A78BFA]/40'
+                            : 'border-[#A78BFA]/55 bg-[#A78BFA]/5'
+                        }`}
+                      >
+                        {previewOrientation === 'portrait' ? (
+                          <div className="space-y-0.5">
+                            <div className="flex gap-1">
+                              <div className={`w-4 h-4 ${previewBtnRadius} bg-[#0F2438] border border-cyan-400/60 text-[6px] flex items-center justify-center text-cyan-200`}>↑</div>
+                              <div className={`w-4 h-4 ${previewBtnRadius} bg-[#121B2D] border border-white/30 text-[6px] flex items-center justify-center text-emerald-300`}>⇄</div>
+                              <div className={`w-4 h-4 ${previewBtnRadius} bg-[#121B2D] border border-white/30 text-[6px] flex items-center justify-center text-slate-300`}>🛡</div>
+                            </div>
+                            <div className="flex items-end gap-1">
+                              <div className={`w-5 h-5 ${previewBtnRadius} bg-[#16223A] border border-[#E6B85C]/65 text-[7px] flex items-center justify-center text-[#E6B85C]`}>⚡</div>
+                              <div
+                                style={{
+                                  width: `${Math.round(26 * atkScale)}px`,
+                                  height: `${Math.round(26 * atkScale)}px`,
+                                }}
+                                className="rounded-full bg-[#E6B85C] border border-[#FEF3C7] text-[6.5px] font-black flex items-center justify-center text-[#0A0F1A]"
+                              >
+                                ATK
                               </div>
-                            ))}
+                            </div>
                           </div>
+                        ) : (
                           <div className="flex items-end gap-1">
-                            <div className="w-5 h-5 rounded bg-[#0F2438] border border-cyan-400/60 text-[7px] flex items-center justify-center text-cyan-200">↑</div>
-                            <div className="w-5 h-5 rounded bg-[#121B2D] border border-white/30 text-[7px] flex items-center justify-center text-emerald-300">⇄</div>
-                            <div className="w-6 h-5 rounded bg-[#16223A] border border-[#E6B85C]/65 text-[7px] flex items-center justify-center text-[#E6B85C]">⚡</div>
-                            <div className="w-7 h-7 rounded-full bg-[#E6B85C] border border-[#FEF3C7] text-[7px] font-black flex items-center justify-center text-[#0A0F1A]">ATK</div>
+                            <div className={`w-4 h-4 ${padLayout === 'arc' ? '-translate-y-1 rounded-full' : previewBtnRadius} bg-[#0F2438] border border-cyan-400/60 text-[6.5px] flex items-center justify-center text-cyan-200`}>↑</div>
+                            <div className={`w-4 h-4 ${padLayout === 'arc' ? '-translate-y-1.5 rounded-full' : previewBtnRadius} bg-[#121B2D] border border-white/30 text-[6.5px] flex items-center justify-center text-emerald-300`}>⇄</div>
+                            <div className={`w-4 h-4 ${padLayout === 'arc' ? '-translate-y-1 rounded-full' : previewBtnRadius} bg-[#121B2D] border border-white/30 text-[6.5px] flex items-center justify-center text-slate-300`}>🛡</div>
+                            <div className={`w-5 h-5 ${previewBtnRadius} bg-[#16223A] border border-[#E6B85C]/65 text-[7px] flex items-center justify-center text-[#E6B85C]`}>⚡</div>
+                            <div
+                              style={{
+                                width: `${Math.round(26 * atkScale)}px`,
+                                height: `${Math.round(26 * atkScale)}px`,
+                              }}
+                              className="rounded-full bg-[#E6B85C] border border-[#FEF3C7] text-[6.5px] font-black flex items-center justify-center text-[#0A0F1A]"
+                            >
+                              ATK
+                            </div>
                           </div>
-                        </>
-                      )}
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Fine Pixel Nudge Pad & Zone Selector */}
+                  <div className="flex-1 w-full max-w-[290px] bg-[#091120]/85 border border-white/10 rounded-xl p-3 space-y-2.5">
+                    <div className="text-[11px] font-black text-[#F8FAFC]">
+                      {isEn ? 'Select Pad to Adjust (±4px Precision)' : 'اختر المجموعة للتحريك الدقيق (±4px)'}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 text-[10.5px] font-black">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewSelectedZone('joystick')}
+                        className={`py-1.5 px-2 rounded-lg cursor-pointer ${
+                          previewSelectedZone === 'joystick'
+                            ? 'bg-[#E6B85C] text-[#06101E]'
+                            : 'bg-white/5 text-[#CBD5E1]'
+                        }`}
+                      >
+                        {isEn ? 'Joystick' : 'العصا'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewSelectedZone('skills')}
+                        className={`py-1.5 px-2 rounded-lg cursor-pointer ${
+                          previewSelectedZone === 'skills'
+                            ? 'bg-[#38BDF8] text-[#06101E]'
+                            : 'bg-white/5 text-[#CBD5E1]'
+                        }`}
+                      >
+                        {isEn ? 'Skills' : 'المهارات'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewSelectedZone('actions')}
+                        className={`py-1.5 px-2 rounded-lg cursor-pointer ${
+                          previewSelectedZone === 'actions'
+                            ? 'bg-[#A78BFA] text-[#06101E]'
+                            : 'bg-white/5 text-[#CBD5E1]'
+                        }`}
+                      >
+                        {isEn ? 'Actions' : 'القتال'}
+                      </button>
+                    </div>
+
+                    <div dir="ltr" className="text-center font-mono text-[11px] text-[#94A3B8]">
+                      X: <strong className="text-white">{currentZoneOffset.x}px</strong> · Y:{' '}
+                      <strong className="text-white">{currentZoneOffset.y}px</strong>
+                    </div>
+
+                    <div dir="ltr" className="grid grid-cols-3 gap-1.5 max-w-[150px] mx-auto">
+                      <div />
+                      <button
+                        type="button"
+                        onClick={() => nudgeSelectedZone(0, -4)}
+                        className="h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-black cursor-pointer"
+                      >
+                        ↑
+                      </button>
+                      <div />
+                      <button
+                        type="button"
+                        onClick={() => nudgeSelectedZone(-4, 0)}
+                        className="h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-black cursor-pointer"
+                      >
+                        ←
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetSelectedZoneOffset}
+                        title={isEn ? 'Center Zone' : 'إعادة تمركز المجموعة'}
+                        className="h-8 rounded-lg bg-[#E6B85C]/20 hover:bg-[#E6B85C]/35 text-[#FDE68A] text-[10px] font-black cursor-pointer"
+                      >
+                        0,0
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => nudgeSelectedZone(4, 0)}
+                        className="h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-black cursor-pointer"
+                      >
+                        →
+                      </button>
+                      <div />
+                      <button
+                        type="button"
+                        onClick={() => nudgeSelectedZone(0, 4)}
+                        className="h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-black cursor-pointer"
+                      >
+                        ↓
+                      </button>
+                      <div />
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Presets & Core Touch Behaviors */}
+              {/* Presets, Micro Visual Styles & Touch Behaviors */}
               <div className="isekai-card p-4 rounded-xl border border-white/10 space-y-4">
                 <div className="text-xs font-black text-white">
-                  {isEn ? 'Touch Layout Presets & Ergonomics' : 'قوالب تخطيط اللمس الجاهزة'}
+                  {isEn ? 'Touch Layout Presets & Granular Visual Styling' : 'قوالب اللمس الجاهزة وأنماط الأزرار التفصيلية'}
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                   {presetsMeta.map((preset) => (
                     <button
                       key={preset.id}
@@ -1297,8 +1970,95 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                   ))}
                 </div>
 
-                {/* Behavioral Toggles */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {/* 3 Granular Visual Style Selectors: Button Shape, Label Density, Cooldown Display */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-white/10">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-[#CBD5E1]">
+                      {isEn ? 'Button Shape Style' : 'شكل أزرار اللمس'}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'rounded', ar: 'دائري مريح', en: 'Rounded' },
+                          { id: 'circle', ar: 'كروي كامل', en: 'Circle' },
+                          { id: 'sharp', ar: 'حواف حادة', en: 'Sharp' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => patchHud({ touchButtonShape: opt.id })}
+                          className={`py-1.5 px-1.5 rounded-lg text-[10.5px] font-bold cursor-pointer ${
+                            btnShape === opt.id
+                              ? 'bg-[#38BDF8] text-[#06101E]'
+                              : 'bg-white/5 text-[#94A3B8] hover:bg-white/10'
+                          }`}
+                        >
+                          {isEn ? opt.en : opt.ar}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-[#CBD5E1]">
+                      {isEn ? 'Button Labels Density' : 'كثافة النصوص على الأزرار'}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'full', ar: 'كامل', en: 'Full' },
+                          { id: 'compact', ar: 'مختصر', en: 'Compact' },
+                          { id: 'icons_only', ar: 'أيقونات', en: 'Icons' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => patchHud({ touchLabelMode: opt.id })}
+                          className={`py-1.5 px-1.5 rounded-lg text-[10.5px] font-bold cursor-pointer ${
+                            labelMode === opt.id
+                              ? 'bg-[#E6B85C] text-[#06101E]'
+                              : 'bg-white/5 text-[#94A3B8] hover:bg-white/10'
+                          }`}
+                        >
+                          {isEn ? opt.en : opt.ar}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-[#CBD5E1]">
+                      {isEn ? 'Cooldown Overlay Style' : 'نمط مؤقّت الانتظار'}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'timer_bar', ar: 'شريط + ث', en: 'Bar + Sec' },
+                          { id: 'big_seconds', ar: 'أرقام كبيرة', en: 'Big Sec' },
+                          { id: 'minimal', ar: 'هادئ مبسط', en: 'Minimal' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => patchHud({ touchCooldownStyle: opt.id })}
+                          className={`py-1.5 px-1.5 rounded-lg text-[10.5px] font-bold cursor-pointer ${
+                            cdStyle === opt.id
+                              ? 'bg-[#A78BFA] text-[#06101E]'
+                              : 'bg-white/5 text-[#94A3B8] hover:bg-white/10'
+                          }`}
+                        >
+                          {isEn ? opt.en : opt.ar}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Behavioral & Utility Rim Toggles */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
                   <button
                     type="button"
                     onClick={() => patchHud({ swapTouchSides: !swapSides })}
@@ -1362,7 +2122,7 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                   >
                     <span className="flex items-center gap-2 text-xs font-bold">
                       <Sparkles className="w-3.5 h-3.5 text-[#C084FC]" />
-                      <span>{isEn ? 'Action Pad Shape' : 'شكل أزرار القتال'}</span>
+                      <span>{isEn ? 'Action Pad Shape' : 'توزيع أزرار القتال'}</span>
                     </span>
                     <span className="text-[11px] font-black text-[#C084FC]">
                       {padLayout === 'arc'
@@ -1410,10 +2170,96 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                       {sprintToggle ? (isEn ? 'Tap Toggle' : 'تبديل بنقرة') : isEn ? 'Hold' : 'ضغط مستمر'}
                     </span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => patchHud({ hapticFeedback: !hapticOn })}
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 cursor-pointer ${
+                      hapticOn
+                        ? 'border-[#E6B85C]/50 bg-[#E6B85C]/12 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-xs font-bold">
+                      <Smartphone className="w-3.5 h-3.5 text-[#E6B85C]" />
+                      <span>{isEn ? 'Touch Haptic Feedback' : 'اهتزاز لمسي للضربات'}</span>
+                    </span>
+                    <span className="text-[11px] font-black">
+                      {hapticOn ? (isEn ? 'ON' : 'مفعّل') : isEn ? 'OFF' : 'معطّل'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => patchHud({ mobileShowQuickPotions: !showQuickHeal })}
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 cursor-pointer ${
+                      showQuickHeal
+                        ? 'border-emerald-400/50 bg-emerald-500/12 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      {isEn ? 'Quick-Heal Rim Chip' : 'زر الشفاء بجانب العصا'}
+                    </span>
+                    <span className="text-[11px] font-black">
+                      {showQuickHeal ? (isEn ? 'Shown' : 'ظاهر') : isEn ? 'Hidden' : 'مخفي'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => patchHud({ mobileShowLockButton: !showLockChip })}
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 cursor-pointer ${
+                      showLockChip
+                        ? 'border-amber-400/50 bg-amber-500/12 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      {isEn ? 'Lock-On Rim Chip' : 'زر تثبيت الهدف'}
+                    </span>
+                    <span className="text-[11px] font-black">
+                      {showLockChip ? (isEn ? 'Shown' : 'ظاهر') : isEn ? 'Hidden' : 'مخفي'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => patchHud({ mobileShowSprintButton: !showSprintChip })}
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 cursor-pointer ${
+                      showSprintChip
+                        ? 'border-sky-400/50 bg-sky-500/12 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      {isEn ? 'Sprint Rim Chip' : 'زر الركض بجانب العصا'}
+                    </span>
+                    <span className="text-[11px] font-black">
+                      {showSprintChip ? (isEn ? 'Shown' : 'ظاهر') : isEn ? 'Hidden' : 'مخفي'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => patchHud({ mobileShowDeckButtons: !showDeckBtns })}
+                    className={`p-3 rounded-lg border text-start flex items-center justify-between gap-2 cursor-pointer ${
+                      showDeckBtns
+                        ? 'border-[#38BDF8]/50 bg-[#38BDF8]/12 text-white'
+                        : 'border-white/10 bg-white/5 text-[#CBD5E1]'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      {isEn ? 'Deck & Quick Swap Chips' : 'أزرار تبديل الطقم والسلاح'}
+                    </span>
+                    <span className="text-[11px] font-black">
+                      {showDeckBtns ? (isEn ? 'Shown' : 'ظاهر') : isEn ? 'Hidden' : 'مخفي'}
+                    </span>
+                  </button>
                 </div>
 
-                {/* Independent Scales, Opacity, Deadzone */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-white/10">
+                {/* Independent Granular Scales, Spacing, Opacity, Touch Camera Sensitivity & Deadzone */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-3 border-t border-white/10">
                   <label className="block space-y-1.5">
                     <div className="flex justify-between text-xs">
                       <span className="text-[#CBD5E1]">
@@ -1425,8 +2271,8 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                     </div>
                     <input
                       type="range"
-                      min={0.7}
-                      max={1.4}
+                      min={0.65}
+                      max={1.45}
                       step={0.05}
                       value={joyScale}
                       onChange={(e) => patchHud({ joystickScale: Number(e.target.value) })}
@@ -1437,7 +2283,7 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                   <label className="block space-y-1.5">
                     <div className="flex justify-between text-xs">
                       <span className="text-[#CBD5E1]">
-                        {isEn ? 'Skills & Action Buttons Size' : 'حجم أزرار القتال والمهارات'}
+                        {isEn ? 'Skill Cards Size' : 'حجم بطاقات المهارات'}
                       </span>
                       <span className="font-mono text-[#38BDF8] tabular-nums">
                         {Math.round(skScale * 100)}%
@@ -1445,16 +2291,11 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                     </div>
                     <input
                       type="range"
-                      min={0.7}
-                      max={1.35}
+                      min={0.65}
+                      max={1.45}
                       step={0.05}
                       value={skScale}
-                      onChange={(e) =>
-                        patchHud({
-                          skillsScale: Number(e.target.value),
-                          mobileButtonsScale: Number(e.target.value),
-                        })
-                      }
+                      onChange={(e) => patchHud({ skillsScale: Number(e.target.value) })}
                       className="w-full accent-[#38BDF8]"
                     />
                   </label>
@@ -1462,7 +2303,87 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                   <label className="block space-y-1.5">
                     <div className="flex justify-between text-xs">
                       <span className="text-[#CBD5E1]">
-                        {isEn ? 'Touch Controls Opacity' : 'شفافية أزرار اللمس'}
+                        {isEn ? 'Action Buttons Size' : 'حجم أزرار القفز والمراوغة'}
+                      </span>
+                      <span className="font-mono text-[#A78BFA] tabular-nums">
+                        {Math.round(btnScale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.65}
+                      max={1.45}
+                      step={0.05}
+                      value={btnScale}
+                      onChange={(e) => patchHud({ mobileButtonsScale: Number(e.target.value) })}
+                      className="w-full accent-[#A78BFA]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#CBD5E1]">
+                        {isEn ? 'Primary Attack Size' : 'حجم زر الهجوم الأساسي'}
+                      </span>
+                      <span className="font-mono text-[#FDE047] tabular-nums">
+                        {Math.round(atkScale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.72}
+                      max={1.5}
+                      step={0.04}
+                      value={atkScale}
+                      onChange={(e) => patchHud({ attackScale: Number(e.target.value) })}
+                      className="w-full accent-[#FDE047]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#CBD5E1]">
+                        {isEn ? 'Buttons Spacing (Gap)' : 'تباعد أزرار اللمس'}
+                      </span>
+                      <span className="font-mono text-[#34D399] tabular-nums">
+                        {btnGap}px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={14}
+                      step={1}
+                      value={btnGap}
+                      onChange={(e) => patchHud({ touchButtonsGap: Number(e.target.value) })}
+                      className="w-full accent-[#34D399]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#CBD5E1]">
+                        {isEn ? 'Mini Radar Size' : 'حجم الخريطة المصغرة'}
+                      </span>
+                      <span className="font-mono text-[#34D399] tabular-nums">
+                        {Math.round(rScale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.75}
+                      max={1.4}
+                      step={0.05}
+                      value={rScale}
+                      onChange={(e) => patchHud({ radarScale: Number(e.target.value) })}
+                      className="w-full accent-[#34D399]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#CBD5E1]">
+                        {isEn ? 'Touch Pads Opacity' : 'شفافية أزرار اللمس'}
                       </span>
                       <span className="font-mono text-[#38BDF8] tabular-nums">
                         {Math.round(tOpacity * 100)}%
@@ -1470,12 +2391,52 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                     </div>
                     <input
                       type="range"
-                      min={0.4}
+                      min={0.35}
                       max={1}
                       step={0.05}
                       value={tOpacity}
                       onChange={(e) => patchHud({ touchOpacity: Number(e.target.value) })}
                       className="w-full accent-[#38BDF8]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#CBD5E1]">
+                        {isEn ? 'Top HUD Opacity' : 'شفافية الشريط العلوي'}
+                      </span>
+                      <span className="font-mono text-[#38BDF8] tabular-nums">
+                        {Math.round(topOpacity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.35}
+                      max={1}
+                      step={0.05}
+                      value={topOpacity}
+                      onChange={(e) => patchHud({ topHudOpacity: Number(e.target.value) })}
+                      className="w-full accent-[#38BDF8]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#CBD5E1]">
+                        {isEn ? 'Touch Camera Sensitivity' : 'حساسية تدوير الكاميرا باللمس'}
+                      </span>
+                      <span className="font-mono text-[#E6B85C] tabular-nums">
+                        {touchCamSens.toFixed(2)}×
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={2.2}
+                      step={0.05}
+                      value={touchCamSens}
+                      onChange={(e) => patchHud({ touchCameraSensitivity: Number(e.target.value) })}
+                      className="w-full accent-[#E6B85C]"
                     />
                   </label>
 
@@ -1500,31 +2461,21 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
                   </label>
                 </div>
 
-                {/* Fine-Grain X & Y Offsets */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-white/10">
+                {/* Fine-Grain Independent X & Y Offsets for All 3 Pads */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-3 border-t border-white/10">
                   <label className="block space-y-1">
                     <div className="flex justify-between text-[11px]">
-                      <span className="text-[#CBD5E1]">
-                        {isEn ? 'Joystick X' : 'عصا الحركة X'}
-                      </span>
-                      <span dir="ltr" className="font-mono text-[#E6B85C] tabular-nums">
-                        {hudConfig.joystickOffset.x}px
-                      </span>
+                      <span className="text-[#CBD5E1]">{isEn ? 'Joystick X' : 'عصا الحركة X'}</span>
+                      <span dir="ltr" className="font-mono text-[#E6B85C] tabular-nums">{hudConfig.joystickOffset.x}px</span>
                     </div>
                     <input
                       type="range"
-                      min={-120}
-                      max={120}
+                      min={-200}
+                      max={200}
                       step={4}
                       value={hudConfig.joystickOffset.x}
                       onChange={(e) =>
-                        onChangeHudConfig({
-                          ...hudConfig,
-                          joystickOffset: {
-                            ...hudConfig.joystickOffset,
-                            x: Number(e.target.value),
-                          },
-                        })
+                        patchHud({ joystickOffset: { ...hudConfig.joystickOffset, x: Number(e.target.value) } })
                       }
                       className="w-full accent-[#E6B85C]"
                     />
@@ -1532,27 +2483,17 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
 
                   <label className="block space-y-1">
                     <div className="flex justify-between text-[11px]">
-                      <span className="text-[#CBD5E1]">
-                        {isEn ? 'Joystick Y' : 'عصا الحركة Y'}
-                      </span>
-                      <span dir="ltr" className="font-mono text-[#E6B85C] tabular-nums">
-                        {hudConfig.joystickOffset.y}px
-                      </span>
+                      <span className="text-[#CBD5E1]">{isEn ? 'Joystick Y' : 'عصا الحركة Y'}</span>
+                      <span dir="ltr" className="font-mono text-[#E6B85C] tabular-nums">{hudConfig.joystickOffset.y}px</span>
                     </div>
                     <input
                       type="range"
-                      min={-120}
-                      max={120}
+                      min={-200}
+                      max={200}
                       step={4}
                       value={hudConfig.joystickOffset.y}
                       onChange={(e) =>
-                        onChangeHudConfig({
-                          ...hudConfig,
-                          joystickOffset: {
-                            ...hudConfig.joystickOffset,
-                            y: Number(e.target.value),
-                          },
-                        })
+                        patchHud({ joystickOffset: { ...hudConfig.joystickOffset, y: Number(e.target.value) } })
                       }
                       className="w-full accent-[#E6B85C]"
                     />
@@ -1560,27 +2501,17 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
 
                   <label className="block space-y-1">
                     <div className="flex justify-between text-[11px]">
-                      <span className="text-[#CBD5E1]">
-                        {isEn ? 'Actions X' : 'أزرار القتال X'}
-                      </span>
-                      <span dir="ltr" className="font-mono text-[#38BDF8] tabular-nums">
-                        {hudConfig.actionsOffset.x}px
-                      </span>
+                      <span className="text-[#CBD5E1]">{isEn ? 'Skills X' : 'شريط المهارات X'}</span>
+                      <span dir="ltr" className="font-mono text-[#38BDF8] tabular-nums">{skillsOff.x}px</span>
                     </div>
                     <input
                       type="range"
-                      min={-120}
-                      max={120}
+                      min={-200}
+                      max={200}
                       step={4}
-                      value={hudConfig.actionsOffset.x}
+                      value={skillsOff.x}
                       onChange={(e) =>
-                        onChangeHudConfig({
-                          ...hudConfig,
-                          actionsOffset: {
-                            ...hudConfig.actionsOffset,
-                            x: Number(e.target.value),
-                          },
-                        })
+                        patchHud({ skillsOffset: { ...skillsOff, x: Number(e.target.value) } })
                       }
                       className="w-full accent-[#38BDF8]"
                     />
@@ -1588,29 +2519,55 @@ export const HudCustomizerModal: React.FC<HudCustomizerModalProps> = ({
 
                   <label className="block space-y-1">
                     <div className="flex justify-between text-[11px]">
-                      <span className="text-[#CBD5E1]">
-                        {isEn ? 'Actions Y' : 'أزرار القتال Y'}
-                      </span>
-                      <span dir="ltr" className="font-mono text-[#38BDF8] tabular-nums">
-                        {hudConfig.actionsOffset.y}px
-                      </span>
+                      <span className="text-[#CBD5E1]">{isEn ? 'Skills Y' : 'شريط المهارات Y'}</span>
+                      <span dir="ltr" className="font-mono text-[#38BDF8] tabular-nums">{skillsOff.y}px</span>
                     </div>
                     <input
                       type="range"
-                      min={-120}
-                      max={120}
+                      min={-200}
+                      max={200}
                       step={4}
-                      value={hudConfig.actionsOffset.y}
+                      value={skillsOff.y}
                       onChange={(e) =>
-                        onChangeHudConfig({
-                          ...hudConfig,
-                          actionsOffset: {
-                            ...hudConfig.actionsOffset,
-                            y: Number(e.target.value),
-                          },
-                        })
+                        patchHud({ skillsOffset: { ...skillsOff, y: Number(e.target.value) } })
                       }
                       className="w-full accent-[#38BDF8]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#CBD5E1]">{isEn ? 'Actions X' : 'أزرار القتال X'}</span>
+                      <span dir="ltr" className="font-mono text-[#A78BFA] tabular-nums">{actionsOff.x}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-200}
+                      max={200}
+                      step={4}
+                      value={actionsOff.x}
+                      onChange={(e) =>
+                        patchHud({ actionsOffset: { ...actionsOff, x: Number(e.target.value) } })
+                      }
+                      className="w-full accent-[#A78BFA]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[#CBD5E1]">{isEn ? 'Actions Y' : 'أزرار القتال Y'}</span>
+                      <span dir="ltr" className="font-mono text-[#A78BFA] tabular-nums">{actionsOff.y}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-200}
+                      max={200}
+                      step={4}
+                      value={actionsOff.y}
+                      onChange={(e) =>
+                        patchHud({ actionsOffset: { ...actionsOff, y: Number(e.target.value) } })
+                      }
+                      className="w-full accent-[#A78BFA]"
                     />
                   </label>
                 </div>

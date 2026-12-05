@@ -26,15 +26,21 @@ import type {
   WorldBuildingDef,
 } from '../types/game';
 import {
+  CITY_PARDON_BASE_GOLD,
   COMPANION_BOND_MAX_LEVEL,
   COMPANION_CONTRACTS,
   DUNGEON_SEAL_COST_GOLD,
   DUNGEON_SEAL_COST_MARKS,
   INN_REST_COST_GOLD,
+  MAX_INFUSION_PER_MATERIAL,
+  MAX_WEAPON_FUSION_TIER,
   MERCENARY_ARCHETYPES,
   PHYSICAL_BAG_LIST,
+  REPLICATABLE_MATERIALS,
   SPATIAL_STORAGE_TIERS,
   SPIRIT_FORMS,
+  WEAPON_INFUSION_GOLD_COST,
+  WORLD_CITIES,
   WORLD_TEMPLES,
   checkTempleQualification,
   getCompanionBondUpgradeCost,
@@ -46,6 +52,7 @@ import {
   CRAFTING_RECIPES,
   NPC_JOB_LIST,
   WEAPONS,
+  getWeaponUpgradeCostGold,
 } from '../data/gameCatalog';
 import { trDesc, trEntity } from '../i18n/translations';
 
@@ -65,6 +72,10 @@ interface BuildingInteriorModalProps {
   onCompleteNpcJob?: (jobId: string) => { ok: boolean; message: string };
   onSellAllResources?: () => { ok: boolean; message: string };
   onUpgradeWeapon?: (id: WeaponId, useStone?: boolean) => { ok: boolean; message: string };
+  onInfuseWeaponMaterial?: (weaponId: WeaponId, material: 'ore' | 'crystal' | 'herb') => { ok: boolean; message: string };
+  onFuseWeapons?: (targetWeaponId: WeaponId, sacrificeWeaponId: WeaponId) => { ok: boolean; message: string };
+  onReplicateRawMaterial?: (materialId: 'herb' | 'ore' | 'crystal' | 'awakening_crystal' | 'void_essence', count?: number) => { ok: boolean; message: string };
+  onPardonCityBan?: (cityId: string) => { ok: boolean; message: string };
   onCraftRecipe?: (recipeId: string) => { ok: boolean; message: string };
   onBuyOrEquipPhysicalBag?: (bagId: PhysicalBagId) => { ok: boolean; message: string };
   onBuyConsumable?: (id: ConsumableId, qty?: number) => { ok: boolean; message: string };
@@ -88,6 +99,10 @@ export const BuildingInteriorModal: React.FC<BuildingInteriorModalProps> = ({
   onCompleteNpcJob,
   onSellAllResources,
   onUpgradeWeapon,
+  onInfuseWeaponMaterial,
+  onFuseWeapons,
+  onReplicateRawMaterial,
+  onPardonCityBan,
   onCraftRecipe,
   onBuyOrEquipPhysicalBag,
   onBuyConsumable,
@@ -101,7 +116,7 @@ export const BuildingInteriorModal: React.FC<BuildingInteriorModalProps> = ({
 
   const equippedWeapon = WEAPONS[profile.avatar.weaponId];
   const equippedWeaponLv = profile.weaponLevels[profile.avatar.weaponId] || 1;
-  const upgradeGoldCost = 180 + equippedWeaponLv * 150;
+  const upgradeGoldCost = getWeaponUpgradeCostGold(equippedWeaponLv);
   const spatialTier = getSpatialTier(profile.spatialStorageLevel);
   const nextSpatialTier = SPATIAL_STORAGE_TIERS[profile.spatialStorageLevel];
   const stoneRecipe = CRAFTING_RECIPES.find((r) => r.resultKind === 'sharpening_stone');
@@ -129,7 +144,7 @@ export const BuildingInteriorModal: React.FC<BuildingInteriorModalProps> = ({
     <div
       dir={isEn ? 'ltr' : 'rtl'}
       onPointerDown={(e) => e.stopPropagation()}
-      className="absolute inset-0 z-35 bg-[#060A14]/95 flex flex-col p-2.5 sm:p-6 overflow-y-auto overscroll-contain"
+      className="absolute inset-0 z-[55] bg-[#060A14]/95 flex flex-col p-2.5 sm:p-6 overflow-y-auto overscroll-contain"
     >
       <div className="m-auto w-full max-w-3xl max-h-full landscape-modal-card flex flex-col isekai-panel rounded-2xl border border-[#E6B85C]/40 overflow-hidden shadow-2xl">
         {/* Header */}
@@ -214,6 +229,29 @@ export const BuildingInteriorModal: React.FC<BuildingInteriorModalProps> = ({
                   </button>
                 )}
               </div>
+              {onPardonCityBan && (profile.bannedCities?.length || 0) > 0 && (
+                <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-500/40 space-y-2">
+                  <div className="text-xs font-black text-[#FDE68A]">
+                    {isEn ? 'Imperial Pardon Broker (Clear City Ban)' : 'سمسار العفو الإمبراطوري (إلغاء حظر المدن)'}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {profile.bannedCities!.map((cid) => {
+                      const c = WORLD_CITIES.find((wc) => wc.id === cid);
+                      const fee = profile.cityCrimeBounties?.[cid] || CITY_PARDON_BASE_GOLD;
+                      return (
+                        <button
+                          key={cid}
+                          type="button"
+                          onClick={() => showMsg(onPardonCityBan(cid).message)}
+                          className="px-3 py-1.5 rounded-lg bg-[#E6B85C] text-[#0A0F1A] text-xs font-black cursor-pointer"
+                        >
+                          {c ? (isEn ? c.nameEn : c.nameAr) : cid} · {fee}G
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -519,6 +557,104 @@ export const BuildingInteriorModal: React.FC<BuildingInteriorModalProps> = ({
                   >
                     {isEn ? `Craft (${stoneRecipe.costGold}G)` : `تصنيع (${stoneRecipe.costGold} ذهب)`}
                   </button>
+                </div>
+              )}
+
+              {/* Expanded Blacksmith: Infusion + Fusion + Material Replication */}
+              {onInfuseWeaponMaterial && (
+                <div className="p-4 rounded-xl bg-[#0B1222] border border-white/10 space-y-2.5">
+                  <div className="text-xs font-black text-[#FB923C]">
+                    {isEn ? 'Material Infusion (Forge into Equipped Blade)' : 'صهر الخامات داخل السلاح المجهز'}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {([
+                      { mat: 'ore' as const, ar: 'معدن (+5 هجوم)', en: 'Ore (+5 ATK)' },
+                      { mat: 'crystal' as const, ar: 'بلورة (+1% حاسمة +2.5% سحر)', en: 'Crystal (+1% Crit +2.5%)' },
+                      { mat: 'herb' as const, ar: 'عشب (+1.5% سرعة +0.4% حياة)', en: 'Herb (+1.5% SPD)' },
+                    ]).map((r) => {
+                      const inf = profile.weaponInfusions?.[equippedWeapon.id]?.[r.mat] || 0;
+                      const owned = (profile.physicalBagItems[r.mat] || 0) + (profile.spatialStorageItems[r.mat] || 0);
+                      return (
+                        <button
+                          key={r.mat}
+                          type="button"
+                          disabled={inf >= MAX_INFUSION_PER_MATERIAL || owned < 1 || profile.gold < WEAPON_INFUSION_GOLD_COST}
+                          onClick={() => showMsg(onInfuseWeaponMaterial(equippedWeapon.id, r.mat).message)}
+                          className="p-2.5 rounded-lg bg-[#070B14] border border-white/10 hover:border-[#F97316]/50 disabled:opacity-45 text-start cursor-pointer"
+                        >
+                          <div className="text-[11px] font-bold text-white flex justify-between">
+                            <span>{isEn ? r.en : r.ar}</span>
+                            <span className="font-mono text-[#FDBA74]">{inf}/{MAX_INFUSION_PER_MATERIAL}</span>
+                          </div>
+                          <div className="text-[10px] text-[#94A3B8]">
+                            {isEn ? `Owned ${owned} · ${WEAPON_INFUSION_GOLD_COST}G` : `تملك ${owned} · ${WEAPON_INFUSION_GOLD_COST}G`}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {onFuseWeapons && (() => {
+                const fusionTier = profile.weaponFusions?.[equippedWeapon.id] || 0;
+                const sacrificeCandidates = profile.unlockedWeapons.filter((w) => w !== equippedWeapon.id);
+                const cost = 350 * (fusionTier + 1);
+                return (
+                  <div className="p-4 rounded-xl bg-[#0B1222] border border-[#E6B85C]/25 space-y-2">
+                    <div className="text-xs font-black text-[#E6B85C]">
+                      {isEn
+                        ? `Weapon Fusion (+${fusionTier}/${MAX_WEAPON_FUSION_TIER} · ${cost}G)`
+                        : `دمج الأسلحة (+${fusionTier}/${MAX_WEAPON_FUSION_TIER} · ${cost} ذهب)`}
+                    </div>
+                    {fusionTier >= MAX_WEAPON_FUSION_TIER ? (
+                      <div className="text-xs text-emerald-300 font-bold">
+                        {isEn ? 'Max Fusion Tier reached!' : 'وصل السلاح لأقصى رتبة دمج!'}
+                      </div>
+                    ) : sacrificeCandidates.length === 0 ? (
+                      <div className="text-[11px] text-[#94A3B8]">
+                        {isEn ? 'Own at least 2 weapons to fuse another blade into this one.' : 'تحتاج سلاحاً ثانياً مملوكاً لدمجه في هذا السلاح.'}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {sacrificeCandidates.slice(0, 5).map((sacId) => (
+                          <button
+                            key={sacId}
+                            type="button"
+                            onClick={() => showMsg(onFuseWeapons(equippedWeapon.id, sacId).message)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#E6B85C]/15 hover:bg-[#E6B85C]/25 border border-[#E6B85C]/35 text-[11px] font-bold text-[#FDE68A] cursor-pointer"
+                          >
+                            {isEn ? `Fuse ${trEntity(language, sacId, WEAPONS[sacId].name)}` : `دمج ${trEntity(language, sacId, WEAPONS[sacId].name)}`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {onReplicateRawMaterial && (
+                <div className="p-4 rounded-xl bg-[#0B1222] border border-[#38BDF8]/25 space-y-2">
+                  <div className="text-xs font-black text-[#38BDF8]">
+                    {isEn ? 'Material Replication (needs ≥1 sample)' : 'استنساخ الخامات (يتطلب ≥1 عينة)'}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {REPLICATABLE_MATERIALS.map((m) => {
+                      const owned = (profile.physicalBagItems[m.id] || 0) + (profile.spatialStorageItems[m.id] || 0);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          disabled={owned < 1 || profile.gold < m.costGold || profile.gems < m.costGems}
+                          onClick={() => showMsg(onReplicateRawMaterial(m.id, 1).message)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#141E32] hover:bg-[#1E2C47] disabled:opacity-40 border border-white/10 text-[11px] font-bold text-white cursor-pointer"
+                        >
+                          <span style={{ color: m.color }}>+1 {isEn ? m.nameEn : m.nameAr}</span>{' '}
+                          <span className="font-mono text-[#94A3B8]">({m.costGold}G{m.costGems > 0 ? `+${m.costGems}💎` : ''})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

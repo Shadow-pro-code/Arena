@@ -863,6 +863,14 @@ export const PvpCompetitionView: React.FC<PvpCompetitionViewProps> = ({
           </span>
         </div>
 
+        {profile.localJsonImported && (
+          <div className="px-4 py-2.5 rounded-xl bg-amber-950/45 border border-amber-400/35 text-xs text-amber-200">
+            {isEn
+              ? 'Note: This profile was loaded via Local JSON Import — ranked leaderboard uploads are locked to preserve fair ladder integrity.'
+              : 'ملاحظة نزاهة: تم تحميل هذا الحساب عبر استيراد JSON محلي — تم تقييد رفع النتائج إلى لوحة الصدارة المصنّفة للحفاظ على عدالة الترتيب.'}
+          </div>
+        )}
+
         <div className="bg-[#121B2D]/90 backdrop-blur-md border border-[#E6B85C]/20 rounded-xl overflow-x-auto shadow-xl">
           <table className="w-full text-start text-sm">
             <thead>
